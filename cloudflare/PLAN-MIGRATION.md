@@ -101,6 +101,6 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 - **Journal d'audit dans le même lot** que le changement qu'il décrit (`auditStatement` dans `src/audit.ts`).
 - **Listes** (`countries`, `staffCountries`…) : texte JSON dans D1, toujours renvoyées en liste par l'API ; les filtres « contient un de » passent par `json_each`.
 - **Mêmes réponses** que NestJS : codes HTTP, messages, forme des erreurs, messages de validation de class-validator.
-- Lots fusionnés : 1 connexion complète (PR 42), 2 pays, modules, équipe et journal (PR 43), 3 portefeuille, paiements, webhooks et notifications.
+- Lots fusionnés : 1 connexion complète (PR 42), 2 pays, modules, équipe et journal (PR 43), 3 portefeuille, paiements, webhooks et notifications (PR 44), 4 comptes créateurs, compétences et identité.
 - **Chaîne compare-and-set** : `UPDATE … WHERE status = …` en tête de lot, puis chaque écriture dépendante avec `WHERE changes() = 1` ; un deuxième clic ou un webhook répété ne change rien. Les gains des publications, reprises et clôtures de campagnes viennent avec le lot campagnes.
 - **Passerelles de paiement** (FedaPay, CinetPay, Flutterwave) copiées telles quelles du backend, avec une petite couche `nest-shim.ts`. La bêta tourne en `PAYMENT_MODE=local` : aucun argent réel.

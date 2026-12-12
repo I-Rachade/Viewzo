@@ -8,6 +8,7 @@ import { fail } from "./errors";
 import type { Campaign, Payment, PaymentStatus } from "./generated/prisma/client";
 import { FLUTTERWAVE_OPERATORS } from "./gateways/flutterwave.gateway";
 import { GatewayNotConfigured, type GatewayStatus, type PayinResult } from "./gateways/gateway";
+import { verifiedNames } from "./identity";
 import { namesMatch } from "./names";
 import { notify } from "./notifications";
 import { paymentRouter } from "./payment-router";
@@ -759,16 +760,3 @@ staffWallet.post("/payments/:id/refresh", requireAuth, requireStaff(FINANCE), as
   assertCountry(c.var.staff, payment.user.country);
   return c.json(toPaymentView(await refresh(c.env, payment)));
 });
-
-/** Latest approved ID name per user (IdentityService.verifiedNames). */
-async function verifiedNames(db: Db, userIds: string[]) {
-  const names = new Map<string, string>();
-  if (!userIds.length) return names;
-  const checks = await db.identityCheck.findMany({
-    where: { userId: { in: userIds }, status: "APPROVED", fullName: { not: null } },
-    orderBy: { reviewedAt: "desc" },
-    select: { userId: true, fullName: true },
-  });
-  for (const ch of checks) if (!names.has(ch.userId)) names.set(ch.userId, ch.fullName!);
-  return names;
-}

@@ -10,6 +10,8 @@ export interface Env {
   // didit in production; anything else keeps codes here and logs them.
   OTP_PROVIDER?: string;
   DIDIT_API_KEY?: string;
+  // "didit" in production; otherwise checks go to the team with sample data.
+  IDENTITY_PROVIDER?: string;
   // cloudflare in production; empty logs the mails.
   MAIL_PROVIDER?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
@@ -32,6 +34,12 @@ export interface Env {
   CINETPAY_TRANSFER_PASSWORD?: string;
   CINETPAY_CONTACT_EMAIL?: string;
   FLUTTERWAVE_SECRET_KEY?: string;
+  // Creators (backend/src/creators): "TG:+228…,BJ:+229…".
+  WHATSAPP_VERIFICATION_NUMBERS?: string;
+  YOUTUBE_API_KEY?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  INSTAGRAM_DISCOVERY_USER_ID?: string;
+  INSTAGRAM_DISCOVERY_TOKEN?: string;
   // Per-visitor limits (src/ratelimit.ts); "off" only in tests.
   RATE_LIMITS?: string;
   SEND_CODE_LIMIT?: RateLimit;

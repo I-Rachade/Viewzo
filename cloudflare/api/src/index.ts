@@ -6,6 +6,8 @@ import { audit } from "./audit";
 import { auth, type AuthVars } from "./auth";
 import { productionProblems } from "./config-check";
 import { countries, staffCountries } from "./countries";
+import { creator, staffAccounts } from "./creators";
+import { identity, staffIdentity } from "./identity";
 import type { Env } from "./env";
 import { files } from "./files";
 import { scheduled } from "./jobs";
@@ -57,6 +59,10 @@ app.get("/health", async (c) => {
 
 app.route("/auth", auth);
 app.route("/me", me);
+app.route("/me", creator);
+app.route("/me/identity", identity);
+app.route("/staff/identity", staffIdentity);
+app.route("/staff/accounts", staffAccounts);
 app.route("/me/wallet", wallet);
 app.route("/me/notifications", notifications);
 app.route("/campaigns", campaignPay);
