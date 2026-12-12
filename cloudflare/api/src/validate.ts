@@ -39,7 +39,8 @@ export const password: Rule[] = [
 export const identifier = { rules: [isString, length(6, 254)] };
 export const sixDigits = (message?: string) => ({ rules: [matches(/^\d{6}$/, message)] });
 
-export function check<T>(body: unknown, spec: Spec): T {
+/** Every problem of the body against the spec, without throwing. */
+export function problems(body: unknown, spec: Spec): string[] {
   const input = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const messages: string[] = [];
   for (const key of Object.keys(input)) {
@@ -55,8 +56,13 @@ export function check<T>(body: unknown, spec: Spec): T {
       if (message) messages.push(message);
     }
   }
+  return messages;
+}
+
+export function check<T>(body: unknown, spec: Spec): T {
+  const messages = problems(body, spec);
   if (messages.length) fail(400, messages);
-  return input as T;
+  return (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as T;
 }
 
 /** The JSON body (an empty or unreadable body counts as {}), checked. */

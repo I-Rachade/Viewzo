@@ -18,6 +18,8 @@ import { limit } from "./ratelimit";
 import { team } from "./team";
 import { notifications } from "./notifications";
 import { campaignPay, payments, staffWallet, wallet } from "./wallet";
+import { campaigns, staffCampaigns } from "./campaigns";
+import { campaignFileOpen, campaignFileUpload } from "./campaign-files";
 
 export { LiveReader } from "./live";
 
@@ -66,6 +68,10 @@ app.route("/staff/accounts", staffAccounts);
 app.route("/me/wallet", wallet);
 app.route("/me/notifications", notifications);
 app.route("/campaigns", campaignPay);
+app.route("/", campaigns);
+app.route("/staff/campaigns", staffCampaigns);
+app.route("/me/campaign-files", campaignFileUpload);
+app.route("/files/campaign", campaignFileOpen);
 app.route("/payments", payments);
 app.route("/staff", staffWallet);
 app.route("/countries", countries);
