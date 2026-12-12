@@ -1,40 +1,67 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
-import { auth, requireAuth, userView, type AuthVars } from "./auth";
-import { prismaFor } from "./db";
+import { auth, type AuthVars } from "./auth";
+import { productionProblems } from "./config-check";
 import type { Env } from "./env";
 import { files } from "./files";
 import { scheduled } from "./jobs";
+import { me } from "./me";
 import { probe } from "./probe";
+import { limit } from "./ratelimit";
 import { staffWallet, wallet } from "./wallet";
 
 export { LiveReader } from "./live";
 
 const app = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
-app.use("*", secureHeaders());
+// Unsafe settings in production: nothing is served until they are fixed.
+app.use("*", async (c, next) => {
+  const problems = productionProblems(c.env);
+  if (problems.length) {
+    console.error(`Unsafe production settings:\n- ${problems.join("\n- ")}`);
+    return c.json({ statusCode: 503, message: "Service indisponible" }, 503);
+  }
+  await next();
+});
+
+// A JSON API: no page of its own may be framed or run scripts (as helmet).
+app.use(
+  "*",
+  secureHeaders({
+    contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+    crossOriginResourcePolicy: "same-site",
+  }),
+);
+
+// The web app on another origin; its refresh token travels in a cookie.
+app.use("*", (c, next) =>
+  cors({
+    origin: (c.env.WEB_ORIGIN ?? "http://localhost:3000").split(",").map((o) => o.trim()),
+    credentials: true,
+  })(c, next),
+);
+
+app.use("*", limit("GLOBAL_LIMIT"));
 
 app.get("/health", async (c) => {
   await c.env.DB.prepare("SELECT 1").first();
-  return c.json({ status: "ok", runtime: "workers", database: "d1" });
+  return c.json({ status: "ok" });
 });
 
 app.route("/auth", auth);
-
-app.get("/users/me", requireAuth, async (c) => {
-  const user = await prismaFor(c.env).user.findUniqueOrThrow({
-    where: { id: c.var.userId },
-    include: { profiles: true },
-  });
-  return c.json(userView(c.env, user));
-});
-
+app.route("/me", me);
 app.route("/wallet", wallet);
 app.route("/staff/wallet", staffWallet);
 app.route("/files", files);
 // Phase 1 measurements, only when the PROBE_TOKEN secret is set (beta).
 app.route("/_probe", probe);
+
+// Same 404 as NestJS.
+app.notFound((c) =>
+  c.json({ message: `Cannot ${c.req.method} ${new URL(c.req.url).pathname}`, error: "Not Found", statusCode: 404 }, 404),
+);
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();

@@ -13,6 +13,9 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             JWT_SECRET: "test-secret-at-least-32-characters-long",
             PROBE_TOKEN: "probe-token-for-tests",
+            OTP_SECRET: "otp-secret-for-tests-at-least-32-characters",
+            // Tests sign in many times from one address.
+            RATE_LIMITS: "off",
             ZEDEKA_WEBHOOK_SECRET: "zedeka-test-secret",
           },
         },

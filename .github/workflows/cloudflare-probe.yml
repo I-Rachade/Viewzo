@@ -72,5 +72,9 @@ jobs:
           npx wrangler d1 execute viewzo-probe --local --persist-to build/schema-check --file build/full/init.sql > /dev/null
           tables=$(grep -c '^CREATE TABLE' build/full/init.sql)
           echo "Full schema on local D1: $tables tables" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The Worker uses this schema: a backend change has to come with
+          # `npm run schema:full` in cloudflare/api.
+          git diff --exit-code -- prisma/schema.prisma migrations/0001_init.sql \
+            || { echo "::error::cloudflare/api schema is out of date: run npm run schema:full"; exit 1; }
       - name: Move PostgreSQL rows into D1 and check them
         run: npm run rehearse | tee -a "$GITHUB_STEP_SUMMARY"
