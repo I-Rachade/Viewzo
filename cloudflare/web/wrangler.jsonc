@@ -1,0 +1,13 @@
+// The web app (frontend/web) on Workers with OpenNext. Built by build.sh
+// in .build/, where this file is copied; deployed only to the isolated beta.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "viewzo-web-beta",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "workers_dev": false,
+  "routes": [{ "pattern": "beta.viewzo.app", "custom_domain": true }],
+  "observability": { "enabled": true }
+}
