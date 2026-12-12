@@ -6,6 +6,7 @@ import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { files } from "./files";
 import { scheduled } from "./jobs";
+import { probe } from "./probe";
 import { staffWallet, wallet } from "./wallet";
 
 export { LiveReader } from "./live";
@@ -32,6 +33,8 @@ app.get("/users/me", requireAuth, async (c) => {
 app.route("/wallet", wallet);
 app.route("/staff/wallet", staffWallet);
 app.route("/files", files);
+// Phase 1 measurements, only when the PROBE_TOKEN secret is set (beta).
+app.route("/_probe", probe);
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();

@@ -29,8 +29,14 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveReader"] }],
   "env": {
+    // Isolated beta of phase 1: its own D1 and R2 in the EU jurisdiction, no
+    // real data. Deployed by .github/workflows/cloudflare-beta.yml, which
+    // creates the database and fills in its id.
     "beta": {
       "name": "viewzo-api-beta",
+      "routes": [{ "pattern": "api-beta.viewzo.app", "custom_domain": true }],
+      "workers_dev": true,
+      "observability": { "enabled": true },
       "vars": {
         "DEFAULT_REGION": "TG",
         "FOUNDER_BADGE_LIMIT": "1000",
@@ -40,16 +46,19 @@
         {
           "binding": "DB",
           "database_name": "viewzo-beta",
-          // Filled in after `wrangler d1 create viewzo-beta`.
-          "database_id": "00000000-0000-0000-0000-000000000000",
+          // Replaced by the beta workflow (wrangler d1 create --jurisdiction eu).
+          "database_id": "BETA_D1_DATABASE_ID",
           "migrations_dir": "migrations"
         }
       ],
-      // Created with `wrangler r2 bucket create viewzo-beta-files`.
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "viewzo-beta-files" }],
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "viewzo-beta-files", "jurisdiction": "eu" }
+      ],
+      "triggers": { "crons": ["*/10 * * * *"] },
       "durable_objects": {
         "bindings": [{ "name": "LIVE_READER", "class_name": "LiveReader" }]
-      }
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveReader"] }]
     }
   }
 }
