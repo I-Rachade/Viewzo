@@ -11,6 +11,7 @@ import '../market_models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../wallet_models.dart';
+import 'market_lives_screen.dart';
 
 String marketMessage(Object e) => switch (e) {
   ApiException(code: 'MODULE_OFF') =>
@@ -275,7 +276,20 @@ class _MarketScreenState extends State<MarketScreen> {
       'price_desc': 'Prix décroissant',
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('Le Marché')),
+      appBar: AppBar(
+        title: const Text('Le Marché'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => MarketLivesScreen(api: widget.api),
+              ),
+            ),
+            icon: const Icon(LucideIcons.radio, size: 18),
+            label: const Text('Lives'),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -392,10 +406,14 @@ class MarketProductScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.productId,
+    this.sessionId,
     this.launch,
   });
   final ApiClient api;
   final String productId;
+
+  /// The live the buyer came from ("Acheter" on a live's card).
+  final String? sessionId;
 
   /// Opens WhatsApp; replaced in tests.
   final Future<bool> Function(Uri)? launch;
@@ -450,6 +468,9 @@ class _MarketProductScreenState extends State<MarketProductScreen> {
         p.id,
         quantity: _quantity,
         variant: variant.isEmpty ? null : variant,
+        sessionId:
+            widget.sessionId ??
+            (p.liveBadge?.live == true ? p.liveBadge!.sessionId : null),
       );
       if (!mounted) return;
       await showModalBottomSheet<void>(
@@ -556,6 +577,12 @@ class _MarketProductScreenState extends State<MarketProductScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 12,
                     children: [
+                      if (p.liveBadge case final badge?)
+                        LiveBannerTile(
+                          badge: badge,
+                          shopName: p.shop.name,
+                          launch: widget.launch,
+                        ),
                       Text(p.name, style: theme.textTheme.h3),
                       Text(
                         formatFcfa(p.price),
@@ -925,6 +952,8 @@ class _MarketShopScreenState extends State<MarketShopScreen> {
                           ),
                         ],
                       ),
+                      if (s.liveBadge case final badge?)
+                        LiveBannerTile(badge: badge, shopName: s.name),
                       if (s.tagline case final t? when t.isNotEmpty)
                         Text(t, style: theme.textTheme.p),
                       if (s.description case final d? when d.isNotEmpty)

@@ -22,6 +22,7 @@ import {
   Unavailable,
   Verified,
 } from "../../market-parts";
+import { LiveBanner } from "../../live-parts";
 
 // One product: photos, options, and "Commander" with a code for WhatsApp.
 export default function ProductPage() {
@@ -96,10 +97,15 @@ export default function ProductPage() {
       const variant = p.variants
         .map((v) => `${v.name} : ${choice[v.name]}`)
         .join(", ");
+      // "Acheter" on a live's card: the order counts for that live.
+      const fromLive = new URLSearchParams(window.location.search).get("live");
       setOrder(
         await marketApi.order(p.id, {
           quantity: qty,
           variant: variant || undefined,
+          sessionId:
+            fromLive ??
+            (p.live?.status === "LIVE" ? p.live.sessionId : undefined),
         }),
       );
     } catch (e) {
@@ -149,6 +155,7 @@ export default function ProductPage() {
         </div>
 
         <div className={styles.buy}>
+          {p.live && <LiveBanner live={p.live} shopName={p.shop.name} />}
           <h1>{p.name}</h1>
           <span className={styles.bigPrice}>{formatFcfa(p.price)}</span>
           <div className={styles.facts}>

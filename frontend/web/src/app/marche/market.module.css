@@ -777,3 +777,194 @@
     flex-basis: 100%;
   }
 }
+
+/* Lives */
+
+.livesIntro h1 {
+  margin: 0 0 6px;
+  font-size: clamp(1.5rem, 4vw, 2.1rem);
+}
+
+.livesIntro p,
+.muted {
+  margin: 0;
+  color: var(--muted);
+  max-width: 62ch;
+}
+
+.liveGrid {
+  display: grid;
+  gap: 14px;
+}
+
+@media (min-width: 860px) {
+  .liveGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.liveCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.liveOn {
+  border-color: color-mix(in srgb, #ef4444 55%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, #ef4444 14%, transparent);
+}
+
+.liveHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.liveShop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.liveShop > span {
+  display: grid;
+  min-width: 0;
+}
+
+.liveShop small {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onAir {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.onAir i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  animation: onAirPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes onAirPulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onAir i {
+    animation: none;
+  }
+}
+
+.liveWhen {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--field);
+  font-weight: 800;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.liveTitle {
+  color: var(--text);
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 1.1rem;
+  text-decoration: none;
+}
+
+.liveProducts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+}
+
+.liveProduct,
+.liveMore {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.liveProduct img,
+.liveProduct > span {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--field);
+  margin-bottom: 4px;
+}
+
+.liveProduct small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.liveProduct em {
+  font-style: normal;
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+
+.liveMore {
+  place-items: center;
+  font-weight: 800;
+  font-size: 1.2rem;
+  color: var(--accent);
+}
+
+.liveActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.liveBanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.liveBanner > span:nth-child(2) {
+  flex: 1;
+}

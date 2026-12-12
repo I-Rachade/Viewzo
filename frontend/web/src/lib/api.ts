@@ -1861,7 +1861,33 @@ export interface MarketProduct {
   shop: MarketShopRef;
 }
 
+/** "En direct" or the next live of a shop, on its pages. */
+export interface MarketLiveBadge {
+  sessionId: string;
+  status: "LIVE" | "SCHEDULED";
+  at: string;
+  tiktokUrl: string;
+}
+
+export interface MarketLiveCard {
+  id: string;
+  title: string;
+  status: "LIVE" | "SCHEDULED";
+  at: string;
+  viewers: number | null;
+  host: {
+    kind: "SHOP" | "CREATOR";
+    name: string | null;
+    tiktokUsername: string;
+    tiktokUrl: string;
+  };
+  shop: MarketShopCard;
+  productCount: number;
+  products: MarketProduct[];
+}
+
 export interface MarketProductPage extends MarketProduct {
+  live: MarketLiveBadge | null;
   description: string | null;
   category: { id: string; name: string; emoji: string | null } | null;
   more: MarketProduct[];
@@ -1882,6 +1908,7 @@ export interface MarketShopCard {
 }
 
 export interface MarketShopPage extends MarketShopCard {
+  live: MarketLiveBadge | null;
   description: string | null;
   address: string | null;
   whatsappUrl: string;
@@ -2016,8 +2043,15 @@ export const marketApi = {
   products: (q: MarketQuery = {}) =>
     call<Paged<MarketProduct>>(`/market/products${query(q)}`),
   product: (id: string) => call<MarketProductPage>(`/market/products/${id}`),
-  order: (id: string, body: { quantity: number; variant?: string }) =>
-    call<MarketOrder>(`/market/products/${id}/order`, post(body)),
+  order: (
+    id: string,
+    body: { quantity: number; variant?: string; sessionId?: string },
+  ) => call<MarketOrder>(`/market/products/${id}/order`, post(body)),
+  lives: (country?: string) =>
+    call<{ live: MarketLiveCard[]; upcoming: MarketLiveCard[] }>(
+      `/market/lives${query({ country })}`,
+    ),
+  live: (id: string) => call<MarketLiveCard>(`/market/lives/${id}`),
   shops: (q: { country?: string; q?: string; page?: number } = {}) =>
     call<
       Paged<
@@ -2056,7 +2090,69 @@ export const sellerMarketApi = {
   remove: (id: string) =>
     call<void>(`/me/market/products/${id}`, { method: "DELETE" }),
   orders: () => call<MarketInquiry[]>("/me/market/orders"),
+  lives: () => call<SellerLive[]>("/me/market/lives"),
+  scheduleLive: (body: {
+    title: string;
+    startsAt: string;
+    tiktokUsername?: string;
+    productIds?: string[];
+    public?: boolean;
+  }) =>
+    call<{ id: string; serviceFee: number }>("/me/market/lives", post(body)),
+  setLivePublic: (id: string, value: boolean) =>
+    call(`/me/market/lives/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ public: value }),
+    }),
+  reminders: () => call<string[]>("/me/market/reminders"),
+  remind: (sessionId: string) =>
+    call<{ reminded: boolean }>(`/me/market/reminders/${sessionId}`, post({})),
+  forget: (sessionId: string) =>
+    call<{ reminded: boolean }>(`/me/market/reminders/${sessionId}`, {
+      method: "DELETE",
+    }),
 };
+
+export interface SellerLive {
+  id: string;
+  title: string;
+  mode: "CREATORS" | "SELF";
+  status: string;
+  startsAt: string;
+  endsAt: string | null;
+  public: boolean;
+  hiddenAt: string | null;
+  hiddenReason: string | null;
+  productIds: string[];
+  sessions: {
+    id: string;
+    status: string;
+    scheduledAt: string | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    peakViewers: number;
+    tiktokUsername: string;
+    tiktokUrl: string;
+    leads: number;
+    reminders: number;
+    orders: number;
+    ordersTotal: number;
+  }[];
+}
+
+export interface StaffMarketLive {
+  id: string;
+  liveId: string;
+  title: string;
+  status: string;
+  at: string | null;
+  tiktokUsername: string;
+  tiktokUrl: string;
+  byCreator: boolean;
+  shop: { slug: string; name: string; country: string } | null;
+  hiddenAt: string | null;
+  hiddenReason: string | null;
+}
 
 export interface StaffShop extends MarketShopCard {
   ownerId: string;
@@ -2114,6 +2210,11 @@ export const staffMarketApi = {
     call<StaffMarketReport[]>(`/staff/market/reports${done ? "?done=1" : ""}`),
   resolve: (id: string) =>
     call(`/staff/market/reports/${id}/resolve`, post({})),
+  lives: () => call<StaffMarketLive[]>("/staff/market/lives"),
+  hideLive: (id: string, reason: string) =>
+    call(`/staff/market/lives/${id}/hide`, post({ reason })),
+  showLive: (id: string, reason: string) =>
+    call(`/staff/market/lives/${id}/show`, post({ reason })),
   categories: () => call<StaffMarketCategory[]>("/staff/market/categories"),
   createCategory: (body: {
     id: string;

@@ -9,7 +9,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, ProfileType } from '@prisma/client';
+import {
+  LiveSaleStatus,
+  LiveSessionStatus,
+  Prisma,
+  ProfileType,
+} from '@prisma/client';
 import { createHmac, randomUUID } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { parsePhone } from '../auth/phone';
@@ -19,6 +24,7 @@ import { CountriesService } from '../countries/countries.service';
 import { FILE_STORAGE } from '../files/file-storage';
 import type { FileStorage } from '../files/file-storage';
 import { sniffFile } from '../files/file-types';
+import { ModulesService } from '../modules/modules.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CategoryDto,
@@ -49,6 +55,25 @@ const PAGE_SIZE = 24;
 // "Commander" presses per visitor address and hour, to slow down fake orders.
 const ORDERS_PER_HOUR = 20;
 const REPORTS_PER_HOUR = 10;
+// "Acheter" pressed just after a live still counts for that live.
+const ORDER_AFTER_LIVE_MS = 6 * 3600 * 1000;
+// A planned live that has not started yet stays shown this long.
+export const LATE_START_MS = 60 * 60 * 1000;
+// Shop and product pages announce a live up to a week ahead.
+const BADGE_AHEAD_MS = 7 * 24 * 3600 * 1000;
+
+// Lives the Marché may show: approved, public, not demos, not hidden by
+// the team, from a shop that is not suspended.
+export const PUBLIC_LIVE: Prisma.LiveSaleWhereInput = {
+  status: LiveSaleStatus.ACTIVE,
+  public: true,
+  hiddenAt: null,
+  demo: false,
+  seller: { shop: { is: { suspendedAt: null } } },
+};
+
+export const tiktokLiveUrl = (username: string) =>
+  `https://www.tiktok.com/@${encodeURIComponent(username)}/live`;
 
 export interface UploadedImage {
   buffer: Buffer;
@@ -57,14 +82,14 @@ export interface UploadedImage {
 
 // A product the Marché shows: published, on sale, not hidden by the team,
 // in a shop that is not suspended.
-const VISIBLE: Prisma.LiveProductWhereInput = {
+export const VISIBLE: Prisma.LiveProductWhereInput = {
   published: true,
   active: true,
   hiddenAt: null,
   seller: { shop: { suspendedAt: null } },
 };
 
-const SHOP_CARD = {
+export const SHOP_CARD = {
   id: true,
   slug: true,
   name: true,
@@ -78,7 +103,7 @@ const SHOP_CARD = {
   owner: { select: { profiles: { select: { level: true } } } },
 } as const;
 
-const PRODUCT_FIELDS = {
+export const PRODUCT_FIELDS = {
   id: true,
   name: true,
   price: true,
@@ -98,10 +123,10 @@ const PRODUCT_FIELDS = {
   updatedAt: true,
 } as const;
 
-type ProductRow = Prisma.LiveProductGetPayload<{
+export type ProductRow = Prisma.LiveProductGetPayload<{
   select: typeof PRODUCT_FIELDS;
 }>;
-type ShopCardRow = Prisma.ShopGetPayload<{ select: typeof SHOP_CARD }>;
+export type ShopCardRow = Prisma.ShopGetPayload<{ select: typeof SHOP_CARD }>;
 
 const ids = (value: Prisma.JsonValue): string[] =>
   Array.isArray(value)
@@ -121,6 +146,7 @@ export class MarketService {
     private readonly audit: AuditService,
     private readonly countries: CountriesService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+    private readonly modules: ModulesService,
     config: ConfigService,
   ) {
     this.publicUrl = config.get<string>(
@@ -556,10 +582,12 @@ export class MarketService {
       select: PRODUCT_FIELDS,
     });
     const shop = p.seller.shop!;
+    const lives = await this.liveBadges([p.sellerId]);
     return {
       ...this.publicProduct(p, shop),
       description: p.description,
       category: p.category,
+      live: lives.get(p.sellerId) ?? null,
       more: more.map((m) => this.publicProduct(m, shop)),
     };
   }
@@ -615,6 +643,7 @@ export class MarketService {
       where: { slug, suspendedAt: null },
       select: {
         ...SHOP_CARD,
+        ownerId: true,
         description: true,
         address: true,
         whatsapp: true,
@@ -632,8 +661,10 @@ export class MarketService {
       },
     });
     if (!s) throw new NotFoundException('Boutique introuvable');
+    const lives = await this.liveBadges([s.ownerId]);
     return {
       ...this.shopCard(s),
+      live: lives.get(s.ownerId) ?? null,
       description: s.description,
       address: s.address,
       whatsappUrl: whatsappOrderLink(
@@ -654,10 +685,12 @@ export class MarketService {
         price: true,
         stock: true,
         variants: true,
+        sellerId: true,
         seller: { select: { shop: { select: { id: true, whatsapp: true } } } },
       },
     });
     if (!p) throw new NotFoundException('Produit introuvable');
+    const sessionId = await this.orderSession(dto.sessionId, p.sellerId);
     const quantity = dto.quantity ?? 1;
     if (p.stock !== null && p.stock < quantity) {
       throw new BadRequestException(
@@ -702,6 +735,7 @@ export class MarketService {
               quantity,
               unitPrice: p.price,
               ipHash,
+              sessionId,
             },
           });
           await tx.liveProduct.update({
@@ -730,6 +764,90 @@ export class MarketService {
         throw e;
       }
     }
+  }
+
+  /**
+   * The live an order came from: only a live of the same seller that is on
+   * now or ended in the last hours counts. Anything else is ignored, the
+   * order still goes through.
+   */
+  private async orderSession(sessionId: string | undefined, sellerId: string) {
+    if (!sessionId) return null;
+    const session = await this.prisma.liveSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        status: true,
+        endedAt: true,
+        live: { select: { sellerId: true } },
+      },
+    });
+    if (!session || session.live.sellerId !== sellerId) return null;
+    if (session.status === LiveSessionStatus.RUNNING) return sessionId;
+    const recent = Date.now() - ORDER_AFTER_LIVE_MS;
+    return session.status === LiveSessionStatus.ENDED &&
+      session.endedAt &&
+      session.endedAt.getTime() > recent
+      ? sessionId
+      : null;
+  }
+
+  /**
+   * "En direct" or the next live of each seller, for the shop and product
+   * pages. Empty while the live module is off.
+   */
+  async liveBadges(sellerIds: string[]) {
+    const badges = new Map<
+      string,
+      {
+        sessionId: string;
+        status: 'LIVE' | 'SCHEDULED';
+        at: Date;
+        tiktokUrl: string;
+      }
+    >();
+    if (!sellerIds.length || !(await this.modules.isEnabled('LIVE_SALES'))) {
+      return badges;
+    }
+    const now = Date.now();
+    const sessions = await this.prisma.liveSession.findMany({
+      where: {
+        live: {
+          sellerId: { in: sellerIds },
+          ...PUBLIC_LIVE,
+        },
+        OR: [
+          { status: LiveSessionStatus.RUNNING },
+          {
+            status: LiveSessionStatus.ACCEPTED,
+            scheduledAt: {
+              gte: new Date(now - LATE_START_MS),
+              lte: new Date(now + BADGE_AHEAD_MS),
+            },
+          },
+        ],
+      },
+      orderBy: [{ startedAt: 'desc' }, { scheduledAt: 'asc' }],
+      select: {
+        id: true,
+        status: true,
+        scheduledAt: true,
+        startedAt: true,
+        tiktokUsername: true,
+        live: { select: { sellerId: true } },
+      },
+    });
+    for (const s of sessions) {
+      const current = badges.get(s.live.sellerId);
+      const running = s.status === LiveSessionStatus.RUNNING;
+      if (current && (current.status === 'LIVE' || !running)) continue;
+      badges.set(s.live.sellerId, {
+        sessionId: s.id,
+        status: running ? 'LIVE' : 'SCHEDULED',
+        at: (running ? s.startedAt : s.scheduledAt) ?? new Date(),
+        tiktokUrl: tiktokLiveUrl(s.tiktokUsername),
+      });
+    }
+    return badges;
   }
 
   async report(dto: ReportDto, ip?: string, reporterId?: string) {
@@ -775,7 +893,7 @@ export class MarketService {
       : null;
   }
 
-  private shopCard(s: ShopCardRow) {
+  shopCard(s: ShopCardRow) {
     return {
       id: s.id,
       slug: s.slug,
@@ -791,7 +909,7 @@ export class MarketService {
     };
   }
 
-  private publicProduct(p: ProductRow, shop: ShopCardRow) {
+  publicProduct(p: ProductRow, shop: ShopCardRow) {
     const images = ids(p.images);
     return {
       id: p.id,

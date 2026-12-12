@@ -16,6 +16,7 @@ import {
   Unavailable,
   Verified,
 } from "../../marche/market-parts";
+import { LiveBanner } from "../../marche/live-parts";
 
 const SINCE = new Intl.DateTimeFormat("fr-FR", {
   month: "long",
@@ -85,6 +86,8 @@ export default function ShopPage() {
           </div>
         </div>
       </div>
+
+      {shop.live && <LiveBanner live={shop.live} shopName={shop.name} />}
 
       <div className={styles.small}>
         <span>

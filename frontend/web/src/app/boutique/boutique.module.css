@@ -202,3 +202,76 @@
   width: 48px;
   padding: 0;
 }
+
+/* Lives */
+
+.liveItem {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.liveItem header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.liveItem header span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.liveSession {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.liveSession small {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
+.inline {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.inline input {
+  width: auto;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.pick {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.pick legend {
+  font-weight: 700;
+  padding: 0 6px;
+}
+
+.pick p {
+  margin: 0;
+}
+
+.liveItem .itemActions {
+  flex-wrap: wrap;
+  align-items: center;
+}

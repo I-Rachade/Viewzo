@@ -36,6 +36,12 @@ import {
   ShopDto,
   UpdateMarketProductDto,
 } from './dto/market.dto';
+import {
+  LivePublicDto,
+  ProgrammeQueryDto,
+  ScheduleLiveDto,
+} from './dto/market-lives.dto';
+import { MarketLivesService } from './market-lives.service';
 import { MAX_IMAGE_BYTES, MarketService } from './market.service';
 import type { UploadedImage } from './market.service';
 
@@ -46,7 +52,21 @@ type AuthReq = { user: AuthUser };
 @UseGuards(ModuleEnabledGuard)
 @RequiresModule('MARKETPLACE')
 export class MarketController {
-  constructor(private readonly market: MarketService) {}
+  constructor(
+    private readonly market: MarketService,
+    private readonly lives: MarketLivesService,
+  ) {}
+
+  // The programme of the lives: on now, then the next 7 days.
+  @Get('lives')
+  programme(@Query() query: ProgrammeQueryDto) {
+    return this.lives.programme(query);
+  }
+
+  @Get('lives/:id')
+  live(@Param('id', ParseUUIDPipe) id: string) {
+    return this.lives.one(id);
+  }
 
   @Get('categories')
   categories() {
@@ -120,7 +140,53 @@ export class ShopImagesController {
 @UseGuards(JwtAuthGuard, ModuleEnabledGuard)
 @RequiresModule('MARKETPLACE')
 export class SellerMarketController {
-  constructor(private readonly market: MarketService) {}
+  constructor(
+    private readonly market: MarketService,
+    private readonly lives: MarketLivesService,
+  ) {}
+
+  // "Me rappeler": any signed-in user, not only sellers.
+  @Get('reminders')
+  reminders(@Req() req: AuthReq) {
+    return this.lives.myReminders(req.user.userId);
+  }
+
+  @Post('reminders/:sessionId')
+  @HttpCode(200)
+  remind(
+    @Req() req: AuthReq,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.lives.remind(req.user.userId, sessionId);
+  }
+
+  @Delete('reminders/:sessionId')
+  @HttpCode(200)
+  forget(
+    @Req() req: AuthReq,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.lives.forget(req.user.userId, sessionId);
+  }
+
+  @Get('lives')
+  myLives(@Req() req: AuthReq) {
+    return this.lives.mine(req.user.userId);
+  }
+
+  @Post('lives')
+  scheduleLive(@Req() req: AuthReq, @Body() dto: ScheduleLiveDto) {
+    return this.lives.schedule(req.user.userId, dto);
+  }
+
+  @Patch('lives/:id')
+  setLivePublic(
+    @Req() req: AuthReq,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: LivePublicDto,
+  ) {
+    return this.lives.setPublic(req.user.userId, id, dto.public);
+  }
 
   @Get('shop')
   shop(@Req() req: AuthReq) {

@@ -6,7 +6,7 @@ import { CAN_MODERATE, formatFcfa, StaffRole, staffMarketApi } from "@/lib/api";
 import { countryName } from "../../country-select";
 import { DATE, useQueue } from "./use-queue";
 
-type Tab = "reports" | "shops" | "products" | "categories";
+type Tab = "reports" | "shops" | "products" | "lives" | "categories";
 
 const ask = (question: string) => window.prompt(question)?.trim() || null;
 
@@ -23,6 +23,7 @@ export function MarketSection({ role }: { role: StaffRole }) {
             ["reports", "Signalements"],
             ["shops", "Boutiques"],
             ["products", "Produits"],
+            ["lives", "Lives"],
             ["categories", "Catégories"],
           ] as [Tab, string][]
         ).map(([key, label]) => (
@@ -38,6 +39,7 @@ export function MarketSection({ role }: { role: StaffRole }) {
       {tab === "reports" && <Reports canModerate={canModerate} />}
       {tab === "shops" && <Shops canModerate={canModerate} />}
       {tab === "products" && <Products canModerate={canModerate} />}
+      {tab === "lives" && <Lives canModerate={canModerate} />}
       {tab === "categories" && <Categories admin={role === "SUPER_ADMIN"} />}
     </>
   );
@@ -391,6 +393,78 @@ function Categories({ admin }: { admin: boolean }) {
           <button disabled={queue.busy || id.length < 2}>Ajouter</button>
         </form>
       )}
+    </>
+  );
+}
+
+// The public programme of the lives; moderation takes one out of it.
+function Lives({ canModerate }: { canModerate: boolean }) {
+  const load = useCallback(() => staffMarketApi.lives(), []);
+  const queue = useQueue(load, () => {});
+  return (
+    <>
+      <p className="hint">
+        Les lives des boutiques en direct et prévus dans les 7 prochains
+        jours, tels que le Marché les montre.
+      </p>
+      {queue.error && <p className="error">{queue.error}</p>}
+      {queue.items === null && !queue.error && <div className="skeleton" />}
+      {queue.items?.length === 0 && <p>Aucun live au programme.</p>}
+      {queue.items?.map((l) => (
+        <article className="campaign" key={l.id}>
+          <header>
+            <strong>
+              {l.title}
+              {l.shop && (
+                <>
+                  {" · "}
+                  <Link href={`/b/${l.shop.slug}`}>{l.shop.name}</Link>
+                </>
+              )}
+            </strong>
+            {l.hiddenAt ? (
+              <span className="pill refused">Retiré</span>
+            ) : l.status === "RUNNING" ? (
+              <span className="pill paid">En direct</span>
+            ) : (
+              <span className="pill pending">Prévu</span>
+            )}
+          </header>
+          <p>
+            {l.at ? DATE.format(new Date(l.at)) : "Heure à choisir"} ·{" "}
+            <a href={l.tiktokUrl} target="_blank" rel="noreferrer">
+              @{l.tiktokUsername}
+            </a>
+            {l.byCreator ? " · live d’un créateur" : " · live de la boutique"}
+            {l.shop ? ` · ${countryName(l.shop.country)}` : ""}
+          </p>
+          {l.hiddenReason && <small>Raison : {l.hiddenReason}</small>}
+          {canModerate && (
+            <div className="actions">
+              <button
+                className="secondary"
+                disabled={queue.busy}
+                onClick={() => {
+                  const reason = ask(
+                    l.hiddenAt
+                      ? "Pourquoi remettre ce live au programme ?"
+                      : "Raison du retrait (visible par la boutique) :",
+                  );
+                  if (reason) {
+                    queue.act(() =>
+                      l.hiddenAt
+                        ? staffMarketApi.showLive(l.liveId, reason)
+                        : staffMarketApi.hideLive(l.liveId, reason),
+                    );
+                  }
+                }}
+              >
+                {l.hiddenAt ? "Remettre au programme" : "Retirer du programme"}
+              </button>
+            </div>
+          )}
+        </article>
+      ))}
     </>
   );
 }
