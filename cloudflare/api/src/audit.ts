@@ -33,13 +33,13 @@ export function auditStatement(
   entry: AuditEntry,
   // Right after a compare-and-set in the same batch: written only if that
   // statement changed its row (SQLite's changes()).
-  opts: { onlyIfChanged?: boolean } = {},
+  opts: { onlyIfChanged?: boolean; when?: { sql: string; params: unknown[] } } = {},
   now = new Date(),
 ) {
   const actor = entry.actor;
   return env.DB.prepare(
     `INSERT INTO "AuditLog" ("id","actorId","actorRole","action","entity","entityId","before","after","reason","ip","createdAt")
-     SELECT ?,?,?,?,?,?,?,?,?,?,?${opts.onlyIfChanged ? " WHERE changes() = 1" : ""}`,
+     SELECT ?,?,?,?,?,?,?,?,?,?,?${opts.onlyIfChanged ? " WHERE changes() = 1" : opts.when ? ` WHERE ${opts.when.sql}` : ""}`,
   ).bind(
     randomUUID(),
     actor?.userId ?? null,
@@ -52,6 +52,8 @@ export function auditStatement(
     entry.reason ?? null,
     actor?.ip ?? null,
     dbDate(now),
+    // Or only when a condition of the same batch holds.
+    ...(opts.when?.params ?? []),
   );
 }
 
