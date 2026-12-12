@@ -27,7 +27,7 @@ Tout est vérifié par le CI de GitHub (workflow « Cloudflare probe »), dans l
 2. **Vitesse réelle** : latence D1 depuis le Togo, temps CPU de scrypt en production (le plan gratuit, 10 ms de CPU, ne suffit pas ; le plan Workers Paid à 5 $/mois, oui).
 3. **Volume réel** : taille de la base de production et durée de l'import (D1 : 10 Go maximum par base).
 4. **Webhooks des paiements** (FedaPay, CinetPay, Flutterwave) reçus par un Worker : rien ne s'y oppose, mais à tester avec leurs comptes de test.
-5. **Site web Next.js 16 sur Workers** (OpenNext) : pas encore essayé.
+5. **Site web Next.js 16 sur Workers** (OpenNext) : essayé en local à la phase 3 (pages, connexion, Marché, back-office) ; reste à le voir en ligne sur beta.viewzo.app.
 
 ## 3. Étapes
 
@@ -36,7 +36,7 @@ Tout est vérifié par le CI de GitHub (workflow « Cloudflare probe »), dans l
 | 0 ✅ | Essai `cloudflare/api` (cette PR) | rien | supprimer le dossier |
 | 1 | **Bêta isolée** : D1 `viewzo-beta`, R2 `viewzo-beta-files`, Worker sur une adresse de test (par ex. `api-beta.viewzo.app`). Test du vrai live TikTok et mesure de latence. Aucune donnée réelle. | ton accord, un jeton API Cloudflare (Workers, D1, R2, Durable Objects) mis par toi dans les secrets GitHub, Workers Paid, `EULER_API_KEY` | supprimer le Worker et la base bêta |
 | 2 | **Portage de l'API**, module par module, de NestJS vers Hono (environ 17 000 lignes). Ordre : connexion complète (codes Didit, e-mail, rafraîchissement, staff) → utilisateurs et pays → portefeuille et paiements → créateurs, comptes, identité (photos dans R2) → campagnes, preuves, litiges → notifications, journal d'audit → live → connexions aux réseaux. Les 48 transactions interactives sont réécrites en lots D1 + gardes dans la base, chacune avec un test de concurrence. Mêmes réponses JSON que l'API actuelle : l'appli mobile et le site ne changent pas. | rien de nouveau (CI) | le serveur actuel reste en production |
-| 3 | **Site web** sur Workers avec OpenNext, ou rester sur le serveur jusqu'à la fin (au choix). | ton choix | DNS |
+| 3 | **Site web** sur Workers avec OpenNext, sur `beta.viewzo.app` (voir section 9). viewzo.app reste sur le serveur jusqu'à la bascule. | les mêmes secrets que l'étape 1 | supprimer le Worker `viewzo-web-beta` |
 | 4 | **Répétition avec une copie réelle** : export de la production, import dans la bêta, contrôle, mesure de la durée. | ton accord pour lire la production (lecture seule) | rien n'est modifié en production |
 | 5 | **Bascule** : site en lecture seule quelques minutes, dernier export, import dans D1, gardes de l'argent posées après l'import, puis `api.viewzo.app` pointé vers le Worker (Cloudflare est déjà devant le serveur, c'est un changement de route). Tests rapides. | ton accord, un créneau calme | remettre la route vers le serveur ; il garde ses données jusqu'à l'import |
 | 6 | **Après** : le serveur reste allumé 2 à 4 semaines en secours, puis arrêt. Sauvegardes : D1 Time Travel (30 jours) + export régulier vers R2. | ton accord pour l'arrêt | rallumer le serveur |
@@ -113,3 +113,12 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 - **Marché et Zedeka** (`src/market.ts`, `src/zedeka.ts`) : une commande et le compteur du produit partent dans le même lot. Une livraison change de statut seulement depuis celui qui a été lu, donc un webhook et la synchronisation du cron arrivés ensemble ne préviennent la boutique qu'une fois, et une livraison terminée ne se rouvre jamais. Le prix est crédité une seule fois : `creditedAt IS NULL` en tête de lot, puis le gain avec `changes() = 1`. Les livraisons ouvertes sont relues par le cron toutes les 10 minutes. SQLite ne met en minuscules que les lettres ASCII : la ville d'une boutique est donc comparée dans le Worker (« KPALIMÉ » trouve « Kpalimé »), et la recherche par mot reste insensible à la casse seulement pour les lettres sans accent.
 - **Rappels des lives** : un second cron, chaque minute, n'envoie que les « Me rappeler » (le serveur actuel les envoie aussi chaque minute). Chaque rappel est marqué envoyé avant la notification, donc deux passages n'en envoient qu'un.
 - **Passerelles de paiement** (FedaPay, CinetPay, Flutterwave) copiées telles quelles du backend, avec une petite couche `nest-shim.ts`. La bêta tourne en `PAYMENT_MODE=local` : aucun argent réel.
+
+## 9. Phase 3 : le site web sur Workers
+
+- **Sans toucher au site actuel.** `cloudflare/web/build.sh` copie `frontend/web` dans `cloudflare/web/.build`, y ajoute la configuration Cloudflare et construit avec OpenNext. `frontend/web` ne change pas : une fusion ne redéploie donc pas viewzo.app.
+- **Next.js 16.4.6 pour la copie Cloudflare.** OpenNext 1.21 demande au moins 16.4.5 ; le site est en 16.4.2. Le site actuel passera à la même version au moment de la bascule.
+- **Cache Components coupés.** Avec eux, chaque page reste bloquée dans workerd (OpenNext ne les gère pas encore). Le site n'utilise pas `"use cache"` : les pages perdent seulement leur coque statique et sont rendues à chaque visite. À réactiver quand OpenNext les prendra en charge.
+- **Essai en local** : site sur workerd et API Cloudflare (`wrangler dev`, D1 locale). Accueil, connexion par e-mail et mot de passe, tableau de bord, Marché et back-office s'affichent ; les en-têtes de sécurité (CSP, X-Frame-Options) sont bien envoyés.
+- **CI** : le job `web` de `cloudflare-probe.yml` construit le site et vérifie que les pages principales répondent. `cloudflare-beta.yml` le déploie sur `beta.viewzo.app` une fois les secrets Cloudflare en place.
+- **Pourquoi OpenNext plutôt que vinext** : Cloudflare conseille vinext pour les nouveaux projets, mais vinext réécrit Next.js sur Vite et ne couvre pas tout. OpenNext fait tourner le vrai Next.js du site, sans réécriture.

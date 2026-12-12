@@ -2,8 +2,9 @@ name: Cloudflare beta
 
 # Phase 1 of the migration plan (cloudflare/PLAN-MIGRATION.md): deploys the
 # Worker of cloudflare/api to the isolated beta, api-beta.viewzo.app, with
-# its own D1 database and R2 bucket in the EU jurisdiction. No real data,
-# and nothing of viewzo.app or api.viewzo.app is touched.
+# its own D1 database and R2 bucket in the EU jurisdiction, and (phase 3)
+# the web app built with OpenNext to beta.viewzo.app. No real data, and
+# nothing of viewzo.app or api.viewzo.app is touched.
 #
 # Runs only once the repository secrets CLOUDFLARE_API_TOKEN,
 # CLOUDFLARE_ACCOUNT_ID and VIEWZO_BETA_PROBE_TOKEN exist; before that, every
@@ -12,7 +13,7 @@ name: Cloudflare beta
 on:
   push:
     branches: [main]
-    paths: [cloudflare/**, .github/workflows/cloudflare-beta.yml]
+    paths: [cloudflare/**, frontend/web/**, .github/workflows/cloudflare-beta.yml]
   workflow_dispatch:
 
 concurrency:
@@ -115,3 +116,50 @@ jobs:
             sleep 10
           done
           echo "::warning::api-beta.viewzo.app does not answer yet (DNS of the custom domain can take a few minutes)."
+
+  # The web app on Workers (OpenNext), talking to the beta API.
+  web:
+    needs: deploy
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare/web
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check the secrets
+        id: ready
+        working-directory: .
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Web beta not deployed: set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the repository secrets."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.ready.outputs.ok == 'true'
+        uses: actions/checkout@v4
+      - if: steps.ready.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Build with OpenNext
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          NEXT_PUBLIC_API_URL: https://api-beta.viewzo.app
+        run: ./build.sh
+      - name: Deploy to beta.viewzo.app
+        if: steps.ready.outputs.ok == 'true'
+        working-directory: cloudflare/web/.build
+        run: npx wrangler deploy
+      - name: Health check
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS -o /dev/null https://beta.viewzo.app/login; then echo "beta.viewzo.app answers"; exit 0; fi
+            sleep 10
+          done
+          echo "::warning::beta.viewzo.app does not answer yet (DNS of the custom domain can take a few minutes)."
