@@ -39,6 +39,7 @@ import {
   each,
   isArray,
   isBoolean,
+  isDateString,
   isEnum,
   isInt,
   isString,
@@ -177,10 +178,6 @@ interface CampaignDto {
   forbiddenElements?: string[];
   examples?: string[];
 }
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
-const isDateString: Rule = (v, f) =>
-  typeof v === "string" && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v)) ? null : `${f} must be a valid ISO 8601 date string`;
 
 const text = (maxLen: number) => ({ optional: true, rules: [isString, maxLength(maxLen)] });
 const textList = (size: number, len: number) => ({
