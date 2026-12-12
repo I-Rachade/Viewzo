@@ -33,6 +33,15 @@ export class ServiceUnavailableException extends NestHttpError {
   }
 }
 
+export const HttpStatus = { TOO_MANY_REQUESTS: 429 } as const;
+
+/** new HttpException('message', status): Nest's { statusCode, message } body. */
+export class HttpException extends HTTPException {
+  constructor(message: string, status: 429) {
+    super(status, { message, res: Response.json({ statusCode: status, message }, { status }) });
+  }
+}
+
 export class Logger {
   constructor(private readonly context: string) {}
   error(message: string, error?: unknown) {
@@ -40,6 +49,9 @@ export class Logger {
   }
   warn(message: string) {
     console.warn(`[${this.context}] ${message}`);
+  }
+  debug(message: string) {
+    console.debug(`[${this.context}] ${message}`);
   }
   log(message: string) {
     console.log(`[${this.context}] ${message}`);
@@ -52,5 +64,10 @@ export class ConfigService {
   get<T = string>(key: string, fallback?: T): T {
     const value = (this.env as unknown as Record<string, unknown>)[key];
     return (value === undefined || value === "" ? fallback : value) as T;
+  }
+  getOrThrow<T = string>(key: string): T {
+    const value = this.get<T>(key);
+    if (value === undefined) throw new Error(`Missing setting ${key}`);
+    return value;
   }
 }

@@ -92,9 +92,14 @@ export const isEnum =
 export const isArray: Rule = (v, f) => (Array.isArray(v) ? null : `${f} must be an array`);
 
 export const arrayMaxSize =
-  (max: number): Rule =>
+  (max: number, message?: string): Rule =>
   (v, f) =>
-    Array.isArray(v) && v.length <= max ? null : `${f} must contain no more than ${max} elements`;
+    Array.isArray(v) && v.length <= max ? null : (message ?? `${f} must contain no more than ${max} elements`);
+
+export const arrayMinSize =
+  (min: number): Rule =>
+  (v, f) =>
+    Array.isArray(v) && v.length >= min ? null : `${f} must contain at least ${min} elements`;
 
 /**
  * A rule applied to every element of a list (class-validator's each: true).
@@ -127,3 +132,25 @@ export const minLength =
   (n: number): Rule =>
   (v, f) =>
     typeof v === "string" && v.length >= n ? null : `${f} must be longer than or equal to ${n} characters`;
+
+/** IsUrl({ require_protocol: true }): http(s) with a dotted host. */
+export const isUrl: Rule = (v, f) => {
+  if (typeof v !== "string") return `${f} must be a URL address`;
+  try {
+    const u = new URL(v);
+    return /^https?:$/.test(u.protocol) && u.hostname.includes(".") && !/\s/.test(v) ? null : `${f} must be a URL address`;
+  } catch {
+    return `${f} must be a URL address`;
+  }
+};
+
+/** A rule with the DTO's own message instead of class-validator's. */
+export const withMessage =
+  (rule: Rule, message: string): Rule =>
+  (v, f) =>
+    rule(v, f) ? message : null;
+
+export const equals =
+  (expected: unknown, message?: string): Rule =>
+  (v, f) =>
+    v === expected ? null : (message ?? `${f} must be equal to ${String(expected)}`);
