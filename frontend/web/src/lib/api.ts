@@ -1370,7 +1370,7 @@ export const modulesApi = {
 
 // ---- Live selling on TikTok -----------------------------------------------
 
-export type LiveMode = "CREATORS" | "SELF";
+export type LiveMode = "CREATORS" | "SELF" | "BOOKING";
 export type LiveSaleStatus =
   | "PENDING_PAYMENT"
   | "PENDING_REVIEW"
@@ -1689,6 +1689,53 @@ export interface CreatorLiveSession {
   earned: number;
   payoutReason: string | null;
   offer: LiveOfferForCreator;
+  // A live a shop booked by the hour: fixed hour, set price.
+  booking: {
+    hourlyRate: number;
+    startsAt: string;
+    endsAt: string | null;
+    respondBy: string | null;
+    earning: number;
+    status: LiveSaleStatus;
+  } | null;
+}
+
+// Monday = 0 … Sunday = 6, hours in the creator's local time.
+export interface BookingWindow {
+  day: number;
+  from: string;
+  to: string;
+}
+
+export const WEEKDAYS = [
+  "Lundi",
+  "Mardi",
+  "Mercredi",
+  "Jeudi",
+  "Vendredi",
+  "Samedi",
+  "Dimanche",
+];
+
+export interface LiveAvailability {
+  hourlyRate: number | null;
+  windows: BookingWindow[];
+  active: boolean;
+  zone: string;
+  limits: { min: number; max: number; commission: number };
+}
+
+export interface BookableCreator {
+  id: string;
+  firstName: string | null;
+  country: string;
+  zone: string;
+  tiktokUsername: string;
+  followers: number;
+  specialties: string[];
+  livesDone: number;
+  hourlyRate: number;
+  windows: BookingWindow[];
 }
 
 export interface CreatorLiveHome {
@@ -1758,6 +1805,16 @@ export const creatorLiveApi = {
     ),
   stop: (sessionId: string) =>
     call<LiveSession>(`/me/live-tasks/sessions/${sessionId}/stop`, post({})),
+  availability: () => call<LiveAvailability>("/me/live-tasks/availability"),
+  setAvailability: (body: {
+    hourlyRate: number;
+    windows: BookingWindow[];
+    active: boolean;
+  }) =>
+    call<LiveAvailability>("/me/live-tasks/availability", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
 };
 
 // ---- Back-office ----
@@ -1773,7 +1830,16 @@ export interface StaffLiveRow extends LiveSale {
 }
 
 export type StaffLiveSession = StaffSession & {
-  live: { id: string; title: string; demo: boolean };
+  live: {
+    id: string;
+    title: string;
+    demo: boolean;
+    mode: LiveMode;
+    startsAt: string;
+    endsAt: string | null;
+    budget: number;
+  };
+  lastSeenAt: string | null;
 };
 
 export interface LiveRate {
@@ -1782,6 +1848,9 @@ export interface LiveRate {
   advertiserPer100: number;
   creatorPer100: number;
   selfFee: number;
+  bookingMinRate: number;
+  bookingMaxRate: number;
+  bookingCommission: number;
 }
 
 export const staffLiveApi = {
@@ -1802,6 +1871,8 @@ export const staffLiveApi = {
     input: {
       decision: "PAY" | "REFUSE";
       peakViewers?: number;
+      // Booked live: minutes the team accepts.
+      minutes?: number;
       reason?: string;
     },
   ) => call<LiveSession>(`/staff/live/sessions/${id}/payout`, post(input)),
@@ -2104,6 +2175,23 @@ export const sellerMarketApi = {
       method: "PATCH",
       body: JSON.stringify({ public: value }),
     }),
+  creators: () => call<BookableCreator[]>("/me/market/creators"),
+  book: (body: {
+    creatorId: string;
+    startsAt: string;
+    hours: number;
+    title: string;
+    productIds?: string[];
+  }) =>
+    call<{ id: string; price: number; respondBy: string; startsAt: string }>(
+      "/me/market/bookings",
+      post(body),
+    ),
+  cancelBooking: (id: string) =>
+    call<{ cancelled: true; refunded: number; kept: number }>(
+      `/me/market/bookings/${id}/cancel`,
+      post({}),
+    ),
   reminders: () => call<string[]>("/me/market/reminders"),
   remind: (sessionId: string) =>
     call<{ reminded: boolean }>(`/me/market/reminders/${sessionId}`, post({})),
@@ -2116,8 +2204,18 @@ export const sellerMarketApi = {
 export interface SellerLive {
   id: string;
   title: string;
-  mode: "CREATORS" | "SELF";
+  mode: "CREATORS" | "SELF" | "BOOKING";
   status: string;
+  statusReason: string | null;
+  booking: {
+    price: number;
+    hourlyRate: number;
+    respondBy: string | null;
+    creator: string | null;
+    cost: number;
+    payout: LivePayoutStatus | null;
+    payoutReason: string | null;
+  } | null;
   startsAt: string;
   endsAt: string | null;
   public: boolean;

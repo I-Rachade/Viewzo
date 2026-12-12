@@ -103,6 +103,7 @@ export default function LiveScreen() {
 
   const { live } = board;
   const self = live.mode === "SELF";
+  const booked = live.mode === "BOOKING";
   const closed = ["COMPLETED", "REJECTED", "CANCELLED"].includes(live.status);
   const handles = new Map(board.sessions.map((s) => [s.id, s.tiktokUsername]));
   const several = board.sessions.filter((s) => s.startedAt).length > 1;
@@ -123,7 +124,9 @@ export default function LiveScreen() {
           </span>{" "}
           {self
             ? `Ton live · ${DATE.format(new Date(live.startsAt))}`
-            : `${DAY.format(new Date(live.startsAt))} → ${live.endsAt ? DAY.format(new Date(live.endsAt)) : "?"} · ${live.slots} créateur${live.slots > 1 ? "s" : ""} · ${live.countries.map(countryName).join(", ")}`}
+            : booked
+              ? `Live réservé · ${DATE.format(new Date(live.startsAt))}${live.endsAt ? ` → ${DATE.format(new Date(live.endsAt))}` : ""}`
+              : `${DAY.format(new Date(live.startsAt))} → ${live.endsAt ? DAY.format(new Date(live.endsAt)) : "?"} · ${live.slots} créateur${live.slots > 1 ? "s" : ""} · ${live.countries.map(countryName).join(", ")}`}
           {live.demo ? " · démo" : ""}
         </p>
         {live.whatsapp && (
@@ -154,13 +157,15 @@ export default function LiveScreen() {
               onClick={() =>
                 act(
                   () => liveApi.cancel(live.id),
-                  live.fundedAt
-                    ? "Annuler cette offre ? Le budget non dépensé revient sur ton solde."
-                    : "Annuler cette offre ?",
+                  booked
+                    ? "Annuler cette réservation ? Gratuit jusqu’à 24 heures avant le live (ou tant que le créateur n’a pas accepté), sinon la moitié du prix revient au créateur."
+                    : live.fundedAt
+                      ? "Annuler cette offre ? Le budget non dépensé revient sur ton solde."
+                      : "Annuler cette offre ?",
                 )
               }
             >
-              Annuler l’offre
+              {booked ? "Annuler la réservation" : "Annuler l’offre"}
             </button>
           </div>
         )}

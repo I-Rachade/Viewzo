@@ -459,6 +459,39 @@ a.chip {
   align-self: end;
 }
 
+.slot {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.slot > label:first-child {
+  grid-column: 1 / -1;
+}
+
+.slot > *,
+.slot input,
+.slot select {
+  min-width: 0;
+  width: 100%;
+}
+
+.slot > button {
+  width: auto;
+  padding-inline: 14px;
+}
+
+@media (min-width: 640px) {
+  .slot {
+    grid-template-columns: 2fr 1fr 1fr auto;
+  }
+
+  .slot > label:first-child {
+    grid-column: auto;
+  }
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -1690,4 +1723,14 @@ ul.files {
   padding-left: 18px;
   display: grid;
   gap: 4px;
+}
+
+.slots {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
 }

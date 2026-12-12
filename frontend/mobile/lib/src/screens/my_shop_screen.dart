@@ -8,6 +8,7 @@ import '../ui/country_select.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../wallet_models.dart';
+import 'live_booking_screens.dart';
 import 'market_lives_screen.dart';
 import 'market_screen.dart';
 
@@ -987,6 +988,52 @@ class _LivesTabState extends State<_LivesTab> {
     if (done == true) _load();
   }
 
+  Future<void> _bookCreator() async {
+    final done = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            BookCreatorScreen(api: widget.api, products: widget.products),
+      ),
+    );
+    if (done == true) _load();
+  }
+
+  Future<void> _cancelBooking(SellerLive live) async {
+    final late =
+        live.sessions.firstOrNull?.status == 'ACCEPTED' &&
+        live.startsAt != null &&
+        live.startsAt!.difference(DateTime.now()) < const Duration(hours: 24);
+    final ok = await showShadDialog<bool>(
+      context: context,
+      builder: (context) => ShadDialog.alert(
+        title: const Text('Annuler la réservation ?'),
+        description: Text(
+          late
+              ? 'Le live est dans moins de 24 heures : la moitié du prix '
+                    'revient au créateur.'
+              : 'Tu es remboursé en entier.',
+        ),
+        actions: [
+          ShadButton.outline(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Garder'),
+          ),
+          ShadButton.destructive(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Annuler la réservation'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.cancelBooking(live.id);
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _error = marketMessage(e));
+    }
+  }
+
   Future<void> _setPublic(SellerLive live, bool value) async {
     try {
       await widget.api.setLivePublic(live.id, value);
@@ -1017,6 +1064,13 @@ class _LivesTabState extends State<_LivesTab> {
             leading: const Icon(LucideIcons.radio),
             onPressed: _plan,
             child: const Text('Programmer mon live'),
+          ),
+          const SizedBox(height: 8),
+          ShadButton.outline(
+            width: double.infinity,
+            leading: const Icon(LucideIcons.userPlus),
+            onPressed: _bookCreator,
+            child: const Text('Réserver un créateur'),
           ),
           const SizedBox(height: 16),
           if (_error != null)
@@ -1049,6 +1103,22 @@ class _LivesTabState extends State<_LivesTab> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    if (l.booking case final b?)
+                      Text(
+                        [
+                          'Réservé${b.creator != null ? ' · ${b.creator}' : ''}',
+                          '${formatFcfa(b.price)} en séquestre',
+                          if (l.sessions.firstOrNull?.status == 'INVITED' &&
+                              b.respondBy != null)
+                            'réponse avant le ${liveDay(b.respondBy!).toLowerCase()} '
+                                'à ${liveHour(b.respondBy!)}',
+                          if (b.cost > 0)
+                            '${formatFcfa(b.cost)} payés au créateur',
+                          ?b.payoutReason,
+                          ?l.statusReason,
+                        ].join(' · '),
+                        style: theme.textTheme.muted.copyWith(fontSize: 12),
+                      ),
                     if (l.hiddenReason != null)
                       Text(
                         'Retiré du programme par l’équipe : ${l.hiddenReason}',
@@ -1090,6 +1160,12 @@ class _LivesTabState extends State<_LivesTab> {
                       value: l.public,
                       onChanged: (v) => _setPublic(l, v),
                     ),
+                    if (l.cancellable)
+                      ShadButton.outline(
+                        size: ShadButtonSize.sm,
+                        onPressed: () => _cancelBooking(l),
+                        child: const Text('Annuler la réservation'),
+                      ),
                   ],
                 ),
               ),

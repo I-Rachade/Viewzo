@@ -535,6 +535,10 @@ class SellerLive {
     required this.public,
     required this.sessions,
     this.hiddenReason,
+    this.status = 'ACTIVE',
+    this.statusReason,
+    this.startsAt,
+    this.booking,
   });
 
   factory SellerLive.fromJson(Map<String, dynamic> json) => SellerLive(
@@ -542,6 +546,19 @@ class SellerLive {
     title: json['title'] as String,
     self: json['mode'] == 'SELF',
     public: json['public'] as bool? ?? true,
+    status: json['status'] as String? ?? 'ACTIVE',
+    statusReason: json['statusReason'] as String?,
+    startsAt: _date(json['startsAt']),
+    booking: switch (json['booking']) {
+      final Map<String, dynamic> b => SellerBooking(
+        price: b['price'] as int,
+        creator: b['creator'] as String?,
+        respondBy: _date(b['respondBy']),
+        cost: b['cost'] as int? ?? 0,
+        payoutReason: b['payoutReason'] as String?,
+      ),
+      _ => null,
+    },
     hiddenReason: json['hiddenAt'] == null
         ? null
         : (json['hiddenReason'] as String? ?? ''),
@@ -559,4 +576,32 @@ class SellerLive {
   /// Set when the team took the live out of the programme.
   final String? hiddenReason;
   final List<SellerLiveSession> sessions;
+  final String status;
+  final String? statusReason;
+  final DateTime? startsAt;
+
+  /// Set for a creator's live booked by the hour.
+  final SellerBooking? booking;
+
+  /// A booking the shop can still cancel.
+  bool get cancellable =>
+      booking != null &&
+      status == 'ACTIVE' &&
+      {'INVITED', 'ACCEPTED'}.contains(sessions.firstOrNull?.status);
+}
+
+class SellerBooking {
+  SellerBooking({
+    required this.price,
+    required this.cost,
+    this.creator,
+    this.respondBy,
+    this.payoutReason,
+  });
+
+  final int price;
+  final int cost;
+  final String? creator;
+  final DateTime? respondBy;
+  final String? payoutReason;
 }

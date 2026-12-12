@@ -331,7 +331,11 @@ class CreatorSession {
       payout = json['payout'] as String,
       earned = json['earned'] as int,
       payoutReason = json['payoutReason'] as String?,
-      offer = LiveOffer.fromJson(json['offer'] as Map<String, dynamic>);
+      offer = LiveOffer.fromJson(json['offer'] as Map<String, dynamic>),
+      booking = switch (json['booking']) {
+        final Map<String, dynamic> b => LiveBookingInfo.fromJson(b),
+        _ => null,
+      };
 
   final String id;
   final String status;
@@ -342,6 +346,116 @@ class CreatorSession {
   final int earned;
   final String? payoutReason;
   final LiveOffer offer;
+
+  /// Set when a shop booked this live by the hour.
+  final LiveBookingInfo? booking;
+}
+
+/// A live a shop booked by the hour: fixed hour, set price.
+class LiveBookingInfo {
+  LiveBookingInfo.fromJson(Map<String, dynamic> json)
+    : hourlyRate = json['hourlyRate'] as int,
+      startsAt = _date(json['startsAt'])!,
+      endsAt = _date(json['endsAt']),
+      respondBy = _date(json['respondBy']),
+      earning = json['earning'] as int;
+
+  final int hourlyRate;
+  final DateTime startsAt;
+  final DateTime? endsAt;
+  final DateTime? respondBy;
+
+  /// What the creator earns for the whole live, Viewzo's share taken off.
+  final int earning;
+
+  int get hours => endsAt == null
+      ? 0
+      : (endsAt!.difference(startsAt).inMinutes / 60).round();
+}
+
+const weekdayNames = [
+  'Lundi',
+  'Mardi',
+  'Mercredi',
+  'Jeudi',
+  'Vendredi',
+  'Samedi',
+  'Dimanche',
+];
+
+/// When a creator can be booked: Monday = 0, hours of their country.
+class BookingWindow {
+  const BookingWindow({
+    required this.day,
+    required this.from,
+    required this.to,
+  });
+
+  BookingWindow.fromJson(Map<String, dynamic> json)
+    : day = json['day'] as int,
+      from = json['from'] as String,
+      to = json['to'] as String;
+
+  final int day;
+  final String from;
+  final String to;
+
+  BookingWindow copyWith({int? day, String? from, String? to}) => BookingWindow(
+    day: day ?? this.day,
+    from: from ?? this.from,
+    to: to ?? this.to,
+  );
+
+  Map<String, Object> toJson() => {'day': day, 'from': from, 'to': to};
+
+  @override
+  String toString() => '${weekdayNames[day]} $from–$to';
+}
+
+List<BookingWindow> _windows(Object? list) => [
+  for (final w in list as List? ?? const [])
+    BookingWindow.fromJson(w as Map<String, dynamic>),
+];
+
+class LiveAvailability {
+  LiveAvailability.fromJson(Map<String, dynamic> json)
+    : hourlyRate = json['hourlyRate'] as int?,
+      windows = _windows(json['windows']),
+      active = json['active'] as bool? ?? false,
+      minRate = (json['limits'] as Map)['min'] as int,
+      maxRate = (json['limits'] as Map)['max'] as int,
+      commission = (json['limits'] as Map)['commission'] as int;
+
+  final int? hourlyRate;
+  final List<BookingWindow> windows;
+  final bool active;
+  final int minRate;
+  final int maxRate;
+
+  /// Viewzo's share of a booking, in percent.
+  final int commission;
+}
+
+/// A creator a shop can book.
+class BookableCreator {
+  BookableCreator.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String,
+      firstName = json['firstName'] as String?,
+      tiktokUsername = json['tiktokUsername'] as String,
+      followers = json['followers'] as int,
+      livesDone = json['livesDone'] as int? ?? 0,
+      hourlyRate = json['hourlyRate'] as int,
+      windows = _windows(json['windows']);
+
+  final String id;
+  final String? firstName;
+  final String tiktokUsername;
+  final int followers;
+  final int livesDone;
+  final int hourlyRate;
+  final List<BookingWindow> windows;
+
+  String get name => firstName ?? '@$tiktokUsername';
 }
 
 class CreatorLiveHome {

@@ -23,6 +23,9 @@ import {
   SellerProduct,
   sellerMarketApi,
   Variant,
+  BookableCreator,
+  BookingWindow,
+  WEEKDAYS,
 } from "@/lib/api";
 import { CountrySelect } from "../country-select";
 import { LoadingCard } from "../loading-card";
@@ -914,6 +917,11 @@ const LIVE_STATUS: Record<string, [string, string]> = {
   CANCELLED: ["Annulé", "refused"],
 };
 
+/** Whether a time is less than 24 hours away: a late cancellation. */
+function withinADay(iso: string) {
+  return new Date(iso).getTime() - Date.now() < 24 * 3600 * 1000;
+}
+
 // Lives: "Programmer mon live" on the shop's TikTok, and what each live
 // brought in on the Marché.
 function Lives({ defaultTiktok }: { defaultTiktok: string }) {
@@ -922,6 +930,7 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
   const [off, setOff] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [booking, setBooking] = useState(false);
 
   const reload = useCallback(
     () =>
@@ -943,6 +952,27 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
       .catch(() => {});
   }, [reload]);
 
+  async function cancelBooking(live: SellerLive) {
+    const late =
+      live.sessions[0]?.status === "ACCEPTED" && withinADay(live.startsAt);
+    if (
+      !window.confirm(
+        late
+          ? "Le live est dans moins de 24 heures : la moitié du prix revient au créateur. Annuler quand même ?"
+          : "Annuler cette réservation ? Tu es remboursé en entier.",
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      await sellerMarketApi.cancelBooking(live.id);
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function setPublic(live: SellerLive) {
     setError(null);
     try {
@@ -959,6 +989,18 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
         <h2>Lives</h2>
         <p>La vente en live n’est pas encore ouverte sur Viewzo.</p>
       </div>
+    );
+  }
+  const visible = products.filter((p) => p.published && p.active && !p.hiddenAt);
+  if (booking) {
+    return (
+      <BookCreator
+        products={visible}
+        onDone={(created) => {
+          setBooking(false);
+          if (created) reload();
+        }}
+      />
     );
   }
   if (planning) {
@@ -986,9 +1028,14 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
             pour lui.
           </p>
         </div>
-        <button className="coral" onClick={() => setPlanning(true)}>
-          Programmer mon live
-        </button>
+        <div className={styles.itemActions}>
+          <button className="coral" onClick={() => setPlanning(true)}>
+            Programmer mon live
+          </button>
+          <button className="secondary" onClick={() => setBooking(true)}>
+            Réserver un créateur
+          </button>
+        </div>
       </div>
       {error && <p className="error">{error}</p>}
       {lives === null && !error && <div className="skeleton" />}
@@ -999,9 +1046,26 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
             <header>
               <strong>{l.title}</strong>
               <span>
-                {l.mode === "SELF" ? "Mon live" : "Avec des créateurs"}
+                {l.mode === "SELF"
+                  ? "Mon live"
+                  : l.mode === "BOOKING"
+                    ? `Réservé${l.booking?.creator ? ` · ${l.booking.creator}` : ""}`
+                    : "Avec des créateurs"}
               </span>
             </header>
+            {l.booking && (
+              <p className="hint">
+                {formatFcfa(l.booking.price)} en séquestre
+                {l.sessions[0]?.status === "INVITED" && l.booking.respondBy
+                  ? ` · réponse du créateur attendue avant le ${DATE.format(new Date(l.booking.respondBy))}`
+                  : ""}
+                {l.booking.cost > 0
+                  ? ` · ${formatFcfa(l.booking.cost)} payés au créateur`
+                  : ""}
+                {l.booking.payoutReason ? ` · ${l.booking.payoutReason}` : ""}
+                {l.statusReason ? ` · ${l.statusReason}` : ""}
+              </p>
+            )}
             {l.hiddenAt && (
               <p className="error">
                 Retiré du programme par l’équipe : {l.hiddenReason}
@@ -1035,6 +1099,18 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
               <Link className="button secondary" href={`/live/${l.id}`}>
                 Ouvrir le live
               </Link>
+              {l.mode === "BOOKING" &&
+                l.status === "ACTIVE" &&
+                ["INVITED", "ACCEPTED"].includes(
+                  l.sessions[0]?.status ?? "",
+                ) && (
+                  <button
+                    className="secondary"
+                    onClick={() => cancelBooking(l)}
+                  >
+                    Annuler la réservation
+                  </button>
+                )}
               <label className={styles.inline}>
                 <input
                   type="checkbox"
@@ -1171,6 +1247,199 @@ function PlanLive({
           onClick={() => onDone(false)}
         >
           Annuler
+        </button>
+      </div>
+    </form>
+  );
+}
+
+
+function windowsText(windows: BookingWindow[]) {
+  return windows
+    .slice(0, 4)
+    .map((w) => `${WEEKDAYS[w.day]} ${w.from}–${w.to}`)
+    .join(" · ")
+    .concat(windows.length > 4 ? " …" : "");
+}
+
+// "datetime-local" value two days from now at 18:00, in the browser's zone.
+function inTwoDays() {
+  const d = new Date(Date.now() + 2 * 24 * 3600 * 1000);
+  d.setHours(18, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T18:00`;
+}
+
+// "Réserver un créateur": pick a creator, then the hour, the length, the
+// products. The price goes in escrow until the live is done.
+function BookCreator({
+  products,
+  onDone,
+}: {
+  products: SellerProduct[];
+  onDone: (created: boolean) => void;
+}) {
+  const [creators, setCreators] = useState<BookableCreator[] | null>(null);
+  const [picked, setPicked] = useState<BookableCreator | null>(null);
+  const [title, setTitle] = useState("");
+  const [at, setAt] = useState(inTwoDays);
+  const [hours, setHours] = useState(1);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    sellerMarketApi.creators().then(setCreators, (e) => {
+      setCreators([]);
+      setError((e as Error).message);
+    });
+  }, []);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!picked) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await sellerMarketApi.book({
+        creatorId: picked.id,
+        startsAt: new Date(at).toISOString(),
+        hours,
+        title: title.trim(),
+        productIds: chosen,
+      });
+      onDone(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!picked) {
+    return (
+      <div className="card wide">
+        <div className={styles.head}>
+          <div>
+            <h2>Réserver un créateur</h2>
+            <p className="hint">
+              Un créateur vend tes produits dans son live TikTok. Tu paies
+              l’heure depuis ton solde : l’argent reste bloqué jusqu’au live et
+              le créateur n’est payé que s’il fait au moins 80 % du temps
+              réservé. Annulation gratuite jusqu’à 24 heures avant.
+            </p>
+          </div>
+          <button className="secondary" onClick={() => onDone(false)}>
+            Retour
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        {creators === null && <div className="skeleton" />}
+        {creators?.length === 0 && !error && (
+          <p>Aucun créateur ne prend de réservation dans ton pays pour l’instant.</p>
+        )}
+        <div className={styles.list}>
+          {creators?.map((c) => (
+            <article key={c.id} className={styles.liveItem}>
+              <header>
+                <strong>
+                  {c.firstName ?? "Créateur"} · @{c.tiktokUsername}
+                </strong>
+                <span>{formatFcfa(c.hourlyRate)} / heure</span>
+              </header>
+              <p className="hint">
+                {c.followers.toLocaleString("fr-FR")} abonnés ·{" "}
+                {c.livesDone} live{c.livesDone > 1 ? "s" : ""} fait
+                {c.livesDone > 1 ? "s" : ""}
+              </p>
+              <p className="hint">Disponible : {windowsText(c.windows)}</p>
+              <div className={styles.itemActions}>
+                <button className="coral" onClick={() => setPicked(c)}>
+                  Réserver
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const price = picked.hourlyRate * hours;
+  return (
+    <form className="card wide" onSubmit={submit}>
+      <h2>Réserver {picked.firstName ?? `@${picked.tiktokUsername}`}</h2>
+      <p className="hint">
+        @{picked.tiktokUsername} · {formatFcfa(picked.hourlyRate)} de l’heure ·
+        disponible {windowsText(picked.windows)} (heure de son pays). Le
+        créateur a 12 heures pour accepter, sinon tu es remboursé.
+      </p>
+      <label>
+        Titre du live
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Ex. Soldes de Noël"
+          minLength={3}
+          maxLength={80}
+          required
+        />
+      </label>
+      <label>
+        Date et heure (au moins 24 heures à l’avance)
+        <input
+          type="datetime-local"
+          value={at}
+          onChange={(e) => setAt(e.target.value)}
+          required
+        />
+      </label>
+      <label>
+        Durée
+        <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+          {[1, 2, 3].map((h) => (
+            <option key={h} value={h}>
+              {h} heure{h > 1 ? "s" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      <fieldset className={styles.pick}>
+        <legend>Produits à vendre</legend>
+        <p className="hint">
+          {chosen.length
+            ? `${chosen.length} choisi${chosen.length > 1 ? "s" : ""}`
+            : "Aucun choisi : tous tes produits en ligne sont montrés."}
+        </p>
+        {products.map((p) => (
+          <label key={p.id} className={styles.inline}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(p.id)}
+              onChange={() =>
+                setChosen((c) =>
+                  c.includes(p.id) ? c.filter((x) => x !== p.id) : [...c, p.id],
+                )
+              }
+            />
+            {p.name} · {formatFcfa(p.price)}
+          </label>
+        ))}
+      </fieldset>
+      <p>
+        Total : <b>{formatFcfa(price)}</b>, bloqué sur ton solde jusqu’au live.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <div className={styles.itemActions}>
+        <button type="submit" className="coral" disabled={busy}>
+          {busy ? "Réservation…" : `Réserver · ${formatFcfa(price)}`}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => setPicked(null)}
+        >
+          Choisir un autre créateur
         </button>
       </div>
     </form>

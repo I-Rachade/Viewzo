@@ -36,6 +36,10 @@ function sellers(s: LiveSaleRow) {
     const own = s.sessions[0];
     return `Ton live @${own?.tiktokUsername ?? "?"} · ${DATE.format(new Date(s.startsAt))}`;
   }
+  if (s.mode === "BOOKING") {
+    const booked = s.sessions[0];
+    return `Live réservé avec @${booked?.tiktokUsername ?? "?"} · ${DATE.format(new Date(s.startsAt))}`;
+  }
   const taken = s.sessions.filter((x) =>
     ["INVITED", "ACCEPTED", "RUNNING", "ENDED"].includes(x.status),
   );

@@ -44,6 +44,10 @@ import {
   slotCap,
   WITHDRAW_BLOCK_DAYS,
   audienceFlag,
+  bookingCancelCost,
+  bookingPayout,
+  bookingSplit,
+  readMinutes,
 } from './billing';
 import type { CreateLiveDto } from './dto/live.dto';
 import type {
@@ -136,6 +140,9 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
           advertiserPer100: row.advertiserPer100,
           creatorPer100: row.creatorPer100,
           selfFee: row.selfFee,
+          bookingMinRate: row.bookingMinRate,
+          bookingMaxRate: row.bookingMaxRate,
+          bookingCommission: row.bookingCommission,
         }
       : DEFAULT_LIVE_RATES;
   }
@@ -166,6 +173,12 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
             row?.advertiserPer100 ?? DEFAULT_LIVE_RATES.advertiserPer100,
           creatorPer100: row?.creatorPer100 ?? DEFAULT_LIVE_RATES.creatorPer100,
           selfFee: row?.selfFee ?? DEFAULT_LIVE_RATES.selfFee,
+          bookingMinRate:
+            row?.bookingMinRate ?? DEFAULT_LIVE_RATES.bookingMinRate,
+          bookingMaxRate:
+            row?.bookingMaxRate ?? DEFAULT_LIVE_RATES.bookingMaxRate,
+          bookingCommission:
+            row?.bookingCommission ?? DEFAULT_LIVE_RATES.bookingCommission,
         };
       }),
     };
@@ -180,6 +193,19 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     const code = country.toUpperCase();
     return this.prisma.$transaction(async (tx) => {
       const before = await tx.liveRate.findUnique({ where: { country: code } });
+      const min =
+        dto.bookingMinRate ??
+        before?.bookingMinRate ??
+        DEFAULT_LIVE_RATES.bookingMinRate;
+      const max =
+        dto.bookingMaxRate ??
+        before?.bookingMaxRate ??
+        DEFAULT_LIVE_RATES.bookingMaxRate;
+      if (min > max) {
+        throw new BadRequestException(
+          'Le prix minimum de l’heure dépasse le maximum',
+        );
+      }
       const after = await tx.liveRate.upsert({
         where: { country: code },
         create: { country: code, ...dto },
@@ -317,7 +343,10 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
 
   /** The advertiser withdraws an offer nobody is selling right now. */
   async cancelOwn(sellerId: string, liveId: string) {
-    await this.lives.ownLive(sellerId, liveId);
+    const own = await this.lives.ownLive(sellerId, liveId);
+    if (own.mode === LiveMode.BOOKING) {
+      return this.cancelBooking(sellerId, liveId);
+    }
     const result = await this.prisma.$transaction(async (tx) => {
       await this.wallet.lock(tx, `live:${liveId}`);
       const live = await tx.liveSale.findUniqueOrThrow({
@@ -557,7 +586,9 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
           sessions: { none: { creatorId: userId } },
         },
         include: {
-          seller: { select: { firstName: true } },
+          seller: {
+            select: { firstName: true, shop: { select: { name: true } } },
+          },
           _count: {
             select: { sessions: { where: { status: { in: TAKEN } } } },
           },
@@ -569,7 +600,11 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
         where: { creatorId: userId },
         include: {
           live: {
-            include: { seller: { select: { firstName: true } } },
+            include: {
+              seller: {
+                select: { firstName: true, shop: { select: { name: true } } },
+              },
+            },
           },
         },
         orderBy: { createdAt: 'desc' },
@@ -579,12 +614,16 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     const rates = await this.rates(ctx.country);
     const offerView = async (
       live: Prisma.LiveSaleGetPayload<{
-        include: { seller: { select: { firstName: true } } };
+        include: {
+          seller: {
+            select: { firstName: true; shop: { select: { name: true } } };
+          };
+        };
       }>,
     ) => ({
       id: live.id,
       title: live.title,
-      shop: live.seller.firstName,
+      shop: live.seller.shop?.name ?? live.seller.firstName,
       startsAt: live.startsAt,
       endsAt: live.endsAt,
       slots: live.slots,
@@ -630,6 +669,21 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
           earned: s.earned,
           payoutReason: s.payoutReason,
           offer: await offerView(s.live),
+          booking:
+            s.live.mode === LiveMode.BOOKING
+              ? {
+                  hourlyRate: s.live.hourlyRate ?? 0,
+                  startsAt: s.live.startsAt,
+                  endsAt: s.live.endsAt,
+                  respondBy: s.live.respondBy,
+                  // What the creator earns for the whole live.
+                  earning: bookingSplit(
+                    s.live.budget,
+                    s.live.commissionPct ?? 0,
+                  ).earned,
+                  status: s.live.status,
+                }
+              : null,
         })),
       ),
     };
@@ -717,6 +771,9 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     if (session.status !== LiveSessionStatus.INVITED) {
       throw new ConflictException('Invitation déjà traitée');
     }
+    if (session.live.mode === LiveMode.BOOKING) {
+      return this.respondBooking(userId, session, accept);
+    }
     if (!accept) {
       await this.prisma.liveSession.updateMany({
         where: { id: sessionId, status: LiveSessionStatus.INVITED },
@@ -728,11 +785,12 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
       );
       return { status: LiveSessionStatus.DECLINED };
     }
+    if (!scheduledAt) throw new BadRequestException('Choisis ton heure');
     const ctx = await this.eligibility(userId);
     if (!ctx.eligible || !ctx.tiktok) {
       throw new ForbiddenException(ctx.reason ?? 'Live indisponible');
     }
-    const at = new Date(scheduledAt!);
+    const at = new Date(scheduledAt);
     const updated = await this.prisma.$transaction(async (tx) => {
       await this.wallet.lock(tx, `live:${session.liveId}`);
       const live = await this.openOffer(tx, session.liveId);
@@ -767,6 +825,11 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     if (session.status !== LiveSessionStatus.ACCEPTED) {
       throw new ConflictException('Seul un live pas encore commencé change');
     }
+    if (session.live.mode === LiveMode.BOOKING) {
+      throw new ConflictException(
+        'L’heure d’un live réservé est fixée avec la boutique',
+      );
+    }
     const live = await this.prisma.liveSale.findUniqueOrThrow({
       where: { id: session.liveId },
     });
@@ -790,6 +853,9 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     const session = await this.ownSession(userId, sessionId);
     if (session.status !== LiveSessionStatus.ACCEPTED) {
       throw new ConflictException('Seul un live pas encore commencé se quitte');
+    }
+    if (session.live.mode === LiveMode.BOOKING) {
+      return this.withdrawBooking(userId, session);
     }
     const standing = await this.prisma.$transaction(async (tx) => {
       await this.wallet.lock(tx, `live:${session.liveId}`);
@@ -857,7 +923,7 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException('Cette offre n’est pas ouverte');
     }
     const now = Date.now();
-    if (live.mode === LiveMode.CREATORS) {
+    if (live.mode !== LiveMode.SELF) {
       if (now < live.startsAt.getTime() - EARLY_START_MS) {
         throw new ConflictException(
           'La période de cette offre n’a pas encore commencé',
@@ -966,6 +1032,7 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (!session.creatorId) return;
+    if (live.mode === LiveMode.BOOKING) return this.settleBooking(sessionId);
     const minutes = this.minutes(session);
     if (minutes >= MIN_PAID_MINUTES) {
       await this.prisma.liveCreatorStanding.updateMany({
@@ -1124,6 +1191,447 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  // --- Lives booked by the hour ------------------------------------------------
+
+  /** Last sign of a live on TikTok: viewers, connection or a comment. */
+  private async lastSign(sessionId: string, lastSeenAt: Date | null) {
+    const comment = await this.prisma.liveComment.findFirst({
+      where: { sessionId },
+      orderBy: { at: 'desc' },
+      select: { at: true },
+    });
+    const times = [lastSeenAt, comment?.at]
+      .filter((d): d is Date => Boolean(d))
+      .map((d) => Math.min(d.getTime(), Date.now()));
+    return times.length ? new Date(Math.max(...times)) : null;
+  }
+
+  /** Minutes of a booked live seen on TikTok, for the session as it is now. */
+  async bookingReadMinutes(sessionId: string) {
+    const s = await this.prisma.liveSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: { startedAt: true, endedAt: true, lastSeenAt: true },
+    });
+    return readMinutes({
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      lastSeenAt: await this.lastSign(sessionId, s.lastSeenAt),
+    });
+  }
+
+  /**
+   * A booked live is over: the full price from 80 % of the booked time read
+   * on TikTok, the share read below. When TikTok could not be read or the
+   * audience looks unusual, the team decides first.
+   */
+  private async settleBooking(sessionId: string) {
+    const session = await this.prisma.liveSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      include: { live: true },
+    });
+    const { live } = session;
+    const creatorId = session.creatorId!;
+    const read = await this.bookingReadMinutes(sessionId);
+    const lastSign = await this.lastSign(sessionId, session.lastSeenAt);
+    if (read >= MIN_PAID_MINUTES) {
+      await this.prisma.liveCreatorStanding.updateMany({
+        where: { userId: creatorId },
+        data: { withdrawStreak: 0 },
+      });
+    }
+    const flag = audienceFlag({
+      peakViewers: session.peakViewers,
+      followers: session.followers,
+      spike: Boolean(session.flag),
+    });
+    const unread = !lastSign && this.minutes(session) >= MIN_PAID_MINUTES;
+    if (!live.demo && (unread || (flag && read >= MIN_PAID_MINUTES))) {
+      const why = unread
+        ? 'Lecture TikTok impossible : l’équipe vérifie la durée du live'
+        : 'Audience à vérifier par l’équipe avant paiement';
+      await this.prisma.liveSession.update({
+        where: { id: sessionId },
+        data: {
+          flag: flag ?? 'Live non lu sur TikTok',
+          payout: LivePayoutStatus.TO_REVIEW,
+          payoutReason: why,
+        },
+      });
+      await this.notifications.notify(creatorId, {
+        type: NotificationType.LIVE_UPDATED,
+        title: `Live terminé : ${live.title}`,
+        body: `${why}. Tu es payé dès sa décision.`,
+        link: '/lives',
+      });
+      return;
+    }
+    const { earned } = await this.payBooking(sessionId, read, null);
+    await this.complete(live.id, new Date());
+    await this.notifications.notify(creatorId, {
+      type: NotificationType.LIVE_UPDATED,
+      title: `Live terminé : ${live.title}`,
+      body:
+        earned > 0
+          ? `${fcfa(earned)} gagnés pour ${Math.round(read)} minutes de live.`
+          : live.demo
+            ? 'Live de démonstration : pas de paiement.'
+            : `Live de moins de ${MIN_PAID_MINUTES} minutes lu sur TikTok : pas de paiement.`,
+      link: '/lives',
+    });
+  }
+
+  /** Pays a booked live from its escrow, after Viewzo's share. */
+  private async payBooking(
+    sessionId: string,
+    minutes: number,
+    actor: StaffActor | null,
+    reason?: string | null,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const head = await tx.liveSession.findUniqueOrThrow({
+        where: { id: sessionId },
+        select: { liveId: true, creatorId: true },
+      });
+      await this.wallet.lock(tx, `live:${head.liveId}`);
+      await this.wallet.lock(tx, head.creatorId!);
+      const session = await tx.liveSession.findUniqueOrThrow({
+        where: { id: sessionId },
+        include: {
+          live: true,
+          creator: {
+            select: { profiles: { where: { type: ProfileType.CREATOR } } },
+          },
+        },
+      });
+      const { live } = session;
+      if (
+        session.payout === LivePayoutStatus.PAID ||
+        session.payout === LivePayoutStatus.REFUSED
+      ) {
+        throw new ConflictException('Ce live est déjà réglé');
+      }
+      const booked =
+        (live.endsAt!.getTime() - live.startsAt.getTime()) / 60_000;
+      const remaining = live.budget - live.spent - live.refunded;
+      const split = live.demo
+        ? { cost: 0, earned: 0, fee: 0 }
+        : bookingPayout({
+            price: Math.min(live.budget, remaining),
+            bookedMinutes: booked,
+            readMinutes: minutes,
+            commissionPct: live.commissionPct ?? 0,
+          });
+      const level = session.creator!.profiles[0]?.level ?? 1;
+      let earned = split.earned;
+      if (level < 2 && earned > 0) {
+        const total = await this.wallet.earningsSoFar(tx, session.creatorId!);
+        earned = Math.min(earned, Math.max(0, LEVEL1_EARNINGS_CAP - total));
+      }
+      const payoutReason =
+        reason ??
+        (split.cost === 0
+          ? live.demo
+            ? 'Live de démonstration : pas de paiement.'
+            : `Moins de ${MIN_PAID_MINUTES} minutes lues sur TikTok`
+          : split.cost < live.budget
+            ? `${Math.round(minutes)} minutes sur ${Math.round(booked)} : paiement au prorata`
+            : earned < split.earned
+              ? 'Plafond des gains du niveau 1 atteint'
+              : null);
+      await tx.liveSession.update({
+        where: { id: sessionId },
+        data: {
+          cost: split.cost,
+          earned,
+          payout:
+            split.cost > 0 ? LivePayoutStatus.PAID : LivePayoutStatus.NONE,
+          payoutReason,
+        },
+      });
+      if (split.cost > 0) {
+        await tx.liveSale.update({
+          where: { id: live.id },
+          data: { spent: { increment: split.cost } },
+        });
+      }
+      if (earned > 0) {
+        await tx.transaction.create({
+          data: {
+            userId: session.creatorId!,
+            type: TransactionType.EARNING,
+            amount: earned,
+            currency: CURRENCY,
+            availableAt: availableAt(level),
+            liveId: live.id,
+            liveSessionId: sessionId,
+            note: `Live réservé « ${live.title} » · ${Math.round(minutes)} min`,
+          },
+        });
+      }
+      if (actor) {
+        await this.audit.record(tx, {
+          actor,
+          action: 'live.payout',
+          entity: 'LiveSession',
+          entityId: sessionId,
+          before: { payout: session.payout },
+          after: {
+            payout: LivePayoutStatus.PAID,
+            minutes,
+            cost: split.cost,
+            earned,
+          },
+          reason: reason ?? null,
+        });
+      }
+      return { cost: split.cost, earned };
+    });
+  }
+
+  /**
+   * The shop cancels a booking: free while the creator has not accepted or a
+   * day ahead, half the price to the creator after that.
+   */
+  async cancelBooking(sellerId: string, liveId: string) {
+    await this.lives.ownLive(sellerId, liveId);
+    const result = await this.prisma.$transaction(async (tx) => {
+      await this.wallet.lock(tx, `live:${liveId}`);
+      const live = await tx.liveSale.findUniqueOrThrow({
+        where: { id: liveId },
+        include: {
+          sessions: {
+            include: {
+              creator: {
+                select: {
+                  profiles: { where: { type: ProfileType.CREATOR } },
+                },
+              },
+            },
+          },
+        },
+      });
+      const session = live.sessions[0];
+      if (
+        live.mode !== LiveMode.BOOKING ||
+        live.status !== LiveSaleStatus.ACTIVE ||
+        !session ||
+        (session.status !== LiveSessionStatus.INVITED &&
+          session.status !== LiveSessionStatus.ACCEPTED)
+      ) {
+        throw new ConflictException(
+          'Cette réservation ne peut plus être annulée',
+        );
+      }
+      const due = bookingCancelCost({
+        price: live.budget,
+        startsAt: live.startsAt,
+        accepted: session.status === LiveSessionStatus.ACCEPTED,
+      });
+      let earned = 0;
+      if (due > 0 && !live.demo) {
+        await this.wallet.lock(tx, session.creatorId!);
+        const split = bookingSplit(due, live.commissionPct ?? 0);
+        const level = session.creator!.profiles[0]?.level ?? 1;
+        earned = split.earned;
+        if (level < 2) {
+          const total = await this.wallet.earningsSoFar(tx, session.creatorId!);
+          earned = Math.min(earned, Math.max(0, LEVEL1_EARNINGS_CAP - total));
+        }
+        await tx.liveSale.update({
+          where: { id: liveId },
+          data: { spent: { increment: due } },
+        });
+        if (earned > 0) {
+          await tx.transaction.create({
+            data: {
+              userId: session.creatorId!,
+              type: TransactionType.EARNING,
+              amount: earned,
+              currency: CURRENCY,
+              availableAt: availableAt(level),
+              liveId,
+              liveSessionId: session.id,
+              note: `Annulation tardive · live « ${live.title} »`,
+            },
+          });
+        }
+      }
+      await tx.liveSession.update({
+        where: { id: session.id },
+        data: {
+          status: LiveSessionStatus.CANCELLED,
+          cost: due,
+          earned,
+          payout: due > 0 ? LivePayoutStatus.PAID : LivePayoutStatus.NONE,
+          payoutReason:
+            due > 0 ? 'Annulée moins de 24 heures avant le live' : null,
+        },
+      });
+      await tx.liveSale.update({
+        where: { id: liveId },
+        data: {
+          status: LiveSaleStatus.CANCELLED,
+          statusReason: 'Annulée par la boutique',
+          completedAt: new Date(),
+        },
+      });
+      const refunded = await this.refundRemaining(tx, liveId);
+      return {
+        refunded,
+        kept: due,
+        earned,
+        title: live.title,
+        creatorId: session.creatorId!,
+      };
+    });
+    await this.notifications.notify(result.creatorId, {
+      type: NotificationType.LIVE_UPDATED,
+      title: `Réservation annulée : ${result.title}`,
+      body:
+        result.earned > 0
+          ? `La boutique a annulé moins de 24 heures avant : ${fcfa(result.earned)} pour toi.`
+          : 'La boutique a annulé ce live. Cela ne compte pas contre toi.',
+      link: '/lives',
+    });
+    return {
+      cancelled: true as const,
+      refunded: result.refunded,
+      kept: result.kept,
+    };
+  }
+
+  /** The creator answers a booking; refusing gives the shop its money back. */
+  private async respondBooking(
+    userId: string,
+    session: { id: string; liveId: string; tiktokUsername: string },
+    accept: boolean,
+  ) {
+    if (accept) {
+      const ctx = await this.eligibility(userId);
+      if (!ctx.eligible) {
+        throw new ForbiddenException(ctx.reason ?? 'Live indisponible');
+      }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await this.wallet.lock(tx, `live:${session.liveId}`);
+      const live = await tx.liveSale.findUniqueOrThrow({
+        where: { id: session.liveId },
+      });
+      if (
+        live.status !== LiveSaleStatus.ACTIVE ||
+        (live.respondBy && live.respondBy <= new Date())
+      ) {
+        throw new ConflictException(
+          'Cette réservation n’attend plus ta réponse',
+        );
+      }
+      const claimed = await tx.liveSession.updateMany({
+        where: { id: session.id, status: LiveSessionStatus.INVITED },
+        data: accept
+          ? { status: LiveSessionStatus.ACCEPTED, acceptedAt: new Date() }
+          : { status: LiveSessionStatus.DECLINED },
+      });
+      if (!claimed.count)
+        throw new ConflictException('Réservation déjà traitée');
+      if (!accept) {
+        await tx.liveSale.update({
+          where: { id: live.id },
+          data: {
+            status: LiveSaleStatus.CANCELLED,
+            statusReason: 'Refusée par le créateur',
+            completedAt: new Date(),
+          },
+        });
+        await this.refundRemaining(tx, live.id);
+      }
+    });
+    const live = await this.prisma.liveSale.findUniqueOrThrow({
+      where: { id: session.liveId },
+      select: { startsAt: true, budget: true },
+    });
+    await this.tellSeller(
+      session.liveId,
+      accept
+        ? `@${session.tiktokUsername} a accepté ta réservation`
+        : `@${session.tiktokUsername} a refusé ta réservation : ${fcfa(live.budget)} reviennent sur ton solde`,
+      accept ? live.startsAt : undefined,
+    );
+    return this.prisma.liveSession.findUniqueOrThrow({
+      where: { id: session.id },
+      select: SESSION_SELECT,
+    });
+  }
+
+  /** The creator leaves an accepted booking: refunded, counted as a withdrawal. */
+  private async withdrawBooking(
+    userId: string,
+    session: { id: string; liveId: string; tiktokUsername: string },
+  ) {
+    const standing = await this.prisma.$transaction(async (tx) => {
+      await this.wallet.lock(tx, `live:${session.liveId}`);
+      const claimed = await tx.liveSession.updateMany({
+        where: { id: session.id, status: LiveSessionStatus.ACCEPTED },
+        data: { status: LiveSessionStatus.WITHDRAWN },
+      });
+      if (!claimed.count) throw new ConflictException('Live déjà commencé');
+      await tx.liveSale.update({
+        where: { id: session.liveId },
+        data: {
+          status: LiveSaleStatus.CANCELLED,
+          statusReason: 'Le créateur s’est retiré',
+          completedAt: new Date(),
+        },
+      });
+      await this.refundRemaining(tx, session.liveId);
+      return this.penalize(tx, userId);
+    });
+    await this.tellSeller(
+      session.liveId,
+      `@${session.tiktokUsername} s’est retiré : ta réservation est remboursée`,
+    );
+    return { status: LiveSessionStatus.WITHDRAWN, ...standing };
+  }
+
+  /** Bookings the creator did not answer in time: the shop is refunded. */
+  async lapseBookings(now = new Date()) {
+    const due = await this.prisma.liveSale.findMany({
+      where: {
+        mode: LiveMode.BOOKING,
+        status: LiveSaleStatus.ACTIVE,
+        respondBy: { lte: now },
+        sessions: { some: { status: LiveSessionStatus.INVITED } },
+      },
+      select: { id: true },
+    });
+    for (const { id } of due) {
+      const lapsed = await this.prisma.$transaction(async (tx) => {
+        await this.wallet.lock(tx, `live:${id}`);
+        const claimed = await tx.liveSession.updateMany({
+          where: { liveId: id, status: LiveSessionStatus.INVITED },
+          data: { status: LiveSessionStatus.DECLINED },
+        });
+        if (!claimed.count) return false;
+        await tx.liveSale.update({
+          where: { id },
+          data: {
+            status: LiveSaleStatus.CANCELLED,
+            statusReason: 'Pas de réponse du créateur sous 12 heures',
+            completedAt: now,
+          },
+        });
+        await this.refundRemaining(tx, id);
+        return true;
+      });
+      if (lapsed) {
+        await this.tellSeller(
+          id,
+          'Le créateur n’a pas répondu sous 12 heures : ta réservation est remboursée',
+        );
+      }
+    }
+    return due.length;
+  }
+
   // --- Closing ---------------------------------------------------------------
 
   /**
@@ -1132,9 +1640,10 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
    * live waits for the team the unspent escrow goes back to the advertiser.
    */
   async closeDue(now = new Date()) {
+    await this.lapseBookings(now);
     const due = await this.prisma.liveSale.findMany({
       where: {
-        mode: LiveMode.CREATORS,
+        mode: { in: [LiveMode.CREATORS, LiveMode.BOOKING] },
         status: LiveSaleStatus.ACTIVE,
         endsAt: { lte: now },
       },
@@ -1470,7 +1979,18 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
       select: {
         ...SESSION_SELECT,
         creator: { select: { id: true, firstName: true, country: true } },
-        live: { select: { id: true, title: true, demo: true } },
+        live: {
+          select: {
+            id: true,
+            title: true,
+            demo: true,
+            mode: true,
+            startsAt: true,
+            endsAt: true,
+            budget: true,
+          },
+        },
+        lastSeenAt: true,
       },
       orderBy: { endedAt: 'desc' },
       take: 200,
@@ -1487,7 +2007,7 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
       where: { id: sessionId },
       include: {
         creator: { select: { country: true } },
-        live: { select: { title: true, sellerId: true } },
+        live: { select: { title: true, sellerId: true, mode: true } },
       },
     });
     if (!session || !session.creatorId) {
@@ -1500,8 +2020,16 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException('Ce live est déjà réglé');
     }
     const reason = dto.reason?.trim() || null;
+    const booking = session.live.mode === LiveMode.BOOKING;
     let earned = 0;
-    if (dto.decision === 'PAY') {
+    if (dto.decision === 'PAY' && booking) {
+      ({ earned } = await this.payBooking(
+        sessionId,
+        dto.minutes ?? (await this.bookingReadMinutes(sessionId)),
+        actor,
+        reason,
+      ));
+    } else if (dto.decision === 'PAY') {
       earned = await this.payCreator(
         sessionId,
         dto.peakViewers ?? session.peakViewers,
@@ -1547,8 +2075,7 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
     });
     if (
       live.status === LiveSaleStatus.ACTIVE &&
-      live.endsAt &&
-      live.endsAt <= new Date()
+      (booking || (live.endsAt && live.endsAt <= new Date()))
     ) {
       await this.complete(session.liveId, new Date());
     }
@@ -1563,7 +2090,13 @@ export class LiveOffersService implements OnModuleInit, OnModuleDestroy {
   private async ownSession(userId: string, sessionId: string) {
     const session = await this.prisma.liveSession.findFirst({
       where: { id: sessionId, creatorId: userId },
-      select: { id: true, liveId: true, status: true, tiktokUsername: true },
+      select: {
+        id: true,
+        liveId: true,
+        status: true,
+        tiktokUsername: true,
+        live: { select: { mode: true } },
+      },
     });
     if (!session) throw new NotFoundException('Live introuvable');
     return session;
