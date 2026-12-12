@@ -5,6 +5,11 @@ export const PLATFORM_MODULES = {
     description:
       'Les vendeurs lisent les commentaires de leurs lives TikTok, l’IA repère les acheteurs et crée les paniers.',
   },
+  MARKETPLACE: {
+    name: 'Viewzo Marché',
+    description:
+      'Boutiques publiques et Marché : les vendeurs publient leurs produits, les acheteurs commandent sur WhatsApp avec un code.',
+  },
 } as const;
 
 export type ModuleKey = keyof typeof PLATFORM_MODULES;

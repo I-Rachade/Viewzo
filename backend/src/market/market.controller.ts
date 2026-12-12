@@ -1,0 +1,174 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  StreamableFile,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+import { clientIp } from '../auth/client-ip';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import type { AuthUser } from '../auth/jwt.strategy';
+import {
+  ModuleEnabledGuard,
+  RequiresModule,
+} from '../modules/module-enabled.guard';
+import {
+  MarketProductDto,
+  MarketQueryDto,
+  OrderDto,
+  ReportDto,
+  ShopDto,
+  UpdateMarketProductDto,
+} from './dto/market.dto';
+import { MAX_IMAGE_BYTES, MarketService } from './market.service';
+import type { UploadedImage } from './market.service';
+
+type AuthReq = { user: AuthUser };
+
+// The public Marché: no login, so shops can share their link anywhere.
+@Controller('market')
+@UseGuards(ModuleEnabledGuard)
+@RequiresModule('MARKETPLACE')
+export class MarketController {
+  constructor(private readonly market: MarketService) {}
+
+  @Get('categories')
+  categories() {
+    return this.market.categories();
+  }
+
+  @Get('stats')
+  stats() {
+    return this.market.stats();
+  }
+
+  @Get('products')
+  products(@Query() query: MarketQueryDto) {
+    return this.market.products(query);
+  }
+
+  @Get('products/:id')
+  product(@Param('id', ParseUUIDPipe) id: string) {
+    return this.market.product(id);
+  }
+
+  @Post('products/:id/order')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  order(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: OrderDto,
+  ) {
+    return this.market.order(id, dto, clientIp(req));
+  }
+
+  @Get('shops')
+  shops(@Query() query: MarketQueryDto) {
+    return this.market.shops(query);
+  }
+
+  @Get('shops/:slug')
+  shop(@Param('slug') slug: string) {
+    return this.market.shop(slug.toLowerCase());
+  }
+
+  @Post('reports')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  report(@Req() req: Request, @Body() dto: ReportDto) {
+    return this.market.report(dto, clientIp(req));
+  }
+}
+
+// Shop pictures are public: product photos, logos and covers.
+@Controller('files/shop')
+export class ShopImagesController {
+  constructor(private readonly market: MarketService) {}
+
+  @Get(':id')
+  @Header('Cache-Control', 'public, max-age=604800, immutable')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async open(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { mimeType, body } = await this.market.openImage(id);
+    res.setHeader('Content-Type', mimeType);
+    return new StreamableFile(body);
+  }
+}
+
+// The seller's side: their shop, products and the orders sent on WhatsApp.
+@Controller('me/market')
+@UseGuards(JwtAuthGuard, ModuleEnabledGuard)
+@RequiresModule('MARKETPLACE')
+export class SellerMarketController {
+  constructor(private readonly market: MarketService) {}
+
+  @Get('shop')
+  shop(@Req() req: AuthReq) {
+    return this.market.myShop(req.user.userId);
+  }
+
+  @Put('shop')
+  saveShop(@Req() req: AuthReq, @Body() dto: ShopDto) {
+    return this.market.saveShop(req.user.userId, dto);
+  }
+
+  @Post('images')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+    }),
+  )
+  upload(@Req() req: AuthReq, @UploadedFile() file: UploadedImage | undefined) {
+    return this.market.uploadImage(req.user.userId, file);
+  }
+
+  @Get('products')
+  products(@Req() req: AuthReq) {
+    return this.market.myProducts(req.user.userId);
+  }
+
+  @Post('products')
+  create(@Req() req: AuthReq, @Body() dto: MarketProductDto) {
+    return this.market.createProduct(req.user.userId, dto);
+  }
+
+  @Patch('products/:id')
+  update(
+    @Req() req: AuthReq,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateMarketProductDto,
+  ) {
+    return this.market.updateProduct(req.user.userId, id, dto);
+  }
+
+  @Delete('products/:id')
+  @HttpCode(204)
+  remove(@Req() req: AuthReq, @Param('id', ParseUUIDPipe) id: string) {
+    return this.market.deleteProduct(req.user.userId, id);
+  }
+
+  @Get('orders')
+  orders(@Req() req: AuthReq) {
+    return this.market.myOrders(req.user.userId);
+  }
+}

@@ -10,6 +10,7 @@ import { CountriesSection } from "./_sections/countries";
 import { DisputesSection } from "./_sections/disputes";
 import { IdentitySection } from "./_sections/identity";
 import { LivesSection } from "./_sections/lives";
+import { MarketSection } from "./_sections/market";
 import { ModulesSection } from "./_sections/modules";
 import { TeamSection } from "./_sections/team";
 import { useStaffOnly } from "./_sections/use-staff";
@@ -24,12 +25,13 @@ type Tab =
   | "disputes"
   | "withdrawals"
   | "lives"
+  | "market"
   | "team"
   | "countries"
   | "modules";
 
 // Tabs without a pending count next to their label.
-const UNCOUNTED: Tab[] = ["lives", "team", "countries", "modules"];
+const UNCOUNTED: Tab[] = ["lives", "market", "team", "countries", "modules"];
 
 const TABS: {
   key: Tab;
@@ -44,6 +46,7 @@ const TABS: {
   { key: "disputes", label: "Litiges" },
   { key: "withdrawals", label: "Retraits", roles: CAN_PAY },
   { key: "lives", label: "Lives TikTok", module: "LIVE_SALES" },
+  { key: "market", label: "Marché", module: "MARKETPLACE" },
   { key: "team", label: "Équipe", roles: ["SUPER_ADMIN"] },
   { key: "countries", label: "Pays", roles: ["SUPER_ADMIN"] },
   { key: "modules", label: "Modules", roles: ["SUPER_ADMIN"] },
@@ -133,6 +136,7 @@ function Staff() {
       {tab === "team" && <TeamSection selfId={user.id} />}
       {tab === "countries" && <CountriesSection />}
       {tab === "lives" && role && <LivesSection role={role} />}
+      {tab === "market" && role && <MarketSection role={role} />}
       {tab === "modules" && <ModulesSection onChange={refreshModules} />}
     </div>
   );

@@ -14,6 +14,8 @@ import 'connections_screen.dart';
 import 'identity_screen.dart';
 import 'creator_lives_screen.dart';
 import 'live_screen.dart';
+import 'market_screen.dart';
+import 'my_shop_screen.dart';
 import 'login_screen.dart';
 import 'notifications_screen.dart';
 import 'phone_required_screen.dart';
@@ -259,6 +261,16 @@ class _HomeScreenState extends State<HomeScreen>
                     _modules.contains('LIVE_SALES') &&
                         user.profiles.any((p) => p.type == ProfileType.creator)
                     ? () => _open(CreatorLivesScreen(api: api))
+                    : null,
+                onMarket: _modules.contains('MARKETPLACE')
+                    ? () => _open(MarketScreen(api: api))
+                    : null,
+                onMyShop:
+                    _modules.contains('MARKETPLACE') &&
+                        user.profiles.any(
+                          (p) => p.type == ProfileType.advertiser,
+                        )
+                    ? () => _open(MyShopScreen(api: api, country: user.country))
                     : null,
                 onAddContact: _addContact,
                 onLogout: _logout,
@@ -979,6 +991,8 @@ class _ProfileTab extends StatelessWidget {
     required this.onIdentity,
     this.onLive,
     this.onCreatorLives,
+    this.onMarket,
+    this.onMyShop,
     required this.onAddContact,
     required this.onLogout,
   });
@@ -993,6 +1007,12 @@ class _ProfileTab extends StatelessWidget {
 
   /// Null while the live module is off or the user isn't a creator.
   final VoidCallback? onCreatorLives;
+
+  /// Null while the Marché module is off.
+  final VoidCallback? onMarket;
+
+  /// Null while the Marché module is off or the user isn't an advertiser.
+  final VoidCallback? onMyShop;
   final ValueChanged<IdentifierKind> onAddContact;
   final VoidCallback onLogout;
 
@@ -1114,6 +1134,29 @@ class _ProfileTab extends StatelessWidget {
                       : 'Pièce et selfie pour le niveau 2',
                   onIdentity,
                 ),
+              ],
+            ),
+            const SizedBox(height: 24),
+          ],
+          if (onMarket != null || onMyShop != null) ...[
+            _Group(
+              children: [
+                if (onMarket case final onMarket?)
+                  tile(
+                    4,
+                    LucideIcons.shoppingBag,
+                    'Le Marché',
+                    'Les boutiques des vendeurs Viewzo',
+                    onMarket,
+                  ),
+                if (onMyShop case final onMyShop?)
+                  tile(
+                    4,
+                    LucideIcons.store,
+                    'Ma boutique',
+                    'Tes produits, tes photos et tes commandes',
+                    onMyShop,
+                  ),
               ],
             ),
             const SizedBox(height: 24),

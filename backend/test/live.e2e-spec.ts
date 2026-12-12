@@ -172,9 +172,11 @@ describe('Vente en live TikTok (e2e)', () => {
     expect(res.body).not.toContain('LIVE_SALES');
 
     res = await http().get('/staff/modules').set(auth(moderator)).expect(200);
-    expect(res.body).toEqual([
-      expect.objectContaining({ key: 'LIVE_SALES', enabled: false }),
-    ]);
+    expect(res.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'LIVE_SALES', enabled: false }),
+      ]),
+    );
     await http()
       .patch('/staff/modules/LIVE_SALES')
       .set(auth(moderator))

@@ -71,6 +71,8 @@ model User {
   liveSales       LiveSale[]
   liveSessions    LiveSession[]
   liveStanding    LiveCreatorStanding?
+  shop            Shop?
+  shopImages      ShopImage[]
 
   @@unique([country, priorityRank])
 }
@@ -827,20 +829,150 @@ model PlatformModule {
 // --- Vente en live TikTok (module LIVE_SALES) --------------------------------
 
 // A product a seller offers during their TikTok lives.
+// Also the products of the seller's shop on the Marché (module MARKETPLACE).
 model LiveProduct {
-  id        String   @id @default(uuid())
-  sellerId  String
-  name      String
+  id           String            @id @default(uuid())
+  sellerId     String
+  name         String
   // FCFA (XOF).
-  price     Int
+  price        Int
   // Null: no stock limit.
-  stock     Int?
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  seller    User     @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  stock        Int?
+  active       Boolean           @default(true)
+  // --- Marché -----------------------------------------------------------
+  description  String?
+  categoryId   String?
+  condition    ProductCondition?
+  // ShopImage ids, first is the cover. JSON rather than a list so the
+  // schema stays the same on D1 (cloudflare/PLAN-MIGRATION.md).
+  images       Json              @default("[]")
+  // [{ name: "Taille", values: ["S", "M"] }]
+  variants     Json              @default("[]")
+  // Shown on the Marché when the seller publishes it and the team has not
+  // hidden it.
+  published    Boolean           @default(false)
+  hiddenAt     DateTime?
+  hiddenReason String?
+  // Product page opened and "Commander" pressed, for "Populaires".
+  views        Int               @default(0)
+  orders       Int               @default(0)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  seller       User              @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  category     MarketCategory?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  inquiries    MarketInquiry[]
+  reports      MarketReport[]
 
   @@index([sellerId, createdAt])
+  @@index([published, createdAt])
+  @@index([categoryId])
+}
+
+// --- Viewzo Marché (module MARKETPLACE) --------------------------------------
+
+enum ProductCondition {
+  NEW
+  LIKE_NEW
+  GOOD
+  FAIR
+}
+
+// One public shop per user: viewzo.app/b/<slug>.
+model Shop {
+  id            String          @id @default(uuid())
+  ownerId       String          @unique
+  // Lowercase letters, digits and dashes.
+  slug          String          @unique
+  name          String
+  // Short line under the name ("Mode femme à Lomé").
+  tagline       String?
+  description   String?
+  logoId        String?
+  coverId       String?
+  country       String
+  city          String?
+  address       String?
+  // E.164; buyers order on it with their code.
+  whatsapp      String
+  // TikTok username without @, shown as a link.
+  tiktok        String?
+  // Set by the team; a suspended shop and its products leave the Marché.
+  suspendedAt   DateTime?
+  suspendReason String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  owner         User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  inquiries     MarketInquiry[]
+  reports       MarketReport[]
+
+  @@index([country, createdAt])
+}
+
+// A picture uploaded by a seller (logo, cover, product photo). Public.
+model ShopImage {
+  id        String   @id @default(uuid())
+  ownerId   String
+  key       String   @unique
+  mimeType  String
+  size      Int
+  createdAt DateTime @default(now())
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+}
+
+// Categories of the Marché, managed in the back-office.
+model MarketCategory {
+  // Short readable id, e.g. "mode".
+  id        String        @id
+  name      String
+  emoji     String?
+  position  Int           @default(0)
+  active    Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  products  LiveProduct[]
+}
+
+// "Commander" on the Marché: the buyer gets a code and writes it to the
+// shop on WhatsApp. No buyer data is kept, only what they chose.
+model MarketInquiry {
+  id        String       @id @default(uuid())
+  // VZ + 5 characters (lives use 4), so the shop finds the order.
+  code      String       @unique
+  shopId    String
+  productId String?
+  name      String
+  variant   String?
+  quantity  Int          @default(1)
+  unitPrice Int
+  // Signed-in buyer, when there is one.
+  buyerId   String?
+  // Hash of the buyer's address, to slow down fake orders.
+  ipHash    String?
+  createdAt DateTime     @default(now())
+  shop      Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  product   LiveProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([shopId, createdAt])
+  @@index([ipHash, createdAt])
+}
+
+// A product or shop reported by a visitor; the team decides.
+model MarketReport {
+  id         String       @id @default(uuid())
+  shopId     String
+  productId  String?
+  reason     String
+  reporterId String?
+  ipHash     String?
+  resolvedAt DateTime?
+  resolvedBy String?
+  createdAt  DateTime     @default(now())
+  shop       Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  product    LiveProduct? @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([resolvedAt, createdAt])
 }
 
 // CREATORS: creators accept the offer and sell in their own TikTok lives.

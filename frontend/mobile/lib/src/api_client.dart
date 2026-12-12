@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'creator_models.dart';
 import 'identity_models.dart';
 import 'live_models.dart';
+import 'market_models.dart';
 import 'task_models.dart';
 import 'wallet_models.dart';
 
@@ -615,6 +616,151 @@ class ApiClient {
       body: jsonEncode({'status': status}),
     );
     _decode(res);
+  }
+
+  // --- Viewzo Marché -------------------------------------------------------
+
+  Future<List<MarketCategory>> marketCategories() async {
+    final res = await _client.get(Uri.parse('$baseUrl/market/categories'));
+    return [
+      for (final c in _decodeList(res))
+        MarketCategory.fromJson(c as Map<String, dynamic>),
+    ];
+  }
+
+  Future<MarketPage> marketProducts({
+    String? category,
+    String? q,
+    String? sort,
+    int page = 1,
+  }) async {
+    final uri = Uri.parse('$baseUrl/market/products').replace(
+      queryParameters: {
+        'category': ?category,
+        if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+        'sort': ?sort,
+        if (page > 1) 'page': '$page',
+      },
+    );
+    return MarketPage.fromJson(_decode(await _client.get(uri)));
+  }
+
+  Future<MarketProduct> marketProduct(String id) async {
+    final res = await _client.get(Uri.parse('$baseUrl/market/products/$id'));
+    return MarketProduct.fromJson(_decode(res));
+  }
+
+  Future<MarketShop> marketShop(String slug) async {
+    final res = await _client.get(Uri.parse('$baseUrl/market/shops/$slug'));
+    return MarketShop.fromJson(_decode(res));
+  }
+
+  Future<MarketOrder> marketOrder(
+    String productId, {
+    int quantity = 1,
+    String? variant,
+  }) async => MarketOrder.fromJson(
+    await _post('/market/products/$productId/order', {
+      'quantity': quantity,
+      'variant': ?variant,
+    }),
+  );
+
+  Future<void> marketReport({
+    String? productId,
+    String? shopId,
+    required String reason,
+  }) => _post('/market/reports', {
+    'productId': ?productId,
+    'shopId': ?shopId,
+    'reason': reason,
+  });
+
+  /// The seller's shop, or (null, null) before they open one.
+  Future<(OwnShop?, ShopStats?)> myShop() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/market/shop'),
+      headers: _headers,
+    );
+    final body = _decode(res);
+    final shop = body['shop'] as Map<String, dynamic>?;
+    final stats = body['stats'] as Map<String, dynamic>?;
+    return (
+      shop == null ? null : OwnShop.fromJson(shop),
+      stats == null ? null : ShopStats.fromJson(stats),
+    );
+  }
+
+  Future<OwnShop> saveShop(Map<String, dynamic> shop) async {
+    final res = await _client.put(
+      Uri.parse('$baseUrl/me/market/shop'),
+      headers: _headers,
+      body: jsonEncode(shop),
+    );
+    return OwnShop.fromJson(_decode(res));
+  }
+
+  /// Sends a photo for a product or the shop; returns its id and address.
+  Future<ShopImage> uploadShopImage(List<int> bytes, String filename) async {
+    final request =
+        http.MultipartRequest('POST', Uri.parse('$baseUrl/me/market/images'))
+          ..headers.addAll({
+            if (token != null) 'Authorization': 'Bearer $token',
+            'X-Device-Id': ?deviceId,
+          })
+          ..files.add(
+            http.MultipartFile.fromBytes('file', bytes, filename: filename),
+          );
+    return ShopImage.fromJson(
+      _decode(await http.Response.fromStream(await _client.send(request))),
+    );
+  }
+
+  Future<List<SellerProduct>> myMarketProducts() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/market/products'),
+      headers: _headers,
+    );
+    return [
+      for (final p in _decodeList(res))
+        SellerProduct.fromJson(p as Map<String, dynamic>),
+    ];
+  }
+
+  Future<SellerProduct> createMarketProduct(
+    Map<String, dynamic> product,
+  ) async =>
+      SellerProduct.fromJson(await _post('/me/market/products', product));
+
+  Future<SellerProduct> updateMarketProduct(
+    String id,
+    Map<String, dynamic> changes,
+  ) async {
+    final res = await _client.patch(
+      Uri.parse('$baseUrl/me/market/products/$id'),
+      headers: _headers,
+      body: jsonEncode(changes),
+    );
+    return SellerProduct.fromJson(_decode(res));
+  }
+
+  Future<void> deleteMarketProduct(String id) async {
+    final res = await _client.delete(
+      Uri.parse('$baseUrl/me/market/products/$id'),
+      headers: _headers,
+    );
+    _decode(res);
+  }
+
+  Future<List<ShopOrder>> myShopOrders() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/market/orders'),
+      headers: _headers,
+    );
+    return [
+      for (final o in _decodeList(res))
+        ShopOrder.fromJson(o as Map<String, dynamic>),
+    ];
   }
 
   Map<String, String> get _headers => {

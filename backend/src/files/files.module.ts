@@ -15,6 +15,6 @@ import { DiskFileStorage, FILE_STORAGE } from './file-storage';
       inject: [ConfigService],
     },
   ],
-  exports: [CampaignFilesService],
+  exports: [CampaignFilesService, FILE_STORAGE],
 })
 export class FilesModule {}

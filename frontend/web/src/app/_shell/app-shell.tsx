@@ -12,6 +12,9 @@ import { Mode, useSession } from "./session";
 const PUBLIC = ["/", "/login", "/inscription", "/mot-de-passe-oublie"];
 // Logged in, but in the sign-in look: the phone a creator must add.
 const PHONE_PAGE = "/telephone";
+// The public Marché and the shops: their own full-width frame, logged in or not.
+const isMarket = (path: string) =>
+  path === "/marche" || path.startsWith("/marche/") || path.startsWith("/b/");
 
 interface Item {
   href: string;
@@ -31,7 +34,7 @@ const CONNECTIONS: Item = {
   icon: "link",
 };
 
-function itemsFor(mode: Mode, live: boolean): Item[] {
+function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
   return mode === "ADVERTISER"
     ? [
         {
@@ -59,6 +62,17 @@ function itemsFor(mode: Mode, live: boolean): Item[] {
           short: "Wallet",
           icon: "wallet",
         },
+        ...(market
+          ? [
+              {
+                href: "/boutique",
+                label: "Ma boutique",
+                short: "Boutique",
+                icon: "shop",
+                match: ["/boutique/"],
+              } satisfies Item,
+            ]
+          : []),
         // Only while the team has switched the module on.
         ...(live
           ? [
@@ -125,11 +139,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const blocked = !!user?.phoneRequired && mode === "CREATOR";
 
   useEffect(() => {
-    if (blocked && !PUBLIC.includes(pathname) && pathname !== PHONE_PAGE) {
+    if (
+      blocked &&
+      !PUBLIC.includes(pathname) &&
+      !isMarket(pathname) &&
+      pathname !== PHONE_PAGE
+    ) {
       router.replace(PHONE_PAGE);
     }
   }, [blocked, pathname, router]);
 
+  if (isMarket(pathname)) return <>{children}</>;
   if (PUBLIC.includes(pathname) || pathname === PHONE_PAGE || !user) {
     return <main className="container">{children}</main>;
   }
@@ -138,7 +158,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const types = new Set(user.profiles.map((p) => p.type));
   const liveOn = modules.includes("LIVE_SALES");
-  const main = itemsFor(mode, liveOn);
+  const marketOn = modules.includes("MARKETPLACE");
+  const main = itemsFor(mode, liveOn, marketOn);
   const notifications: Item = {
     href: "/notifications",
     label: "Notifications",
@@ -186,6 +207,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 href: "/staff?tab=lives",
                 label: "Lives TikTok",
                 icon: "live",
+              } satisfies Item,
+            ]
+          : []),
+        ...(marketOn
+          ? [
+              {
+                href: "/staff?tab=market",
+                label: "Marché",
+                icon: "shop",
               } satisfies Item,
             ]
           : []),
