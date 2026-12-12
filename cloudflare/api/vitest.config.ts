@@ -18,6 +18,7 @@ export default defineConfig(async () => {
             RATE_LIMITS: "off",
             PAYMENT_MODE: "local",
             ZEDEKA_WEBHOOK_SECRET: "zedeka-test-secret",
+            LIVE_READER_JURISDICTION: "none",
           },
         },
       }),

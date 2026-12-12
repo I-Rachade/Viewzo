@@ -4,8 +4,15 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { LiveLeadStatus, LiveSaleStatus, Prisma } from "./generated/prisma/client";
 import { contactLine, whatsappLink } from "./live-billing";
-import { cartTotal, newLeadCode, type CartItem } from "./live-cart";
-import type { CatalogEntry, CustomerContext } from "./live-intent";
+import { cartTotal, guessQuantity, matchProduct, newLeadCode, toItems, type CartItem } from "./live-cart";
+import {
+  isInterested,
+  maskPhones,
+  type CatalogEntry,
+  type CustomerContext,
+  type IntentResult,
+  type LiveCommentIn,
+} from "./live-intent";
 import { countryScope, type StaffActor } from "./staff";
 import { isUniqueViolation, jsonList } from "./users";
 
@@ -368,6 +375,144 @@ export async function setLeadStatus(db: Db, sellerId: string, liveId: string, le
   const lead = await db.liveLead.findFirst({ where: { id: leadId, liveId }, select: { id: true } });
   if (!lead) fail(404, "Client introuvable");
   return db.liveLead.update({ where: { id: leadId }, data: { status }, select: LEAD_SELECT });
+}
+
+// --- While a session runs (the live reader, src/live.ts) ----------------------
+
+const isUnique = (e: unknown) => isUniqueViolation(e) || /UNIQUE constraint failed/.test(String(e));
+
+/**
+ * Saves a comment with its phone numbers masked. Returns the masked comment,
+ * or null when TikTok sent the same message twice.
+ */
+export async function recordComment(db: Db, session: SessionRef, c: LiveCommentIn) {
+  const { text, found } = maskPhones(c.text.slice(0, 500));
+  try {
+    await db.liveComment.create({
+      data: {
+        id: randomUUID(),
+        liveId: session.liveId,
+        sessionId: session.id,
+        externalId: c.id.slice(0, 100),
+        tiktokUser: c.user.slice(0, 100),
+        nickname: c.nickname.slice(0, 100),
+        text,
+        at: new Date(c.at),
+      },
+    });
+  } catch (e) {
+    if (isUnique(e)) return null;
+    throw e;
+  }
+  return { comment: { ...c, text }, phoneSeen: found };
+}
+
+/**
+ * One lead per customer and session; each new buying comment updates it. The
+ * live reader runs the batches of a session one after another, so two
+ * comments of the same session never write the same lead at once.
+ */
+export async function recordIntent(
+  db: Db,
+  session: SessionRef,
+  c: LiveCommentIn,
+  result: IntentResult,
+  phoneSeen = false,
+) {
+  const sessionId = session.id;
+  const externalId = c.id.slice(0, 100);
+  const comment = await db.liveComment.update({
+    where: { sessionId_externalId: { sessionId, externalId } },
+    data: { intent: result.intent, by: result.by },
+    select: { id: true },
+  });
+  const existing = await db.liveLead.findUnique({
+    where: { sessionId_tiktokUser: { sessionId, tiktokUser: c.user.slice(0, 100) } },
+    select: { id: true, intent: true, items: true, status: true },
+  });
+  if (!existing && !isInterested(result.intent)) return null;
+
+  const products = (await catalog(db, session.liveId)).filter((p) => p.left == null || p.left > 0);
+  let items = asItems(existing?.items ?? []);
+  if (result.cart) {
+    items = toItems(result.cart, products);
+  } else if (result.intent === "achat") {
+    // Keyword mode: no cart from the AI, so look for the product in the text.
+    const product = matchProduct(products, c.text);
+    if (product) {
+      const quantity = guessQuantity(c.text, product.name);
+      const item = items.find((i) => i.productId === product.id);
+      if (item) item.quantity = quantity ?? item.quantity;
+      else
+        items.push({
+          productId: product.id,
+          name: product.name,
+          variant: null,
+          quantity: quantity ?? 1,
+          unitPrice: product.price,
+        });
+    }
+  }
+
+  // A purchase outranks a question; never downgrade a lead that wants to buy.
+  const strong = (i: string) => i === "achat" || i === "annulation";
+  const intent = !existing || strong(result.intent) || !strong(existing.intent) ? result.intent : existing.intent;
+  let status: LiveLeadStatus = existing?.status ?? "NEW";
+  if (result.intent === "annulation" && status !== "PAID") status = "CANCELLED";
+  else if (result.intent === "achat" && status === "CANCELLED") status = "NEW";
+  const data = {
+    intent,
+    items: items as unknown as Prisma.InputJsonValue,
+    total: cartTotal(items),
+    reply: result.reply?.trim().slice(0, 300) || null,
+    status,
+    lastAt: new Date(c.at),
+    ...(phoneSeen ? { phoneSeen: true } : {}),
+  };
+
+  let leadId: string;
+  if (existing) {
+    leadId = existing.id;
+    await db.liveLead.update({ where: { id: leadId }, data });
+  } else {
+    leadId = await createLead(db, session, {
+      ...data,
+      tiktokUser: c.user.slice(0, 100),
+      nickname: c.nickname.slice(0, 100),
+      firstAt: new Date(c.at),
+    });
+  }
+  await db.liveComment.update({ where: { id: comment.id }, data: { leadId } });
+  return leadId;
+}
+
+/** Connection state; written only while the session runs. */
+export function setSource(db: Db, sessionId: string, state: string, message: string) {
+  return db.liveSession.updateMany({
+    where: { id: sessionId, status: "RUNNING" },
+    data: {
+      sourceState: state,
+      sourceMessage: message.slice(0, 300),
+      ...(state === "connected" ? { lastSeenAt: new Date() } : {}),
+    },
+  });
+}
+
+/** Current viewers, the peak so far, and a flag when the jump looks bought. */
+export function setViewers(db: Db, sessionId: string, viewers: number, peak: number, flag?: string) {
+  return db.liveSession.updateMany({
+    where: { id: sessionId, status: "RUNNING" },
+    data: { viewers, peakViewers: peak, lastSeenAt: new Date(), ...(flag ? { flag } : {}) },
+  });
+}
+
+/** Ends a running session; false when it was not running any more. */
+export async function markEnded(db: Db, sessionId: string) {
+  const ended = await db.liveSession.updateMany({
+    where: { id: sessionId, status: "RUNNING" },
+    data: { status: "ENDED", endedAt: new Date(), sourceState: "stopped", sourceMessage: "Live terminé." },
+  });
+  return ended.count === 1;
 }
 
 // --- Back-office -------------------------------------------------------------
