@@ -62,6 +62,9 @@ export interface Env {
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;
+  // Lives (src/live-*.ts): Claude reads the buyers in the comments.
+  ANTHROPIC_API_KEY?: string;
+  LIVE_AI_MODEL?: string;
   ZEDEKA_API_URL?: string;
   ZEDEKA_WEBHOOK_SECRET?: string;
   FLUTTERWAVE_WEBHOOK_HASH?: string;
