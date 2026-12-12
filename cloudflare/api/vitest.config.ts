@@ -16,6 +16,7 @@ export default defineConfig(async () => {
             OTP_SECRET: "otp-secret-for-tests-at-least-32-characters",
             // Tests sign in many times from one address.
             RATE_LIMITS: "off",
+            PAYMENT_MODE: "local",
             ZEDEKA_WEBHOOK_SECRET: "zedeka-test-secret",
           },
         },

@@ -24,6 +24,7 @@ export async function makeUser(opts: { level?: number; balance?: number; staffRo
       role: opts.staffRole ? "STAFF" : "USER",
       staffRole: (opts.staffRole as never) ?? null,
       phone: `+2289${String(rank).padStart(7, "0")}`,
+      phoneVerifiedAt: new Date(),
       profiles: { create: { type: "CREATOR", level: opts.level ?? 1 } },
     },
   });

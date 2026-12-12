@@ -20,6 +20,18 @@ export interface Env {
   DEFAULT_REGION: string;
   FOUNDER_BADGE_LIMIT: string;
   MIN_WITHDRAWAL: string;
+  // Payments (backend/src/wallet): "local" pays everything at once (tests, dev).
+  PAYMENT_MODE?: string;
+  PAYMENT_ROUTES?: string;
+  PAYOUT_SECOND_APPROVAL_FROM?: string;
+  API_PUBLIC_URL?: string;
+  FEDAPAY_SECRET_KEY?: string;
+  FEDAPAY_ENV?: string;
+  CINETPAY_API_KEY?: string;
+  CINETPAY_SITE_ID?: string;
+  CINETPAY_TRANSFER_PASSWORD?: string;
+  CINETPAY_CONTACT_EMAIL?: string;
+  FLUTTERWAVE_SECRET_KEY?: string;
   // Per-visitor limits (src/ratelimit.ts); "off" only in tests.
   RATE_LIMITS?: string;
   SEND_CODE_LIMIT?: RateLimit;

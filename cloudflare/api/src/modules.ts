@@ -6,7 +6,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import { requireStaff, type StaffVars } from "./staff";
 import { body, isBoolean } from "./validate";
-import { dbDate } from "./wallet";
+import { dbDate } from "./db";
 
 // Optional parts of Viewzo, switched on by a super admin in the back-office.
 // Same list as backend/src/modules/modules.ts.

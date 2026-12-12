@@ -6,7 +6,7 @@ import type { Env } from "./env";
 import type { StaffActor, StaffVars } from "./staff";
 import { requireStaff } from "./staff";
 import { check, isString, isUuid, maxLength } from "./validate";
-import { dbDate } from "./wallet";
+import { dbDate } from "./db";
 
 export interface AuditEntry {
   // Null for actions taken by the system (webhooks, jobs).
@@ -28,11 +28,18 @@ const toJson = (value: unknown) => (value === undefined || value === null ? null
  * transaction, so both are saved or neither. (Prisma's $transaction([...])
  * on D1 is not atomic, and interactive transactions do not exist there.)
  */
-export function auditStatement(env: Pick<Env, "DB">, entry: AuditEntry, now = new Date()) {
+export function auditStatement(
+  env: Pick<Env, "DB">,
+  entry: AuditEntry,
+  // Right after a compare-and-set in the same batch: written only if that
+  // statement changed its row (SQLite's changes()).
+  opts: { onlyIfChanged?: boolean } = {},
+  now = new Date(),
+) {
   const actor = entry.actor;
   return env.DB.prepare(
     `INSERT INTO "AuditLog" ("id","actorId","actorRole","action","entity","entityId","before","after","reason","ip","createdAt")
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+     SELECT ?,?,?,?,?,?,?,?,?,?,?${opts.onlyIfChanged ? " WHERE changes() = 1" : ""}`,
   ).bind(
     randomUUID(),
     actor?.userId ?? null,
