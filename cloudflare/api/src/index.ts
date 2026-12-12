@@ -12,6 +12,7 @@ import type { Env } from "./env";
 import { proofFiles, proofs } from "./proofs";
 import { disputes, staffDisputes, staffPosts } from "./posts";
 import { report } from "./report";
+import { connectionCallbacks, connections } from "./connections";
 import { scheduled } from "./jobs";
 import { me } from "./me";
 import { modules, staffModules } from "./modules";
@@ -88,6 +89,8 @@ app.route("/staff", staffPosts);
 app.route("/me/posts", disputes);
 app.route("/staff/disputes", staffDisputes);
 app.route("/", report);
+app.route("/me/connections", connections);
+app.route("/connections", connectionCallbacks);
 // Phase 1 measurements, only when the PROBE_TOKEN secret is set (beta).
 app.route("/_probe", probe);
 

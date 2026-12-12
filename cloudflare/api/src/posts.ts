@@ -535,6 +535,13 @@ async function rejectPost(
   if (claimed.meta.changes !== 1) fail(409, "Publication modifiée entre-temps, recharge la page");
 }
 
+/** Total validated views of a post so far (not the increase): pays the creator. */
+staffPosts.post("/assignments/:id/views", requireAuth, requireStaff(MODERATION), async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ totalViews: number }>(c, { totalViews: { rules: [isInt, min(0), max(1_000_000_000)] } });
+  return c.json(await recordViews(c.env, id, dto.totalViews, c.var.staff));
+});
+
 /** One creator on one page: accounts, posts, decisions, money, signals. */
 staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
   const userId = uuidParam(c.req.param("id"));
