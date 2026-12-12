@@ -1959,6 +1959,8 @@ export interface MarketLiveCard {
 
 export interface MarketProductPage extends MarketProduct {
   live: MarketLiveBadge | null;
+  // The shop delivers in Lomé with Zedeka.
+  zedeka: boolean;
   description: string | null;
   category: { id: string; name: string; emoji: string | null } | null;
   more: MarketProduct[];
@@ -1982,6 +1984,7 @@ export interface MarketShopPage extends MarketShopCard {
   live: MarketLiveBadge | null;
   description: string | null;
   address: string | null;
+  zedeka: boolean;
   whatsappUrl: string;
   products: MarketProduct[];
 }
@@ -2008,6 +2011,8 @@ export interface MarketQuery {
 
 export interface MarketOrder {
   code: string;
+  // A delivery by Zedeka was asked.
+  delivery: boolean;
   message: string;
   total: number;
   whatsappUrl: string;
@@ -2028,6 +2033,12 @@ export interface OwnShop {
   address: string | null;
   whatsapp: string;
   tiktok: string | null;
+  zedeka: boolean;
+  pickupAddress: string | null;
+  pickupLatitude: number | null;
+  pickupLongitude: number | null;
+  // Viewzo offers the delivery by Zedeka (module on, key set).
+  zedekaAvailable: boolean;
   suspendedAt: string | null;
   suspendReason: string | null;
 }
@@ -2051,6 +2062,10 @@ export interface ShopInput {
   address?: string | null;
   whatsapp: string;
   tiktok?: string | null;
+  zedeka?: boolean;
+  pickupAddress?: string | null;
+  pickupLatitude?: number | null;
+  pickupLongitude?: number | null;
 }
 
 export interface SellerProduct {
@@ -2085,6 +2100,38 @@ export interface ProductInput {
   active?: boolean;
 }
 
+export type DeliveryStatus =
+  | "PENDING"
+  | "ACCEPTED"
+  | "PICKED_UP"
+  | "DELIVERED"
+  | "CANCELLED"
+  | "RELEASED";
+
+export interface MarketDelivery {
+  id: string;
+  status: DeliveryStatus;
+  code: string | null;
+  fee: number;
+  codAmount: number;
+  cashToCollect: number;
+  courier: string | null;
+  reason: string | null;
+  acceptBy: string | null;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+}
+
+export interface DeliveryInput {
+  name: string;
+  phone: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface MarketInquiry {
   id: string;
   code: string;
@@ -2094,6 +2141,32 @@ export interface MarketInquiry {
   quantity: number;
   unitPrice: number;
   createdAt: string;
+  buyerName: string | null;
+  buyerPhone: string | null;
+  deliveryAddress: string | null;
+  deliveryLatitude: number | null;
+  deliveryLongitude: number | null;
+  delivery: MarketDelivery | null;
+}
+
+export interface TrackedOrder {
+  code: string;
+  name: string;
+  variant: string | null;
+  quantity: number;
+  total: number;
+  address: string | null;
+  shop: { name: string; slug: string; whatsapp: string };
+  createdAt: string;
+  delivery: MarketDelivery | null;
+}
+
+export interface StaffDelivery extends MarketDelivery {
+  ref: string;
+  remittedAt: string | null;
+  remittedBy: string | null;
+  order: { code: string; name: string; quantity: number };
+  shop: { name: string; slug: string; country: string };
 }
 
 const query = (q: object) => {
@@ -2116,8 +2189,15 @@ export const marketApi = {
   product: (id: string) => call<MarketProductPage>(`/market/products/${id}`),
   order: (
     id: string,
-    body: { quantity: number; variant?: string; sessionId?: string },
+    body: {
+      quantity: number;
+      variant?: string;
+      sessionId?: string;
+      delivery?: DeliveryInput;
+    },
   ) => call<MarketOrder>(`/market/products/${id}/order`, post(body)),
+  track: (code: string, phone: string) =>
+    call<TrackedOrder>("/market/orders/track", post({ code, phone })),
   lives: (country?: string) =>
     call<{ live: MarketLiveCard[]; upcoming: MarketLiveCard[] }>(
       `/market/lives${query({ country })}`,
@@ -2161,6 +2241,13 @@ export const sellerMarketApi = {
   remove: (id: string) =>
     call<void>(`/me/market/products/${id}`, { method: "DELETE" }),
   orders: () => call<MarketInquiry[]>("/me/market/orders"),
+  sendDelivery: (orderId: string) =>
+    call<MarketDelivery>(`/me/market/orders/${orderId}/delivery`, post({})),
+  cancelDelivery: (orderId: string) =>
+    call<MarketDelivery>(
+      `/me/market/orders/${orderId}/delivery/cancel`,
+      post({}),
+    ),
   lives: () => call<SellerLive[]>("/me/market/lives"),
   scheduleLive: (body: {
     title: string;
@@ -2292,6 +2379,16 @@ export interface StaffMarketCategory {
 }
 
 export const staffMarketApi = {
+  deliveries: (filter: "open" | "due" | "all" = "open") =>
+    call<{
+      due: { count: number; amount: number };
+      deliveries: StaffDelivery[];
+    }>(`/staff/market/deliveries${query({ filter })}`),
+  remitted: (id: string, paid: boolean) =>
+    call<{ id: string; remittedAt: string | null }>(
+      `/staff/market/deliveries/${id}/remitted`,
+      post({ paid }),
+    ),
   shops: (status?: "active" | "suspended", q?: string) =>
     call<StaffShop[]>(`/staff/market/shops${query({ status, q })}`),
   suspend: (id: string, reason: string) =>

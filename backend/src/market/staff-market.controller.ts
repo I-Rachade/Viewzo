@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { MODERATION, StaffRoles } from '../auth/staff';
+import { FINANCE, MODERATION, StaffRoles } from '../auth/staff';
 import type { StaffRequest } from '../auth/staff';
 import { StaffGuard } from '../auth/staff.guard';
 import {
@@ -22,9 +22,11 @@ import {
 } from '../modules/module-enabled.guard';
 import {
   CategoryDto,
+  RemittedDto,
   StaffReasonDto,
   UpdateCategoryDto,
 } from './dto/market.dto';
+import { MarketDeliveryService } from './market-delivery.service';
 import { MarketLivesService } from './market-lives.service';
 import { MarketService } from './market.service';
 
@@ -41,7 +43,28 @@ export class StaffMarketController {
   constructor(
     private readonly market: MarketService,
     private readonly lives: MarketLivesService,
+    private readonly delivery: MarketDeliveryService,
   ) {}
+
+  // Deliveries by Zedeka: open ones, and the cash Zedeka still owes Viewzo.
+  @Get('deliveries')
+  deliveries(@Req() req: StaffRequest, @Query('filter') filter?: string) {
+    return this.delivery.staffList(
+      req.staff,
+      pick(filter, ['open', 'due', 'all']) ?? 'open',
+    );
+  }
+
+  @Post('deliveries/:id/remitted')
+  @HttpCode(200)
+  @StaffRoles(...FINANCE)
+  remitted(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RemittedDto,
+  ) {
+    return this.delivery.markRemitted(req.staff, id, dto.paid);
+  }
 
   @Get('lives')
   programme(@Req() req: StaffRequest) {

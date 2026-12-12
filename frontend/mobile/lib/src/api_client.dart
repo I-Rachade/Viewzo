@@ -871,6 +871,15 @@ class ApiClient {
     _decode(res);
   }
 
+  /// "Confirmer et envoyer à Zedeka" (again after a cancellation).
+  Future<void> sendShopDelivery(String orderId) async {
+    await _post('/me/market/orders/$orderId/delivery', {});
+  }
+
+  Future<void> cancelShopDelivery(String orderId) async {
+    await _post('/me/market/orders/$orderId/delivery/cancel', {});
+  }
+
   Future<List<ShopOrder>> myShopOrders() async {
     final res = await _client.get(
       Uri.parse('$baseUrl/me/market/orders'),

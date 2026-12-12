@@ -23,8 +23,16 @@ import {
   Verified,
 } from "../../market-parts";
 import { LiveBanner } from "../../live-parts";
+import {
+  DeliveryDraft,
+  DeliveryFields,
+  deliveryInput,
+  rememberDelivery,
+  savedDelivery,
+} from "../../delivery-parts";
 
-// One product: photos, options, and "Commander" with a code for WhatsApp.
+// One product: photos, options, and "Commander" with a code for WhatsApp,
+// or a delivery by Zedeka in Lomé when the shop offers it.
 export default function ProductPage() {
   const { id } = useParams<{ id: string }>();
   const [p, setP] = useState<MarketProductPage | null>(null);
@@ -36,6 +44,14 @@ export default function ProductPage() {
   const [busy, setBusy] = useState(false);
   const [order, setOrder] = useState<MarketOrder | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [deliver, setDeliver] = useState(false);
+  const [draft, setDraft] = useState<DeliveryDraft>({
+    name: "",
+    phone: "",
+    address: "",
+    latitude: null,
+    longitude: null,
+  });
 
   useEffect(() => {
     let live = true;
@@ -47,6 +63,8 @@ export default function ProductPage() {
         setShown(0);
         setChoice({});
         setQty(1);
+        setDeliver(r.zedeka);
+        setDraft(savedDelivery());
       })
       .catch((e) => {
         if (isOff(e)) setOff(true);
@@ -88,6 +106,9 @@ export default function ProductPage() {
   const out = p.stock === 0;
   const missing = p.variants.filter((v) => !choice[v.name]);
   const max = p.stock ?? 99;
+  const withDelivery = p.zedeka && deliver;
+  const delivery = withDelivery ? deliveryInput(draft) : null;
+  const incomplete = typeof delivery === "string" ? delivery : null;
 
   async function buy() {
     if (!p) return;
@@ -99,6 +120,9 @@ export default function ProductPage() {
         .join(", ");
       // "Acheter" on a live's card: the order counts for that live.
       const fromLive = new URLSearchParams(window.location.search).get("live");
+      const drop = withDelivery ? deliveryInput(draft) : undefined;
+      if (typeof drop === "string") return;
+      if (drop) rememberDelivery(draft);
       setOrder(
         await marketApi.order(p.id, {
           quantity: qty,
@@ -106,6 +130,7 @@ export default function ProductPage() {
           sessionId:
             fromLive ??
             (p.live?.status === "LIVE" ? p.live.sessionId : undefined),
+          delivery: drop,
         }),
       );
     } catch (e) {
@@ -217,24 +242,55 @@ export default function ProductPage() {
             </div>
           )}
 
+          {p.zedeka && !out && (
+            <div className={styles.option}>
+              <span>Réception</span>
+              <div className="chips">
+                <button
+                  type="button"
+                  className={`chip${deliver ? " selected" : ""}`}
+                  aria-pressed={deliver}
+                  onClick={() => setDeliver(true)}
+                >
+                  Livré par Zedeka à Lomé
+                </button>
+                <button
+                  type="button"
+                  className={`chip${!deliver ? " selected" : ""}`}
+                  aria-pressed={!deliver}
+                  onClick={() => setDeliver(false)}
+                >
+                  Voir avec la boutique
+                </button>
+              </div>
+            </div>
+          )}
+          {withDelivery && !out && (
+            <DeliveryFields value={draft} onChange={setDraft} />
+          )}
+
           {orderError && <p className="error">{orderError}</p>}
           <button
             className={styles.whatsapp}
-            disabled={busy || out || missing.length > 0}
+            disabled={busy || out || missing.length > 0 || Boolean(incomplete)}
             onClick={buy}
           >
             {out
               ? "Épuisé"
               : missing.length
                 ? `Choisis : ${missing.map((v) => v.name.toLowerCase()).join(", ")}`
-                : busy
-                  ? "Un instant…"
-                  : `Commander sur WhatsApp · ${formatFcfa(p.price * qty)}`}
+                : incomplete
+                  ? incomplete
+                  : busy
+                    ? "Un instant…"
+                    : withDelivery
+                      ? `Commander avec livraison · ${formatFcfa(p.price * qty)}`
+                      : `Commander sur WhatsApp · ${formatFcfa(p.price * qty)}`}
           </button>
           <p className="hint">
-            Tu reçois un code, puis tu écris directement à la boutique sur
-            WhatsApp. Tu paies et tu reçois ton produit selon ce que vous
-            convenez ensemble.
+            {withDelivery
+              ? "La boutique confirme ta commande, puis un livreur Zedeka te l’apporte. Tu paies le produit et la livraison en espèces au livreur ; le prix de la livraison dépend de la distance et s’affiche dans ton suivi dès que la boutique confirme."
+              : "Tu reçois un code, puis tu écris directement à la boutique sur WhatsApp. Tu paies et tu reçois ton produit selon ce que vous convenez ensemble."}
           </p>
 
           <Link className={styles.shopRow} href={`/b/${p.shop.slug}`}>
@@ -286,21 +342,46 @@ export default function ProductPage() {
           <div className={styles.sheet}>
             <h2>Ton code de commande</h2>
             <div className={styles.code}>{order.code}</div>
-            <ol className={styles.steps}>
-              <li>Ouvre WhatsApp : le message est déjà écrit avec ton code.</li>
-              <li>Envoie-le à {p.shop.name}.</li>
-              <li>
-                La boutique te confirme le prix total ({formatFcfa(order.total)}
-                ), la livraison et le paiement.
-              </li>
-            </ol>
+            {order.delivery ? (
+              <ol className={styles.steps}>
+                <li>{p.shop.name} vérifie ta commande et la confirme.</li>
+                <li>
+                  Un livreur Zedeka récupère le colis et te l’apporte. Tu le
+                  paies en espèces : {formatFcfa(order.total)} plus la
+                  livraison.
+                </li>
+                <li>
+                  Suis ta livraison avec ton code et ton numéro. Une question ?
+                  Écris à la boutique.
+                </li>
+              </ol>
+            ) : (
+              <ol className={styles.steps}>
+                <li>
+                  Ouvre WhatsApp : le message est déjà écrit avec ton code.
+                </li>
+                <li>Envoie-le à {p.shop.name}.</li>
+                <li>
+                  La boutique te confirme le prix total (
+                  {formatFcfa(order.total)}), la livraison et le paiement.
+                </li>
+              </ol>
+            )}
+            {order.delivery && (
+              <Link
+                className="button"
+                href={`/marche/suivi?code=${encodeURIComponent(order.code)}`}
+              >
+                Suivre ma livraison
+              </Link>
+            )}
             <a
-              className={`button ${styles.whatsapp}`}
+              className={`button ${order.delivery ? "secondary" : styles.whatsapp}`}
               href={order.whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
             >
-              Ouvrir WhatsApp
+              {order.delivery ? "Écrire à la boutique" : "Ouvrir WhatsApp"}
             </a>
             <button className="secondary" onClick={() => setOrder(null)}>
               Fermer

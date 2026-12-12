@@ -275,3 +275,47 @@
   flex-wrap: wrap;
   align-items: center;
 }
+
+.delivery {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+
+.orderDelivery {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.orderDelivery button {
+  justify-self: start;
+}
+
+.orderList {
+  display: grid;
+  gap: 10px;
+}
+
+.orderCard {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.orderCard header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orderCard p {
+  margin: 0;
+}

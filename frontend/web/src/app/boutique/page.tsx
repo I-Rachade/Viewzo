@@ -30,6 +30,7 @@ import {
 import { CountrySelect } from "../country-select";
 import { LoadingCard } from "../loading-card";
 import { isOff, OFF_TEXT } from "../marche/market-parts";
+import { DeliveryLine } from "../marche/delivery-parts";
 import { useRequireUser } from "../_shell/session";
 import { shrinkPhoto } from "./shrink";
 import styles from "./boutique.module.css";
@@ -313,6 +314,16 @@ function ShopForm({
   const [address, setAddress] = useState(shop?.address ?? "");
   const [whatsapp, setWhatsapp] = useState(shop?.whatsapp ?? "");
   const [tiktok, setTiktok] = useState(shop?.tiktok ?? "");
+  const [zedeka, setZedeka] = useState(shop?.zedeka ?? false);
+  const [pickupAddress, setPickupAddress] = useState(
+    shop?.pickupAddress ?? "",
+  );
+  const [pickup, setPickup] = useState(
+    shop?.pickupLatitude != null && shop.pickupLongitude != null
+      ? { latitude: shop.pickupLatitude, longitude: shop.pickupLongitude }
+      : null,
+  );
+  const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -335,6 +346,14 @@ function ShopForm({
         address: address || null,
         whatsapp,
         tiktok: tiktok || null,
+        ...(shop?.zedekaAvailable
+          ? {
+              zedeka,
+              pickupAddress: pickupAddress || null,
+              pickupLatitude: pickup?.latitude ?? null,
+              pickupLongitude: pickup?.longitude ?? null,
+            }
+          : {}),
       });
       setSlug(result.slug);
       setSaved(true);
@@ -344,6 +363,30 @@ function ShopForm({
     } finally {
       setBusy(false);
     }
+  }
+
+  function locate() {
+    if (!navigator.geolocation) {
+      setError("Ton navigateur ne donne pas ta position.");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        setPickup({
+          latitude: Math.round(pos.coords.latitude * 1e6) / 1e6,
+          longitude: Math.round(pos.coords.longitude * 1e6) / 1e6,
+        });
+      },
+      () => {
+        setLocating(false);
+        setError(
+          "Position refusée : autorise-la dans ton navigateur, à ta boutique, puis réessaie.",
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15_000 },
+    );
   }
 
   return (
@@ -452,6 +495,56 @@ function ShopForm({
         Les acheteurs t’écrivent sur ce WhatsApp avec leur code. Tu conviens
         avec eux du paiement et de la livraison.
       </small>
+      {shop?.zedekaAvailable && (
+        <fieldset className={styles.delivery}>
+          <legend>Livraison Zedeka à Lomé</legend>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={zedeka}
+              onChange={(e) => setZedeka(e.target.checked)}
+            />
+            Mes acheteurs de Lomé peuvent se faire livrer par Zedeka
+          </label>
+          <small className="hint">
+            Tu confirmes chaque commande, un livreur Zedeka récupère le colis
+            ici et le livre. Il encaisse le produit et la livraison en
+            espèces ; le prix du produit arrive sur ton solde Viewzo une fois
+            livré.
+          </small>
+          {zedeka && (
+            <>
+              <label>
+                Point de retrait (adresse et repère)
+                <input
+                  value={pickupAddress}
+                  onChange={(e) => setPickupAddress(e.target.value)}
+                  placeholder="Grand marché, porte 3, boutique 12"
+                  maxLength={200}
+                  required
+                />
+              </label>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={locate}
+                  disabled={locating}
+                >
+                  {locating
+                    ? "Recherche de ta position…"
+                    : pickup
+                      ? "Position enregistrée ✓ (mettre à jour)"
+                      : "Utiliser ma position actuelle"}
+                </button>
+              </div>
+              <small className="hint">
+                Fais-le depuis ta boutique : le livreur vient à cette position.
+              </small>
+            </>
+          )}
+        </fieldset>
+      )}
       {error && <p className="error">{error}</p>}
       {saved && <p className={styles.ok}>Boutique enregistrée.</p>}
       <button disabled={busy}>
@@ -855,52 +948,142 @@ function ProductEditor({
 function Orders() {
   const [orders, setOrders] = useState<MarketInquiry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = useCallback(
+    () =>
+      sellerMarketApi
+        .orders()
+        .then(setOrders)
+        .catch((e) => setError((e as Error).message)),
+    [],
+  );
   useEffect(() => {
-    sellerMarketApi
-      .orders()
-      .then(setOrders)
-      .catch((e) => setError((e as Error).message));
-  }, []);
+    void load();
+  }, [load]);
+
+  async function act(o: MarketInquiry, cancel: boolean) {
+    if (
+      cancel &&
+      !window.confirm(`Annuler la livraison Zedeka de la commande ${o.code} ?`)
+    ) {
+      return;
+    }
+    setBusy(o.id);
+    setError(null);
+    try {
+      if (cancel) await sellerMarketApi.cancelDelivery(o.id);
+      else await sellerMarketApi.sendDelivery(o.id);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
   return (
     <div className="card wide">
       <h2>Commandes</h2>
       <p className="hint">
         Chaque fois qu’un acheteur appuie sur « Commander », il reçoit un code
         et t’écrit sur WhatsApp. Retrouve ici ce qu’il a choisi grâce au code.
+        S’il a demandé la livraison Zedeka, vérifie ton stock puis confirme :
+        un livreur vient chercher le colis.
       </p>
       {error && <p className="error">{error}</p>}
       {orders === null && !error && <div className="skeleton" />}
       {orders?.length === 0 && <p>Aucune commande pour l’instant.</p>}
       {orders && orders.length > 0 && (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Produit</th>
-                <th>Quantité</th>
-                <th>Total</th>
-                <th>Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.map((o) => (
-                <tr key={o.id}>
-                  <td>
-                    <strong>{o.code}</strong>
-                  </td>
-                  <td>
-                    {o.name}
-                    {o.variant ? ` (${o.variant})` : ""}
-                  </td>
-                  <td>{o.quantity}</td>
-                  <td>{formatFcfa(o.unitPrice * o.quantity)}</td>
-                  <td>{DATE.format(new Date(o.createdAt))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className={styles.orderList}>
+          {orders.map((o) => (
+            <article key={o.id} className={styles.orderCard}>
+              <header>
+                <strong>{o.code}</strong>
+                <span>{formatFcfa(o.unitPrice * o.quantity)}</span>
+              </header>
+              <p>
+                {o.quantity} × {o.name}
+                {o.variant ? ` (${o.variant})` : ""}
+              </p>
+              <small className="hint">
+                {DATE.format(new Date(o.createdAt))}
+              </small>
+              <OrderDelivery
+                o={o}
+                busy={busy === o.id}
+                onSend={() => act(o, false)}
+                onCancel={() => act(o, true)}
+              />
+            </article>
+          ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** The buyer's drop-off point and the Zedeka delivery of one order. */
+function OrderDelivery({
+  o,
+  busy,
+  onSend,
+  onCancel,
+}: {
+  o: MarketInquiry;
+  busy: boolean;
+  onSend: () => void;
+  onCancel: () => void;
+}) {
+  if (!o.deliveryAddress) {
+    return <span className="hint">Livraison à voir sur WhatsApp</span>;
+  }
+  const d = o.delivery;
+  const canSend = !d || d.status === "CANCELLED" || d.status === "RELEASED";
+  const canCancel = d && (d.status === "PENDING" || d.status === "ACCEPTED");
+  return (
+    <div className={styles.orderDelivery}>
+      <span>
+        {o.buyerName} ·{" "}
+        <a href={`tel:${o.buyerPhone}`}>{o.buyerPhone}</a>
+      </span>
+      <span className="hint">
+        {o.deliveryAddress}
+        {o.deliveryLatitude != null && (
+          <>
+            {" · "}
+            <a
+              href={`https://www.google.com/maps?q=${o.deliveryLatitude},${o.deliveryLongitude}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              carte
+            </a>
+          </>
+        )}
+      </span>
+      {d && (
+        <span>
+          <DeliveryLine d={d} forShop />
+          {d.status !== "CANCELLED" && d.status !== "RELEASED" && (
+            <span className="hint">
+              {" "}
+              Livraison {formatFcfa(d.fee)}, payée par l’acheteur
+            </span>
+          )}
+        </span>
+      )}
+      {canSend && (
+        <button disabled={busy} onClick={onSend}>
+          {busy
+            ? "Envoi…"
+            : d
+              ? "Renvoyer à Zedeka"
+              : "Confirmer et envoyer à Zedeka"}
+        </button>
+      )}
+      {canCancel && (
+        <button className="secondary" disabled={busy} onClick={onCancel}>
+          Annuler la livraison
+        </button>
       )}
     </div>
   );

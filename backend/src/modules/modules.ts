@@ -10,6 +10,11 @@ export const PLATFORM_MODULES = {
     description:
       'Boutiques publiques et Marché : les vendeurs publient leurs produits, les acheteurs commandent sur WhatsApp avec un code.',
   },
+  ZEDEKA: {
+    name: 'Livraison Zedeka',
+    description:
+      'Les boutiques du Marché à Lomé font livrer leurs commandes par Zedeka, payées en espèces à la livraison. Il faut la clé ZEDEKA_API_KEY.',
+  },
 } as const;
 
 export type ModuleKey = keyof typeof PLATFORM_MODULES;

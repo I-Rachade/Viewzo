@@ -6,6 +6,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
@@ -80,6 +81,31 @@ export class ShopDto {
     message: 'Nom TikTok invalide',
   })
   tiktok?: string | null;
+
+  // Delivery by Zedeka (Lomé) and the pickup point.
+  @IsOptional()
+  @IsBoolean()
+  zedeka?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(200)
+  pickupAddress?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  pickupLatitude?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  pickupLongitude?: number | null;
 }
 
 export class VariantDto {
@@ -261,6 +287,35 @@ export class MarketQueryDto {
   page?: number;
 }
 
+// The buyer's drop-off point for a delivery by Zedeka.
+export class OrderDeliveryDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(60)
+  name!: string;
+
+  @IsString()
+  @MinLength(6)
+  @MaxLength(24)
+  phone!: string;
+
+  // Quartier and a landmark ("Bè Kpota, près de la pharmacie").
+  @IsString()
+  @MinLength(5)
+  @MaxLength(200)
+  address!: string;
+
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude!: number;
+
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude!: number;
+}
+
 export class OrderDto {
   @IsOptional()
   @IsInt()
@@ -278,6 +333,27 @@ export class OrderDto {
   @IsOptional()
   @IsUUID()
   sessionId?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => OrderDeliveryDto)
+  delivery?: OrderDeliveryDto;
+}
+
+export class TrackOrderDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9]{7}$/, { message: 'Code de commande invalide' })
+  code!: string;
+
+  @IsString()
+  @MinLength(6)
+  @MaxLength(24)
+  phone!: string;
+}
+
+export class RemittedDto {
+  @IsBoolean()
+  paid!: boolean;
 }
 
 export class ReportDto {

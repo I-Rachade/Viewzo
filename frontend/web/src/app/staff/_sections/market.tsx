@@ -1,12 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useState } from "react";
-import { CAN_MODERATE, formatFcfa, StaffRole, staffMarketApi } from "@/lib/api";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  CAN_MODERATE,
+  formatFcfa,
+  StaffDelivery,
+  StaffRole,
+  staffMarketApi,
+} from "@/lib/api";
+import { DeliveryLine } from "../../marche/delivery-parts";
 import { countryName } from "../../country-select";
 import { DATE, useQueue } from "./use-queue";
 
-type Tab = "reports" | "shops" | "products" | "lives" | "categories";
+type Tab =
+  | "reports"
+  | "shops"
+  | "products"
+  | "lives"
+  | "deliveries"
+  | "categories";
 
 const ask = (question: string) => window.prompt(question)?.trim() || null;
 
@@ -24,6 +37,7 @@ export function MarketSection({ role }: { role: StaffRole }) {
             ["shops", "Boutiques"],
             ["products", "Produits"],
             ["lives", "Lives"],
+            ["deliveries", "Livraisons Zedeka"],
             ["categories", "Catégories"],
           ] as [Tab, string][]
         ).map(([key, label]) => (
@@ -40,6 +54,11 @@ export function MarketSection({ role }: { role: StaffRole }) {
       {tab === "shops" && <Shops canModerate={canModerate} />}
       {tab === "products" && <Products canModerate={canModerate} />}
       {tab === "lives" && <Lives canModerate={canModerate} />}
+      {tab === "deliveries" && (
+        <Deliveries
+          canMark={role === "SUPER_ADMIN" || role === "FINANCE"}
+        />
+      )}
       {tab === "categories" && <Categories admin={role === "SUPER_ADMIN"} />}
     </>
   );
@@ -460,6 +479,110 @@ function Lives({ canModerate }: { canModerate: boolean }) {
                 }}
               >
                 {l.hiddenAt ? "Remettre au programme" : "Retirer du programme"}
+              </button>
+            </div>
+          )}
+        </article>
+      ))}
+    </>
+  );
+}
+
+// Deliveries by Zedeka: the ones under way, and the cash Zedeka collected and
+// still owes Viewzo (finance marks it paid).
+function Deliveries({ canMark }: { canMark: boolean }) {
+  const [filter, setFilter] = useState<"open" | "due" | "all">("open");
+  const [data, setData] = useState<{
+    due: { count: number; amount: number };
+    deliveries: StaffDelivery[];
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(
+    () =>
+      staffMarketApi
+        .deliveries(filter)
+        .then((r) => {
+          setData(r);
+          setError(null);
+        })
+        .catch((e) => setError((e as Error).message)),
+    [filter],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function mark(d: StaffDelivery, paid: boolean) {
+    setBusy(true);
+    try {
+      await staffMarketApi.remitted(d.id, paid);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <p className="hint">
+        Zedeka encaisse le produit et la livraison en espèces, puis reverse à
+        Viewzo. Le prix du produit est déjà sur le solde de la boutique.
+        {data && data.due.count > 0
+          ? ` À recevoir de Zedeka : ${formatFcfa(data.due.amount)} (${data.due.count} livraison${data.due.count > 1 ? "s" : ""}).`
+          : ""}
+      </p>
+      <div className="chips">
+        {(
+          [
+            ["open", "En cours"],
+            ["due", "À recevoir de Zedeka"],
+            ["all", "Toutes"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            className={`chip${filter === key ? " selected" : ""}`}
+            onClick={() => setFilter(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {data === null && !error && <div className="skeleton" />}
+      {data?.deliveries.length === 0 && <p>Aucune livraison.</p>}
+      {data?.deliveries.map((d) => (
+        <article className="campaign" key={d.id}>
+          <header>
+            <strong>
+              {d.order.code} · {d.order.quantity} × {d.order.name}
+            </strong>
+            <DeliveryLine d={d} forShop />
+          </header>
+          <p>
+            <Link href={`/b/${d.shop.slug}`}>{d.shop.name}</Link> ·{" "}
+            {countryName(d.shop.country)} · Zedeka {d.code ?? d.ref}
+          </p>
+          <small>
+            Produit {formatFcfa(d.codAmount)} · livraison {formatFcfa(d.fee)} ·
+            encaissé {formatFcfa(d.cashToCollect)} ·{" "}
+            {DATE.format(new Date(d.createdAt))}
+            {d.reason ? ` · ${d.reason}` : ""}
+            {d.remittedAt
+              ? ` · reversé le ${DATE.format(new Date(d.remittedAt))}`
+              : ""}
+          </small>
+          {canMark && d.status === "DELIVERED" && (
+            <div className="actions">
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => mark(d, !d.remittedAt)}
+              >
+                {d.remittedAt ? "Annuler « reversé »" : "Reversé par Zedeka"}
               </button>
             </div>
           )}

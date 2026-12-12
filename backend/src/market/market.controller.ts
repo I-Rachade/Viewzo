@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Header,
+  Headers,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -33,6 +34,7 @@ import {
   MarketProductDto,
   MarketQueryDto,
   OrderDto,
+  TrackOrderDto,
   ReportDto,
   ShopDto,
   UpdateMarketProductDto,
@@ -42,6 +44,7 @@ import {
   ProgrammeQueryDto,
   ScheduleLiveDto,
 } from './dto/market-lives.dto';
+import { MarketDeliveryService } from './market-delivery.service';
 import { MarketLivesService } from './market-lives.service';
 import { MAX_IMAGE_BYTES, MarketService } from './market.service';
 import type { UploadedImage } from './market.service';
@@ -56,7 +59,16 @@ export class MarketController {
   constructor(
     private readonly market: MarketService,
     private readonly lives: MarketLivesService,
+    private readonly delivery: MarketDeliveryService,
   ) {}
+
+  // Tracking of a delivery: the code and the phone given with the order.
+  @Post('orders/track')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  track(@Body() dto: TrackOrderDto) {
+    return this.delivery.track(dto.code, dto.phone);
+  }
 
   // The programme of the lives: on now, then the next 7 days.
   @Get('lives')
@@ -144,6 +156,7 @@ export class SellerMarketController {
   constructor(
     private readonly market: MarketService,
     private readonly lives: MarketLivesService,
+    private readonly delivery: MarketDeliveryService,
   ) {}
 
   // "Me rappeler": any signed-in user, not only sellers.
@@ -254,5 +267,37 @@ export class SellerMarketController {
   @Get('orders')
   orders(@Req() req: AuthReq) {
     return this.market.myOrders(req.user.userId);
+  }
+
+  // "Confirmer et envoyer à Zedeka" (again after a cancellation or release).
+  @Post('orders/:id/delivery')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  sendDelivery(@Req() req: AuthReq, @Param('id', ParseUUIDPipe) id: string) {
+    return this.delivery.send(req.user.userId, id);
+  }
+
+  @Post('orders/:id/delivery/cancel')
+  @HttpCode(200)
+  cancelDelivery(@Req() req: AuthReq, @Param('id', ParseUUIDPipe) id: string) {
+    return this.delivery.cancel(req.user.userId, id);
+  }
+}
+
+// Zedeka's status messages (partner API webhook). No login: the signature is
+// checked and the delivery is re-read from Zedeka.
+@Controller('webhooks/zedeka')
+export class ZedekaWebhookController {
+  constructor(private readonly delivery: MarketDeliveryService) {}
+
+  @Post()
+  @HttpCode(200)
+  async notify(
+    @Req() req: Request & { rawBody?: Buffer },
+    @Body() body: unknown,
+    @Headers('x-zedeka-timestamp') timestamp?: string,
+    @Headers('x-zedeka-signature') signature?: string,
+  ) {
+    await this.delivery.webhook(body, req.rawBody, timestamp, signature);
+    return { received: true };
   }
 }
