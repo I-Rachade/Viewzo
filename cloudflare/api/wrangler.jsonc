@@ -30,7 +30,7 @@
   // Proof screenshots, instead of the uploads volume on the server.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "viewzo-probe-files" }],
   // Replaces the setInterval jobs of the backend (see src/jobs.ts).
-  "triggers": { "crons": ["*/10 * * * *"] },
+  "triggers": { "crons": ["*/10 * * * *", "* * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "LIVE_READER", "class_name": "LiveReader" }]
   },
@@ -73,7 +73,7 @@
       "r2_buckets": [
         { "binding": "FILES", "bucket_name": "viewzo-beta-files", "jurisdiction": "eu" }
       ],
-      "triggers": { "crons": ["*/10 * * * *"] },
+      "triggers": { "crons": ["*/10 * * * *", "* * * * *"] },
       "durable_objects": {
         "bindings": [{ "name": "LIVE_READER", "class_name": "LiveReader" }]
       },

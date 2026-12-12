@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import { purgeOrphanFiles } from "./campaign-files";
 import { closeDue as closeDueLives, stopOverrun } from "./live-offers";
 import { liveRunner } from "./live-runner";
+import { sendLiveReminders } from "./market-lives";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { dbDate } from "./wallet";
 import { syncOpenDeliveries } from "./zedeka";
@@ -60,8 +61,14 @@ export async function runAllJobs(env: Env, now = new Date()) {
   return out;
 }
 
+/** Every minute: "Me rappeler" of the Marché's lives (market-lives.service.ts every minute). */
+export const EVERY_MINUTE = "* * * * *";
+
 export async function scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-  ctx.waitUntil(
-    runAllJobs(env, new Date(controller.scheduledTime)).then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))),
-  );
+  const now = new Date(controller.scheduledTime);
+  const run =
+    controller.cron === EVERY_MINUTE
+      ? sendLiveReminders(env, now.getTime()).then((sent) => ({ liveReminders: sent }))
+      : runAllJobs(env, now);
+  ctx.waitUntil(run.then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))));
 }

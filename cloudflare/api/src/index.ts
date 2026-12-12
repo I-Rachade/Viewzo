@@ -25,6 +25,7 @@ import { campaigns, staffCampaigns } from "./campaigns";
 import { campaignFileOpen, campaignFileUpload } from "./campaign-files";
 import { creatorLive, sellerLive, staffLive } from "./live-routes";
 import { market, sellerMarket, shopImages, staffMarket } from "./market";
+import { marketLives, sellerLives, staffLives } from "./market-lives";
 import { zedekaWebhook } from "./zedeka";
 
 export { LiveReader } from "./live";
@@ -97,9 +98,12 @@ app.route("/connections", connectionCallbacks);
 app.route("/me/live", sellerLive);
 app.route("/me/live-tasks", creatorLive);
 app.route("/staff/live", staffLive);
+app.route("/market/lives", marketLives);
 app.route("/market", market);
 app.route("/files/shop", shopImages);
+app.route("/me/market", sellerLives);
 app.route("/me/market", sellerMarket);
+app.route("/staff/market/lives", staffLives);
 app.route("/staff/market", staffMarket);
 app.route("/webhooks/zedeka", zedekaWebhook);
 // Phase 1 measurements, only when the PROBE_TOKEN secret is set (beta).
