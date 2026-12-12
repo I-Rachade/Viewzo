@@ -160,3 +160,8 @@ export const equals =
   (expected: unknown, message?: string): Rule =>
   (v, f) =>
     v === expected ? null : (message ?? `${f} must be equal to ${String(expected)}`);
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+/** IsDateString: an ISO 8601 date. */
+export const isDateString: Rule = (v, f) =>
+  typeof v === "string" && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v)) ? null : `${f} must be a valid ISO 8601 date string`;
