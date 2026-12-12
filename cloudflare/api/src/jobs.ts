@@ -4,6 +4,7 @@ import { closeDue as closeDueLives, stopOverrun } from "./live-offers";
 import { liveRunner } from "./live-runner";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { dbDate } from "./wallet";
+import { syncOpenDeliveries } from "./zedeka";
 
 // Background work without a long-running process. The backend runs its jobs
 // with setInterval (posts.scheduler.ts every 10 minutes, live-offers timers);
@@ -32,7 +33,8 @@ export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
 /**
  * Every 10 minutes, as posts.scheduler.ts: proof reminders, view counts,
  * closing campaigns and live offers that are over (live-offers.service.ts
- * every 5 minutes), orphan campaign files. One failing step
+ * every 5 minutes), Zedeka deliveries whose webhook was missed
+ * (market-delivery.service.ts every 5 minutes), orphan campaign files. One failing step
  * does not stop the others.
  */
 export async function runAllJobs(env: Env, now = new Date()) {
@@ -43,6 +45,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["views", () => fetchViews(env, now)],
     ["closedCampaigns", () => closeDueCampaigns(env, now)],
     ["closedLives", () => closeDueLives(env, now, stopOverrun(env, liveRunner(env), now))],
+    ["deliveries", () => syncOpenDeliveries(env)],
     ["orphanFiles", () => purgeOrphanFiles(env, now)],
   ];
   const out: Record<string, unknown> = {};

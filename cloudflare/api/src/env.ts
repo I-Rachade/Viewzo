@@ -69,7 +69,9 @@ export interface Env {
   LIVE_AI_MODEL?: string;
   // Pause between two comments of a demo live.
   LIVE_DEMO_INTERVAL_MS?: string;
+  // Marché deliveries (src/zedeka.ts).
   ZEDEKA_API_URL?: string;
+  ZEDEKA_API_KEY?: string;
   ZEDEKA_WEBHOOK_SECRET?: string;
   FLUTTERWAVE_WEBHOOK_HASH?: string;
 }
