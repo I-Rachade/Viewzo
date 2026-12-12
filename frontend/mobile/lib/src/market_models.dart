@@ -94,6 +94,7 @@ class MarketProduct {
     this.categoryId,
     this.description,
     this.category,
+    this.liveBadge,
     this.more = const [],
   });
 
@@ -111,6 +112,7 @@ class MarketProduct {
     category: json['category'] == null
         ? null
         : MarketCategory.fromJson(json['category'] as Map<String, dynamic>),
+    liveBadge: _badge(json['live']),
     more: [
       for (final m in (json['more'] as List<dynamic>? ?? const []))
         MarketProduct.fromJson(m as Map<String, dynamic>),
@@ -128,6 +130,7 @@ class MarketProduct {
   final ShopRef shop;
   final String? description;
   final MarketCategory? category;
+  final LiveBadge? liveBadge;
   final List<MarketProduct> more;
 
   bool get soldOut => stock != null && stock! <= 0;
@@ -165,6 +168,7 @@ class MarketShop {
     this.address,
     this.tiktok,
     this.whatsappUrl,
+    this.liveBadge,
   });
 
   factory MarketShop.fromJson(Map<String, dynamic> json) => MarketShop(
@@ -180,6 +184,7 @@ class MarketShop {
     address: json['address'] as String?,
     tiktok: json['tiktok'] as String?,
     whatsappUrl: json['whatsappUrl'] as String?,
+    liveBadge: _badge(json['live']),
     products: [
       for (final p in (json['products'] as List<dynamic>? ?? const []))
         MarketProduct.fromJson(p as Map<String, dynamic>),
@@ -198,6 +203,7 @@ class MarketShop {
   final String? address;
   final String? tiktok;
   final String? whatsappUrl;
+  final LiveBadge? liveBadge;
   final List<MarketProduct> products;
 }
 
@@ -386,4 +392,171 @@ class ShopOrder {
   final int quantity;
   final int unitPrice;
   final DateTime createdAt;
+}
+
+// --- Lives of the Marché ----------------------------------------------------
+
+/// "En direct" or the next live of a shop, on its pages.
+class LiveBadge {
+  LiveBadge({
+    required this.sessionId,
+    required this.live,
+    required this.at,
+    required this.tiktokUrl,
+  });
+
+  factory LiveBadge.fromJson(Map<String, dynamic> json) => LiveBadge(
+    sessionId: json['sessionId'] as String,
+    live: json['status'] == 'LIVE',
+    at: _date(json['at'])!,
+    tiktokUrl: json['tiktokUrl'] as String,
+  );
+
+  final String sessionId;
+  final bool live;
+  final DateTime at;
+  final String tiktokUrl;
+}
+
+LiveBadge? _badge(Object? value) =>
+    value == null ? null : LiveBadge.fromJson(value as Map<String, dynamic>);
+
+/// One live of the public programme.
+class MarketLive {
+  MarketLive({
+    required this.id,
+    required this.title,
+    required this.live,
+    required this.at,
+    required this.byCreator,
+    required this.tiktokUsername,
+    required this.tiktokUrl,
+    required this.shop,
+    required this.productCount,
+    required this.products,
+    this.viewers,
+    this.hostName,
+  });
+
+  factory MarketLive.fromJson(Map<String, dynamic> json) {
+    final host = json['host'] as Map<String, dynamic>;
+    final shop = json['shop'] as Map<String, dynamic>;
+    return MarketLive(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      live: json['status'] == 'LIVE',
+      at: _date(json['at'])!,
+      viewers: json['viewers'] as int?,
+      byCreator: host['kind'] == 'CREATOR',
+      hostName: host['name'] as String?,
+      tiktokUsername: host['tiktokUsername'] as String,
+      tiktokUrl: host['tiktokUrl'] as String,
+      shop: ShopRef.fromJson(shop),
+      productCount: json['productCount'] as int? ?? 0,
+      products: [
+        for (final p in json['products'] as List<dynamic>)
+          MarketProduct.fromJson(p as Map<String, dynamic>),
+      ],
+    );
+  }
+
+  final String id;
+  final String title;
+  final bool live;
+  final DateTime at;
+  final int? viewers;
+  final bool byCreator;
+  final String? hostName;
+  final String tiktokUsername;
+  final String tiktokUrl;
+  final ShopRef shop;
+  final int productCount;
+  final List<MarketProduct> products;
+}
+
+class LiveProgramme {
+  LiveProgramme({required this.live, required this.upcoming});
+
+  factory LiveProgramme.fromJson(Map<String, dynamic> json) => LiveProgramme(
+    live: [
+      for (final l in json['live'] as List<dynamic>)
+        MarketLive.fromJson(l as Map<String, dynamic>),
+    ],
+    upcoming: [
+      for (final l in json['upcoming'] as List<dynamic>)
+        MarketLive.fromJson(l as Map<String, dynamic>),
+    ],
+  );
+
+  final List<MarketLive> live;
+  final List<MarketLive> upcoming;
+}
+
+/// One TikTok live of the seller, with what it brought in.
+class SellerLiveSession {
+  SellerLiveSession({
+    required this.id,
+    required this.status,
+    required this.tiktokUsername,
+    required this.orders,
+    required this.ordersTotal,
+    required this.leads,
+    required this.reminders,
+    this.at,
+  });
+
+  factory SellerLiveSession.fromJson(Map<String, dynamic> json) =>
+      SellerLiveSession(
+        id: json['id'] as String,
+        status: json['status'] as String,
+        at: _date(json['startedAt'] ?? json['scheduledAt']),
+        tiktokUsername: json['tiktokUsername'] as String,
+        orders: json['orders'] as int? ?? 0,
+        ordersTotal: json['ordersTotal'] as int? ?? 0,
+        leads: json['leads'] as int? ?? 0,
+        reminders: json['reminders'] as int? ?? 0,
+      );
+
+  final String id;
+  final String status;
+  final DateTime? at;
+  final String tiktokUsername;
+  final int orders;
+  final int ordersTotal;
+  final int leads;
+  final int reminders;
+}
+
+class SellerLive {
+  SellerLive({
+    required this.id,
+    required this.title,
+    required this.self,
+    required this.public,
+    required this.sessions,
+    this.hiddenReason,
+  });
+
+  factory SellerLive.fromJson(Map<String, dynamic> json) => SellerLive(
+    id: json['id'] as String,
+    title: json['title'] as String,
+    self: json['mode'] == 'SELF',
+    public: json['public'] as bool? ?? true,
+    hiddenReason: json['hiddenAt'] == null
+        ? null
+        : (json['hiddenReason'] as String? ?? ''),
+    sessions: [
+      for (final s in json['sessions'] as List<dynamic>)
+        SellerLiveSession.fromJson(s as Map<String, dynamic>),
+    ],
+  );
+
+  final String id;
+  final String title;
+  final bool self;
+  final bool public;
+
+  /// Set when the team took the live out of the programme.
+  final String? hiddenReason;
+  final List<SellerLiveSession> sessions;
 }

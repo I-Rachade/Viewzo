@@ -70,6 +70,7 @@ model User {
   liveProducts    LiveProduct[]
   liveSales       LiveSale[]
   liveSessions    LiveSession[]
+  liveReminders   LiveReminder[]
   liveStanding    LiveCreatorStanding?
   shop            Shop?
   shopImages      ShopImage[]
@@ -775,6 +776,7 @@ enum NotificationType {
   CAMPAIGN_COMPLETED
   DISPUTE_UPDATED
   LIVE_UPDATED
+  LIVE_REMINDER
 }
 
 // In-app messages, shown in the bell on the web and in the app.
@@ -950,11 +952,15 @@ model MarketInquiry {
   buyerId   String?
   // Hash of the buyer's address, to slow down fake orders.
   ipHash    String?
+  // The live the order came from ("Acheter" during a live).
+  sessionId String?
   createdAt DateTime     @default(now())
   shop      Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
   product   LiveProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  session   LiveSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
   @@index([shopId, createdAt])
+  @@index([sessionId])
   @@index([ipHash, createdAt])
 }
 
@@ -1023,6 +1029,11 @@ model LiveSale {
   status       LiveSaleStatus @default(PENDING_PAYMENT)
   // Why the team refused or stopped the offer; the seller sees it.
   statusReason String?
+  // Shown in the Marché's public programme (needs a shop).
+  public       Boolean        @default(true)
+  // Taken out of the public programme by the team, and why.
+  hiddenAt     DateTime?
+  hiddenReason String?
   completedAt  DateTime?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
@@ -1089,6 +1100,8 @@ model LiveSession {
   creator        User?             @relation(fields: [creatorId], references: [id], onDelete: Cascade)
   leads          LiveLead[]
   comments       LiveComment[]
+  marketOrders   MarketInquiry[]
+  reminders      LiveReminder[]
 
   @@unique([liveId, creatorId])
   @@index([creatorId, status])
@@ -1180,4 +1193,18 @@ model LiveComment {
   @@unique([sessionId, externalId])
   @@index([liveId, at])
   @@index([sessionId, at])
+}
+
+// "Me rappeler": a signed-in visitor wants a notification before a live.
+model LiveReminder {
+  id        String      @id @default(uuid())
+  sessionId String
+  userId    String
+  sentAt    DateTime?
+  createdAt DateTime    @default(now())
+  session   LiveSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, userId])
+  @@index([sentAt, sessionId])
 }

@@ -273,6 +273,11 @@ export class OrderDto {
   @IsString()
   @MaxLength(120)
   variant?: string;
+
+  // "Acheter" pressed on a live of the Marché's programme.
+  @IsOptional()
+  @IsUUID()
+  sessionId?: string;
 }
 
 export class ReportDto {

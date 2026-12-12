@@ -25,6 +25,7 @@ import {
   StaffReasonDto,
   UpdateCategoryDto,
 } from './dto/market.dto';
+import { MarketLivesService } from './market-lives.service';
 import { MarketService } from './market.service';
 
 const pick = <T extends string>(v: string | undefined, allowed: T[]) =>
@@ -37,7 +38,37 @@ const pick = <T extends string>(v: string | undefined, allowed: T[]) =>
 @UseGuards(JwtAuthGuard, StaffGuard, ModuleEnabledGuard)
 @RequiresModule('MARKETPLACE')
 export class StaffMarketController {
-  constructor(private readonly market: MarketService) {}
+  constructor(
+    private readonly market: MarketService,
+    private readonly lives: MarketLivesService,
+  ) {}
+
+  @Get('lives')
+  programme(@Req() req: StaffRequest) {
+    return this.lives.staffProgramme(req.staff);
+  }
+
+  @Post('lives/:id/hide')
+  @HttpCode(200)
+  @StaffRoles(...MODERATION)
+  hideLive(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: StaffReasonDto,
+  ) {
+    return this.lives.setHidden(req.staff, id, true, dto.reason);
+  }
+
+  @Post('lives/:id/show')
+  @HttpCode(200)
+  @StaffRoles(...MODERATION)
+  showLive(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: StaffReasonDto,
+  ) {
+    return this.lives.setHidden(req.staff, id, false, dto.reason);
+  }
 
   @Get('shops')
   shops(

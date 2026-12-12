@@ -19,6 +19,7 @@ import {
   OwnShop,
   OwnShopStats,
   ProductCondition,
+  SellerLive,
   SellerProduct,
   sellerMarketApi,
   Variant,
@@ -30,7 +31,7 @@ import { useRequireUser } from "../_shell/session";
 import { shrinkPhoto } from "./shrink";
 import styles from "./boutique.module.css";
 
-type Tab = "boutique" | "produits" | "commandes";
+type Tab = "boutique" | "produits" | "lives" | "commandes";
 
 const DATE = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "medium",
@@ -57,7 +58,7 @@ function Boutique() {
   const [error, setError] = useState<string | null>(null);
   const asked = params.get("tab") as Tab | null;
   const tab: Tab =
-    shop && asked && ["produits", "commandes"].includes(asked)
+    shop && asked && ["produits", "lives", "commandes"].includes(asked)
       ? asked
       : "boutique";
 
@@ -161,6 +162,7 @@ function Boutique() {
               [
                 ["boutique", "Ma boutique"],
                 ["produits", "Produits"],
+                ["lives", "Lives"],
                 ["commandes", "Commandes"],
               ] as [Tab, string][]
             ).map(([key, label]) => (
@@ -194,6 +196,9 @@ function Boutique() {
         />
       )}
       {tab === "produits" && <Products onChange={reload} />}
+      {tab === "lives" && shop && (
+        <Lives defaultTiktok={shop.tiktok ?? ""} />
+      )}
       {tab === "commandes" && <Orders />}
     </div>
   );
@@ -895,5 +900,279 @@ function Orders() {
         </div>
       )}
     </div>
+  );
+}
+
+const LIVE_STATUS: Record<string, [string, string]> = {
+  ACCEPTED: ["Prévu", "pending"],
+  INVITED: ["Invitation envoyée", "pending"],
+  RUNNING: ["En direct", "paid"],
+  ENDED: ["Terminé", "neutral"],
+  MISSED: ["Non fait", "refused"],
+  WITHDRAWN: ["Retiré", "refused"],
+  DECLINED: ["Refusé", "refused"],
+  CANCELLED: ["Annulé", "refused"],
+};
+
+// Lives: "Programmer mon live" on the shop's TikTok, and what each live
+// brought in on the Marché.
+function Lives({ defaultTiktok }: { defaultTiktok: string }) {
+  const [lives, setLives] = useState<SellerLive[] | null>(null);
+  const [products, setProducts] = useState<SellerProduct[]>([]);
+  const [off, setOff] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [planning, setPlanning] = useState(false);
+
+  const reload = useCallback(
+    () =>
+      sellerMarketApi
+        .lives()
+        .then(setLives)
+        .catch((e) => {
+          if (isOff(e)) setOff(true);
+          else setError((e as Error).message);
+        }),
+    [],
+  );
+
+  useEffect(() => {
+    reload();
+    sellerMarketApi
+      .products()
+      .then(setProducts)
+      .catch(() => {});
+  }, [reload]);
+
+  async function setPublic(live: SellerLive) {
+    setError(null);
+    try {
+      await sellerMarketApi.setLivePublic(live.id, !live.public);
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  if (off) {
+    return (
+      <div className="card wide">
+        <h2>Lives</h2>
+        <p>La vente en live n’est pas encore ouverte sur Viewzo.</p>
+      </div>
+    );
+  }
+  if (planning) {
+    return (
+      <PlanLive
+        defaultTiktok={defaultTiktok}
+        products={products.filter(
+          (p) => p.published && p.active && !p.hiddenAt,
+        )}
+        onDone={(created) => {
+          setPlanning(false);
+          if (created) reload();
+        }}
+      />
+    );
+  }
+  return (
+    <div className="card wide">
+      <div className={styles.head}>
+        <div>
+          <h2>Lives</h2>
+          <p className="hint">
+            Programme ton live TikTok : il apparaît dans les lives du Marché
+            avec tes produits, et chaque « Acheter » pendant le live compte
+            pour lui.
+          </p>
+        </div>
+        <button className="coral" onClick={() => setPlanning(true)}>
+          Programmer mon live
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {lives === null && !error && <div className="skeleton" />}
+      {lives?.length === 0 && <p>Aucun live pour l’instant.</p>}
+      <div className={styles.list}>
+        {lives?.map((l) => (
+          <article key={l.id} className={styles.liveItem}>
+            <header>
+              <strong>{l.title}</strong>
+              <span>
+                {l.mode === "SELF" ? "Mon live" : "Avec des créateurs"}
+              </span>
+            </header>
+            {l.hiddenAt && (
+              <p className="error">
+                Retiré du programme par l’équipe : {l.hiddenReason}
+              </p>
+            )}
+            {l.sessions.map((s) => {
+              const [label, tone] = LIVE_STATUS[s.status] ?? [
+                s.status,
+                "neutral",
+              ];
+              const at = s.startedAt ?? s.scheduledAt;
+              return (
+                <div key={s.id} className={styles.liveSession}>
+                  <span className={`pill ${tone}`}>{label}</span>
+                  <span>
+                    {at ? DATE.format(new Date(at)) : "Heure à choisir"} ·{" "}
+                    <a href={s.tiktokUrl} target="_blank" rel="noreferrer">
+                      @{s.tiktokUsername}
+                    </a>
+                  </span>
+                  <small>
+                    {s.orders} commande{s.orders > 1 ? "s" : ""} ·{" "}
+                    {formatFcfa(s.ordersTotal)} · {s.leads} acheteur
+                    {s.leads > 1 ? "s" : ""} en commentaire · {s.reminders}{" "}
+                    rappel{s.reminders > 1 ? "s" : ""}
+                  </small>
+                </div>
+              );
+            })}
+            <div className={styles.itemActions}>
+              <Link className="button secondary" href={`/live/${l.id}`}>
+                Ouvrir le live
+              </Link>
+              <label className={styles.inline}>
+                <input
+                  type="checkbox"
+                  checked={l.public}
+                  onChange={() => setPublic(l)}
+                />
+                Afficher dans les lives du Marché
+              </label>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PlanLive({
+  defaultTiktok,
+  products,
+  onDone,
+}: {
+  defaultTiktok: string;
+  products: SellerProduct[];
+  onDone: (created: boolean) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [at, setAt] = useState("");
+  const [tiktok, setTiktok] = useState(defaultTiktok);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [publicLive, setPublicLive] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await sellerMarketApi.scheduleLive({
+        title: title.trim(),
+        startsAt: new Date(at).toISOString(),
+        tiktokUsername: tiktok.trim() || undefined,
+        productIds: chosen,
+        public: publicLive,
+      });
+      onDone(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card wide" onSubmit={submit}>
+      <h2>Programmer mon live</h2>
+      <p className="hint">
+        Sur ton propre compte TikTok. Le jour J, ouvre le live depuis cette
+        page : Viewzo lit les commentaires et t’envoie les acheteurs sur
+        WhatsApp. Des frais de service sont pris sur ton portefeuille au
+        démarrage.
+      </p>
+      <label>
+        Titre du live
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Ex. Nouvelle collection wax"
+          minLength={3}
+          maxLength={80}
+          required
+        />
+      </label>
+      <label>
+        Date et heure
+        <input
+          type="datetime-local"
+          value={at}
+          onChange={(e) => setAt(e.target.value)}
+          required
+        />
+      </label>
+      <label>
+        Compte TikTok
+        <input
+          value={tiktok}
+          onChange={(e) => setTiktok(e.target.value)}
+          placeholder="@maboutique"
+          maxLength={25}
+          required
+        />
+      </label>
+      <fieldset className={styles.pick}>
+        <legend>Produits mis en avant</legend>
+        <p className="hint">
+          {chosen.length
+            ? `${chosen.length} choisi${chosen.length > 1 ? "s" : ""}`
+            : "Aucun choisi : tous tes produits en ligne sont montrés."}
+        </p>
+        {products.length === 0 && (
+          <p>Publie d’abord des produits sur le Marché.</p>
+        )}
+        {products.map((p) => (
+          <label key={p.id} className={styles.inline}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(p.id)}
+              onChange={() =>
+                setChosen((c) =>
+                  c.includes(p.id) ? c.filter((x) => x !== p.id) : [...c, p.id],
+                )
+              }
+            />
+            {p.name} · {formatFcfa(p.price)}
+          </label>
+        ))}
+      </fieldset>
+      <label className={styles.inline}>
+        <input
+          type="checkbox"
+          checked={publicLive}
+          onChange={(e) => setPublicLive(e.target.checked)}
+        />
+        Afficher dans les lives du Marché
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className={styles.itemActions}>
+        <button type="submit" className="coral" disabled={busy}>
+          {busy ? "Enregistrement…" : "Programmer"}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => onDone(false)}
+        >
+          Annuler
+        </button>
+      </div>
+    </form>
   );
 }

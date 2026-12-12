@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import {
   MarketCategory,
+  MarketLiveCard,
   MarketProduct,
   MarketShopCard,
   MarketSort,
@@ -19,6 +20,7 @@ import {
   styles,
   Unavailable,
 } from "./market-parts";
+import { LiveCard, useReminders } from "./live-parts";
 
 const SORTS: { key: MarketSort; label: string }[] = [
   { key: "recent", label: "Plus récents" },
@@ -54,6 +56,8 @@ function Marche() {
   const [off, setOff] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<MarketCategory[] | null>(null);
+  const [lives, setLives] = useState<MarketLiveCard[]>([]);
+  const reminders = useReminders();
   const [stats, setStats] = useState<{
     shops: number;
     products: number;
@@ -79,6 +83,11 @@ function Marche() {
         setShops(sh.items);
       })
       .catch(fail);
+    // The programme needs the live module too: without it, no section.
+    marketApi
+      .lives()
+      .then((r) => setLives(r.live))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -199,6 +208,20 @@ function Marche() {
             </button>
           ))}
       </nav>
+
+      {!filtered && lives.length > 0 && (
+        <section className={styles.section}>
+          <div className={styles.sectionHead}>
+            <h2>En direct maintenant</h2>
+            <Link href="/marche/lives">Tous les lives</Link>
+          </div>
+          <div className={styles.liveGrid}>
+            {lives.slice(0, 2).map((l) => (
+              <LiveCard key={l.id} live={l} reminders={reminders} />
+            ))}
+          </div>
+        </section>
+      )}
 
       {!filtered && shops && shops.length > 0 && (
         <section className={styles.section}>

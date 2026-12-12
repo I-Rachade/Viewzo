@@ -8,6 +8,7 @@ import '../ui/country_select.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../wallet_models.dart';
+import 'market_lives_screen.dart';
 import 'market_screen.dart';
 
 /// Picks one photo; replaced in tests.
@@ -154,7 +155,7 @@ class _MyShopScreenState extends State<MyShopScreen> {
     }
     final stats = _stats;
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Ma boutique'),
@@ -173,6 +174,7 @@ class _MyShopScreenState extends State<MyShopScreen> {
           bottom: TabBar(
             tabs: [
               Tab(text: 'Produits (${_products.length})'),
+              const Tab(text: 'Lives'),
               Tab(text: 'Commandes (${_orders.length})'),
             ],
           ),
@@ -230,6 +232,14 @@ class _MyShopScreenState extends State<MyShopScreen> {
                     ),
                 ],
               ),
+            ),
+            _LivesTab(
+              api: widget.api,
+              tiktok: shop.tiktok,
+              products: [
+                for (final p in _products)
+                  if (p.published && p.active && !p.hidden) p,
+              ],
             ),
             RefreshIndicator(
               onRefresh: _load,
@@ -905,6 +915,371 @@ class _ProductEditorScreenState extends State<ProductEditorScreen> {
                 enabled: !_busy && !_uploading,
                 onPressed: _save,
                 child: Text(_busy ? 'Enregistrement…' : 'Enregistrer'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _sessionLabels = {
+  'ACCEPTED': ('Prévu', PillTone.pending),
+  'INVITED': ('Invitation envoyée', PillTone.pending),
+  'RUNNING': ('En direct', PillTone.paid),
+  'ENDED': ('Terminé', PillTone.neutral),
+  'MISSED': ('Non fait', PillTone.refused),
+  'WITHDRAWN': ('Retiré', PillTone.refused),
+  'DECLINED': ('Refusé', PillTone.refused),
+  'CANCELLED': ('Annulé', PillTone.refused),
+};
+
+/// The shop's lives: "Programmer mon live" and what each live brought in.
+class _LivesTab extends StatefulWidget {
+  const _LivesTab({
+    required this.api,
+    required this.tiktok,
+    required this.products,
+  });
+  final ApiClient api;
+  final String? tiktok;
+  final List<SellerProduct> products;
+
+  @override
+  State<_LivesTab> createState() => _LivesTabState();
+}
+
+class _LivesTabState extends State<_LivesTab> {
+  List<SellerLive>? _lives;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final lives = await widget.api.myMarketLives();
+      if (mounted) {
+        setState(() {
+          _lives = lives;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = marketMessage(e));
+    }
+  }
+
+  Future<void> _plan() async {
+    final done = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ScheduleLiveScreen(
+          api: widget.api,
+          tiktok: widget.tiktok,
+          products: widget.products,
+        ),
+      ),
+    );
+    if (done == true) _load();
+  }
+
+  Future<void> _setPublic(SellerLive live, bool value) async {
+    try {
+      await widget.api.setLivePublic(live.id, value);
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _error = marketMessage(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final lives = _lives;
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: [
+          Text(
+            'Programme ton live TikTok : il apparaît dans les lives du '
+            'Marché avec tes produits, et chaque « Acheter » pendant le live '
+            'compte pour lui.',
+            style: theme.textTheme.muted,
+          ),
+          const SizedBox(height: 12),
+          ShadButton(
+            width: double.infinity,
+            leading: const Icon(LucideIcons.radio),
+            onPressed: _plan,
+            child: const Text('Programmer mon live'),
+          ),
+          const SizedBox(height: 16),
+          if (_error != null)
+            ShadAlert.destructive(
+              icon: const Icon(LucideIcons.circleAlert),
+              title: Text(_error!),
+            ),
+          if (lives == null && _error == null) const SkeletonList(count: 1),
+          if (lives != null && lives.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                'Aucun live pour l’instant.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.muted,
+              ),
+            ),
+          for (final l in lives ?? const <SellerLive>[])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ShadCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      l.title,
+                      style: theme.textTheme.p.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (l.hiddenReason != null)
+                      Text(
+                        'Retiré du programme par l’équipe : ${l.hiddenReason}',
+                        style: theme.textTheme.small.copyWith(
+                          color: VzColors.red,
+                        ),
+                      ),
+                    for (final s in l.sessions) ...[
+                      Row(
+                        spacing: 8,
+                        children: [
+                          Pill(
+                            _sessionLabels[s.status]?.$1 ?? s.status,
+                            tone:
+                                _sessionLabels[s.status]?.$2 ??
+                                PillTone.neutral,
+                          ),
+                          Expanded(
+                            child: Text(
+                              s.at == null
+                                  ? '@${s.tiktokUsername}'
+                                  : '${liveDay(s.at!)} à ${liveHour(s.at!)}',
+                              style: theme.textTheme.small,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '${s.orders} commande${s.orders > 1 ? 's' : ''} · '
+                        '${formatFcfa(s.ordersTotal)} · '
+                        '${s.reminders} rappel${s.reminders > 1 ? 's' : ''}',
+                        style: theme.textTheme.muted.copyWith(fontSize: 12),
+                      ),
+                    ],
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Afficher dans les lives du Marché'),
+                      value: l.public,
+                      onChanged: (v) => _setPublic(l, v),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Programmer mon live": title, day and hour, TikTok account, products.
+class ScheduleLiveScreen extends StatefulWidget {
+  const ScheduleLiveScreen({
+    super.key,
+    required this.api,
+    required this.products,
+    this.tiktok,
+    this.pickDate,
+    this.pickTime,
+  });
+  final ApiClient api;
+  final List<SellerProduct> products;
+  final String? tiktok;
+
+  /// Replaced in tests.
+  final Future<DateTime?> Function()? pickDate;
+  final Future<TimeOfDay?> Function()? pickTime;
+
+  @override
+  State<ScheduleLiveScreen> createState() => _ScheduleLiveScreenState();
+}
+
+class _ScheduleLiveScreenState extends State<ScheduleLiveScreen> {
+  final _title = TextEditingController();
+  late final _tiktok = TextEditingController(text: widget.tiktok);
+  DateTime? _day;
+  TimeOfDay? _time;
+  final Set<String> _chosen = {};
+  bool _public = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _tiktok.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final day =
+        await (widget.pickDate ??
+            () => showDatePicker(
+              context: context,
+              firstDate: DateTime(now.year, now.month, now.day),
+              lastDate: now.add(const Duration(days: 60)),
+              initialDate: _day ?? now,
+            ))();
+    if (day != null && mounted) setState(() => _day = day);
+  }
+
+  Future<void> _pickTime() async {
+    final time =
+        await (widget.pickTime ??
+            () => showTimePicker(
+              context: context,
+              initialTime: _time ?? const TimeOfDay(hour: 19, minute: 0),
+            ))();
+    if (time != null && mounted) setState(() => _time = time);
+  }
+
+  Future<void> _save() async {
+    final day = _day;
+    final time = _time;
+    if (_title.text.trim().length < 3) {
+      setState(() => _error = 'Donne un titre à ton live');
+      return;
+    }
+    if (day == null || time == null) {
+      setState(() => _error = 'Choisis le jour et l’heure');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final tiktok = _tiktok.text.trim();
+      await widget.api.scheduleLive(
+        title: _title.text.trim(),
+        startsAt: DateTime(
+          day.year,
+          day.month,
+          day.day,
+          time.hour,
+          time.minute,
+        ),
+        tiktokUsername: tiktok.isEmpty ? null : tiktok,
+        productIds: _chosen.toList(),
+        public: _public,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) setState(() => _error = marketMessage(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final day = _day;
+    final time = _time;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Programmer mon live')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              Text(
+                'Sur ton propre compte TikTok. Le jour J, ouvre le live depuis '
+                'viewzo.app : Viewzo lit les commentaires et t’envoie les '
+                'acheteurs sur WhatsApp.',
+                style: theme.textTheme.muted,
+              ),
+              ShadInput(
+                controller: _title,
+                maxLength: 80,
+                placeholder: const Text('Titre, ex. Nouvelle collection wax'),
+              ),
+              ShadButton.outline(
+                onPressed: _pickDay,
+                leading: const Icon(LucideIcons.calendar, size: 16),
+                child: Text(day == null ? 'Jour' : liveDay(day)),
+              ),
+              ShadButton.outline(
+                onPressed: _pickTime,
+                leading: const Icon(LucideIcons.clock, size: 16),
+                child: Text(
+                  time == null
+                      ? 'Heure'
+                      : '${time.hour.toString().padLeft(2, '0')}h'
+                            '${time.minute.toString().padLeft(2, '0')}',
+                ),
+              ),
+              ShadInput(
+                controller: _tiktok,
+                placeholder: const Text('Compte TikTok, ex. @maboutique'),
+              ),
+              Text('Produits mis en avant', style: theme.textTheme.small),
+              Text(
+                _chosen.isEmpty
+                    ? 'Aucun choisi : tous tes produits en ligne sont montrés.'
+                    : '${_chosen.length} choisi${_chosen.length > 1 ? 's' : ''}',
+                style: theme.textTheme.muted.copyWith(fontSize: 12),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final p in widget.products)
+                    FilterChip(
+                      label: Text(p.name),
+                      selected: _chosen.contains(p.id),
+                      onSelected: (on) => setState(
+                        () => on ? _chosen.add(p.id) : _chosen.remove(p.id),
+                      ),
+                    ),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Afficher dans les lives du Marché'),
+                value: _public,
+                onChanged: (v) => setState(() => _public = v),
+              ),
+              if (_error != null)
+                ShadAlert.destructive(
+                  icon: const Icon(LucideIcons.circleAlert),
+                  title: Text(_error!),
+                ),
+              ShadButton(
+                enabled: !_busy,
+                onPressed: _save,
+                child: Text(_busy ? 'Enregistrement…' : 'Programmer'),
               ),
             ],
           ),

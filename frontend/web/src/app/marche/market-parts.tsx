@@ -61,6 +61,9 @@ export function MarketFrame({
           />
         </form>
         <nav className={styles.topLinks}>
+          <Link className="button secondary" href="/marche/lives">
+            Lives
+          </Link>
           {user !== undefined && (
             <Link
               className="button secondary"

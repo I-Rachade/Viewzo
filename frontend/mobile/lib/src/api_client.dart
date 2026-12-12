@@ -659,12 +659,73 @@ class ApiClient {
     String productId, {
     int quantity = 1,
     String? variant,
+    String? sessionId,
   }) async => MarketOrder.fromJson(
     await _post('/market/products/$productId/order', {
       'quantity': quantity,
       'variant': ?variant,
+      'sessionId': ?sessionId,
     }),
   );
+
+  Future<LiveProgramme> marketLives() async {
+    final res = await _client.get(Uri.parse('$baseUrl/market/lives'));
+    return LiveProgramme.fromJson(_decode(res));
+  }
+
+  Future<List<String>> liveReminders() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/market/reminders'),
+      headers: _headers,
+    );
+    return [for (final id in _decodeList(res)) id as String];
+  }
+
+  Future<void> remindLive(String sessionId) =>
+      _post('/me/market/reminders/$sessionId', {});
+
+  Future<void> forgetLive(String sessionId) async {
+    final res = await _client.delete(
+      Uri.parse('$baseUrl/me/market/reminders/$sessionId'),
+      headers: _headers,
+    );
+    _decode(res);
+  }
+
+  Future<List<SellerLive>> myMarketLives() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/market/lives'),
+      headers: _headers,
+    );
+    return [
+      for (final l in _decodeList(res))
+        SellerLive.fromJson(l as Map<String, dynamic>),
+    ];
+  }
+
+  /// "Programmer mon live" on the shop's own TikTok account.
+  Future<void> scheduleLive({
+    required String title,
+    required DateTime startsAt,
+    String? tiktokUsername,
+    List<String> productIds = const [],
+    bool public = true,
+  }) => _post('/me/market/lives', {
+    'title': title,
+    'startsAt': startsAt.toUtc().toIso8601String(),
+    'tiktokUsername': ?tiktokUsername,
+    'productIds': productIds,
+    'public': public,
+  });
+
+  Future<void> setLivePublic(String liveId, bool value) async {
+    final res = await _client.patch(
+      Uri.parse('$baseUrl/me/market/lives/$liveId'),
+      headers: _headers,
+      body: jsonEncode({'public': value}),
+    );
+    _decode(res);
+  }
 
   Future<void> marketReport({
     String? productId,

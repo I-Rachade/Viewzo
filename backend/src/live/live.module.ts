@@ -20,5 +20,7 @@ import { StaffLiveController } from './staff-live.controller';
     StaffGuard,
     PhoneVerifiedGuard,
   ],
+  // The Marché programmes the sellers' own lives with it.
+  exports: [LiveOffersService],
 })
 export class LiveModule {}
