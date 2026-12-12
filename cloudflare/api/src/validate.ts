@@ -72,3 +72,44 @@ export async function body<T>(c: Context, spec: Spec): Promise<T> {
   }
   return check<T>(parsed, spec);
 }
+
+export const isBoolean: Rule = (v, f) => (typeof v === "boolean" ? null : `${f} must be a boolean value`);
+
+export const maxLength =
+  (max: number): Rule =>
+  (v, f) =>
+    typeof v === "string" && v.length <= max ? null : `${f} must be shorter than or equal to ${max} characters`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const isUuid: Rule = (v, f) => (typeof v === "string" && UUID.test(v) ? null : `${f} must be a UUID`);
+
+/** IsEnum: the message lists the values like class-validator. */
+export const isEnum =
+  (values: readonly string[]): Rule =>
+  (v, f) =>
+    typeof v === "string" && values.includes(v) ? null : `${f} must be one of the following values: ${values.join(", ")}`;
+
+export const isArray: Rule = (v, f) => (Array.isArray(v) ? null : `${f} must be an array`);
+
+export const arrayMaxSize =
+  (max: number): Rule =>
+  (v, f) =>
+    Array.isArray(v) && v.length <= max ? null : `${f} must contain no more than ${max} elements`;
+
+/**
+ * A rule applied to every element of a list (class-validator's each: true).
+ * The message gets "each value in " in front, as class-validator does.
+ */
+export const each =
+  (rule: Rule): Rule =>
+  (v, f) => {
+    if (!Array.isArray(v)) return rule(v, f) && `each value in ${rule(v, f)}`;
+    const bad = v.map((item) => rule(item, f)).find((m) => m);
+    return bad ? `each value in ${bad}` : null;
+  };
+
+/** Path parameter checked like ParseUUIDPipe. */
+export function uuidParam(value: string) {
+  if (!UUID.test(value)) fail(400, "Validation failed (uuid is expected)");
+  return value;
+}
