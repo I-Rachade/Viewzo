@@ -8,7 +8,7 @@ import type { Prisma, StaffRole } from "./generated/prisma/client";
 import { countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { assertCountriesAllowed, jsonList, parsePhone } from "./users";
 import { arrayMaxSize, body, each, isArray, isEnum, isString, length, maxLength, uuidParam } from "./validate";
-import { dbDate } from "./wallet";
+import { dbDate } from "./db";
 
 // Back-office home and team management, as backend/src/staff.
 

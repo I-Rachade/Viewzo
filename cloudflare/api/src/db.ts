@@ -8,3 +8,6 @@ export function prismaFor(env: Pick<Env, "DB">) {
 }
 
 export type Db = ReturnType<typeof prismaFor>;
+
+// How Prisma writes DateTime into D1, so raw SQL writes the same text.
+export const dbDate = (d: Date) => d.toISOString().replace("Z", "+00:00");

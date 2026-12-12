@@ -113,3 +113,17 @@ export function uuidParam(value: string) {
   if (!UUID.test(value)) fail(400, "Validation failed (uuid is expected)");
   return value;
 }
+
+export const isInt: Rule = (v, f) => (typeof v === "number" && Number.isInteger(v) ? null : `${f} must be an integer number`);
+export const min =
+  (n: number): Rule =>
+  (v, f) =>
+    typeof v === "number" && v >= n ? null : `${f} must not be less than ${n}`;
+export const max =
+  (n: number): Rule =>
+  (v, f) =>
+    typeof v === "number" && v <= n ? null : `${f} must not be greater than ${n}`;
+export const minLength =
+  (n: number): Rule =>
+  (v, f) =>
+    typeof v === "string" && v.length >= n ? null : `${f} must be longer than or equal to ${n} characters`;

@@ -47,6 +47,9 @@
       "vars": {
         "ENVIRONMENT": "beta",
         "WEB_ORIGIN": "https://beta.viewzo.app,http://localhost:3000",
+        // No real money in the beta: every payment succeeds at once.
+        "PAYMENT_MODE": "local",
+        "API_PUBLIC_URL": "https://api-beta.viewzo.app",
         "DEFAULT_REGION": "TG",
         "FOUNDER_BADGE_LIMIT": "1000",
         "MIN_WITHDRAWAL": "1000"

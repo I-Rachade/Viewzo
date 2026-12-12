@@ -7,7 +7,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import { requireStaff, type StaffVars } from "./staff";
 import { body, isBoolean, isString, matches } from "./validate";
-import { dbDate } from "./wallet";
+import { dbDate } from "./db";
 
 // Same routes and rules as backend/src/countries.
 const ROW_SELECT = { code: true, enabled: true } as const;

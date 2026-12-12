@@ -14,7 +14,8 @@ import { modules, staffModules } from "./modules";
 import { probe } from "./probe";
 import { limit } from "./ratelimit";
 import { team } from "./team";
-import { staffWallet, wallet } from "./wallet";
+import { notifications } from "./notifications";
+import { campaignPay, payments, staffWallet, wallet } from "./wallet";
 
 export { LiveReader } from "./live";
 
@@ -56,8 +57,11 @@ app.get("/health", async (c) => {
 
 app.route("/auth", auth);
 app.route("/me", me);
-app.route("/wallet", wallet);
-app.route("/staff/wallet", staffWallet);
+app.route("/me/wallet", wallet);
+app.route("/me/notifications", notifications);
+app.route("/campaigns", campaignPay);
+app.route("/payments", payments);
+app.route("/staff", staffWallet);
 app.route("/countries", countries);
 app.route("/staff/countries", staffCountries);
 app.route("/modules", modules);
