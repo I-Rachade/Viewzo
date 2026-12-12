@@ -7,6 +7,7 @@ import type { CampaignStatus } from "./generated/prisma/client";
 import { notify } from "./notifications";
 import { STATUS_PROOF_STEPS } from "./proof-views";
 import { refreshRisk } from "./proofs";
+import { connectionsFor } from "./connections";
 import { viewCounters, type ViewCounter } from "./view-counters";
 
 // The backend's posts.scheduler.ts and wallet.closeDueCampaigns, run by the
@@ -97,7 +98,7 @@ export async function sendCaptureReminders(env: Env, now = new Date()) {
 }
 
 /** Reads view counts from the platforms that allow it, at most hourly per post. */
-export async function fetchViews(env: Env, now = new Date(), counters: ViewCounter[] = viewCounters(env)) {
+export async function fetchViews(env: Env, now = new Date(), counters: ViewCounter[] = viewCounters(env, connectionsFor(env))) {
   const enabled = counters.filter((c) => c.enabled);
   if (!enabled.length) return 0;
   const db = prismaFor(env);

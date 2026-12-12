@@ -91,6 +91,17 @@ describe("post review and earnings", () => {
     expect(await db().auditLog.count({ where: { entityId: id, action: "POST_VIEWS" } })).toBe(3);
   });
 
+  it("records views from the wallet screen too", async () => {
+    const { posts, mod } = await campaignWithPosts();
+    const id = posts[0].post.id;
+    const res = await call("POST", `/staff/assignments/${id}/views`, mod, { totalViews: 2000 });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ id, validViews: 2000, earned: 900, unpaidViews: 0 });
+    expect((await call("POST", `/staff/assignments/${id}/views`, mod, { totalViews: -1 })).body.message).toEqual([
+      "totalViews must not be less than 0",
+    ]);
+  });
+
   it("never spends more than the task budget across creators", async () => {
     const { campaign, posts, mod } = await campaignWithPosts({ creators: 2, taskBudget: 3000 });
     await Promise.all(posts.map((p) => review(mod, p.post.id, { decision: "VALIDATE", views: 2000 })));

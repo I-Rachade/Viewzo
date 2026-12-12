@@ -40,6 +40,19 @@ export interface Env {
   TELEGRAM_BOT_TOKEN?: string;
   INSTAGRAM_DISCOVERY_USER_ID?: string;
   INSTAGRAM_DISCOVERY_TOKEN?: string;
+  // View counts (src/view-counters.ts) and account logins (src/connections.ts).
+  X_BEARER_TOKEN?: string;
+  OAUTH_CONNECTIONS_ENABLED?: string;
+  TOKEN_ENCRYPTION_KEY?: string;
+  TOKEN_ENCRYPTION_KEY_PREVIOUS?: string;
+  TIKTOK_CLIENT_KEY?: string;
+  TIKTOK_CLIENT_SECRET?: string;
+  INSTAGRAM_APP_ID?: string;
+  INSTAGRAM_APP_SECRET?: string;
+  FACEBOOK_APP_ID?: string;
+  FACEBOOK_APP_SECRET?: string;
+  THREADS_APP_ID?: string;
+  THREADS_APP_SECRET?: string;
   // Per-visitor limits (src/ratelimit.ts); "off" only in tests.
   RATE_LIMITS?: string;
   SEND_CODE_LIMIT?: RateLimit;
