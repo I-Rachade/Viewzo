@@ -2,6 +2,7 @@ import type { Viewport } from "next";
 import Link from "next/link";
 
 import { Logo } from "./logo";
+import { MarketDoor } from "./market-door";
 import styles from "./page.module.css";
 
 // The landing screen is dark from edge to edge, browser bars included.
@@ -61,6 +62,7 @@ export default function Home() {
               </div>
             ),
           )}
+          <MarketDoor className={styles.door} />
         </div>
         <p>
           Déjà inscrit ? <Link href="/login">Se connecter</Link>

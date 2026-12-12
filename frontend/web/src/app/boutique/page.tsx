@@ -1,0 +1,899 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  FormEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  CONDITION_LABELS,
+  formatFcfa,
+  MarketCategory,
+  MarketInquiry,
+  marketApi,
+  OwnShop,
+  OwnShopStats,
+  ProductCondition,
+  SellerProduct,
+  sellerMarketApi,
+  Variant,
+} from "@/lib/api";
+import { CountrySelect } from "../country-select";
+import { LoadingCard } from "../loading-card";
+import { isOff, OFF_TEXT } from "../marche/market-parts";
+import { useRequireUser } from "../_shell/session";
+import { shrinkPhoto } from "./shrink";
+import styles from "./boutique.module.css";
+
+type Tab = "boutique" | "produits" | "commandes";
+
+const DATE = new Intl.DateTimeFormat("fr-FR", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+export default function BoutiquePage() {
+  return (
+    <Suspense fallback={<LoadingCard />}>
+      <Boutique />
+    </Suspense>
+  );
+}
+
+// The seller's side of the Marché: the shop, its products, and the orders
+// buyers started with a code.
+function Boutique() {
+  const user = useRequireUser();
+  const params = useSearchParams();
+  const router = useRouter();
+  const [shop, setShop] = useState<OwnShop | null | undefined>(undefined);
+  const [stats, setStats] = useState<OwnShopStats | null>(null);
+  const [off, setOff] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const asked = params.get("tab") as Tab | null;
+  const tab: Tab =
+    shop && asked && ["produits", "commandes"].includes(asked)
+      ? asked
+      : "boutique";
+
+  const reload = useCallback(
+    () =>
+      sellerMarketApi
+        .shop()
+        .then((r) => {
+          setShop(r.shop);
+          setStats(r.stats);
+        })
+        .catch((e) => {
+          if (isOff(e)) setOff(true);
+          else setError((e as Error).message);
+        }),
+    [],
+  );
+
+  useEffect(() => {
+    if (user) reload();
+  }, [user, reload]);
+
+  if (!user) return <LoadingCard />;
+  if (off) {
+    return (
+      <div className="card">
+        <h1>Ma boutique</h1>
+        <p>{OFF_TEXT}</p>
+        <Link className="button secondary" href="/dashboard">
+          Tableau de bord
+        </Link>
+      </div>
+    );
+  }
+  if (!user.profiles.some((p) => p.type === "ADVERTISER")) {
+    return (
+      <div className="card">
+        <h1>Ma boutique</h1>
+        <p>
+          Active le profil Annonceur pour ouvrir ta boutique sur le Marché
+          Viewzo.
+        </p>
+        <Link className="button" href="/dashboard">
+          Activer le profil
+        </Link>
+      </div>
+    );
+  }
+  if (shop === undefined) {
+    return error ? <p className="error">{error}</p> : <LoadingCard />;
+  }
+
+  const link =
+    shop &&
+    `${typeof window === "undefined" ? "" : window.location.origin}/b/${shop.slug}`;
+
+  return (
+    <div className={styles.wrap}>
+      <div className="card wide">
+        <div className={styles.head}>
+          <div>
+            <h1>{shop ? shop.name : "Ouvre ta boutique"}</h1>
+            <p className="hint">
+              {shop
+                ? "Tes produits sur le Marché Viewzo. Les acheteurs reçoivent un code et t’écrivent sur WhatsApp."
+                : "Gratuit. Une page à ton nom, tes produits sur le Marché, et un lien à mettre dans ta bio TikTok ou ton statut WhatsApp."}
+            </p>
+          </div>
+          {shop && (
+            <Link className="button secondary" href={`/b/${shop.slug}`}>
+              Voir ma page
+            </Link>
+          )}
+        </div>
+        {shop?.suspendedAt && (
+          <p className="error">
+            Boutique suspendue par l’équipe : {shop.suspendReason}. Elle
+            n’apparaît plus sur le Marché.
+          </p>
+        )}
+        {shop && stats && (
+          <div className="stats">
+            <div>
+              <strong>{stats.published}</strong>
+              <small>en ligne sur {stats.products}</small>
+            </div>
+            <div>
+              <strong>{stats.views}</strong>
+              <small>vues des produits</small>
+            </div>
+            <div>
+              <strong>{stats.orders30d}</strong>
+              <small>commandes en 30 jours</small>
+            </div>
+          </div>
+        )}
+        {link && <CopyLink link={link} />}
+        {shop && (
+          <div className="chips" role="tablist">
+            {(
+              [
+                ["boutique", "Ma boutique"],
+                ["produits", "Produits"],
+                ["commandes", "Commandes"],
+              ] as [Tab, string][]
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                role="tab"
+                aria-selected={tab === key}
+                className={`chip${tab === key ? " selected" : ""}`}
+                onClick={() =>
+                  router.replace(
+                    key === "boutique" ? "/boutique" : `/boutique?tab=${key}`,
+                  )
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {tab === "boutique" && (
+        <ShopForm
+          shop={shop}
+          country={user.country}
+          onSaved={(saved, created) => {
+            setShop(saved);
+            reload();
+            if (created) router.replace("/boutique?tab=produits");
+          }}
+        />
+      )}
+      {tab === "produits" && <Products onChange={reload} />}
+      {tab === "commandes" && <Orders />}
+    </div>
+  );
+}
+
+function CopyLink({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className={styles.link}>
+      <code>{link.replace(/^https?:\/\//, "")}</code>
+      <button
+        type="button"
+        className="secondary"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(link);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          } catch {
+            // Clipboard blocked: the link stays visible to copy by hand.
+          }
+        }}
+      >
+        {copied ? "Copié" : "Copier le lien"}
+      </button>
+    </div>
+  );
+}
+
+/** One picture, sent at once; returns its id. */
+function PhotoPicker({
+  label,
+  url,
+  onPicked,
+  wide = false,
+}: {
+  label: string;
+  url: string | null;
+  onPicked: (photo: { id: string; url: string }) => void;
+  wide?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onPicked(await sellerMarketApi.uploadImage(await shrinkPhoto(file)));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  }
+  return (
+    <div className={styles.picker}>
+      <span>{label}</span>
+      <button
+        type="button"
+        className={`${styles.photo} ${wide ? styles.wide : ""}`}
+        onClick={() => input.current?.click()}
+        disabled={busy}
+      >
+        {url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt="" />
+        ) : busy ? (
+          "Envoi…"
+        ) : (
+          "+ Photo"
+        )}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        hidden
+        onChange={(e) => pick(e.target.files?.[0])}
+      />
+      {error && <small className="error">{error}</small>}
+    </div>
+  );
+}
+
+function ShopForm({
+  shop,
+  country,
+  onSaved,
+}: {
+  shop: OwnShop | null;
+  country: string;
+  onSaved: (shop: OwnShop, created: boolean) => void;
+}) {
+  const [name, setName] = useState(shop?.name ?? "");
+  const [slug, setSlug] = useState(shop?.slug ?? "");
+  const [tagline, setTagline] = useState(shop?.tagline ?? "");
+  const [description, setDescription] = useState(shop?.description ?? "");
+  const [logo, setLogo] = useState(
+    shop?.logoId ? { id: shop.logoId, url: shop.logoUrl! } : null,
+  );
+  const [cover, setCover] = useState(
+    shop?.coverId ? { id: shop.coverId, url: shop.coverUrl! } : null,
+  );
+  const [shopCountry, setCountry] = useState(shop?.country ?? country);
+  const [city, setCity] = useState(shop?.city ?? "");
+  const [address, setAddress] = useState(shop?.address ?? "");
+  const [whatsapp, setWhatsapp] = useState(shop?.whatsapp ?? "");
+  const [tiktok, setTiktok] = useState(shop?.tiktok ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const result = await sellerMarketApi.saveShop({
+        name,
+        slug: slug || undefined,
+        tagline: tagline || null,
+        description: description || null,
+        logoId: logo?.id ?? null,
+        coverId: cover?.id ?? null,
+        country: shopCountry,
+        city: city || null,
+        address: address || null,
+        whatsapp,
+        tiktok: tiktok || null,
+      });
+      setSlug(result.slug);
+      setSaved(true);
+      onSaved(result, !shop);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card wide" onSubmit={submit}>
+      <h2>{shop ? "Ma boutique" : "Ta boutique"}</h2>
+      <div className={styles.photos}>
+        <PhotoPicker label="Logo" url={logo?.url ?? null} onPicked={setLogo} />
+        <PhotoPicker
+          label="Photo de couverture"
+          url={cover?.url ?? null}
+          onPicked={setCover}
+          wide
+        />
+      </div>
+      <label>
+        Nom de la boutique
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Mode & Beauté Lomé"
+          minLength={2}
+          maxLength={60}
+          required
+        />
+      </label>
+      <label>
+        Lien de ta page
+        <div className={styles.slug}>
+          <span>viewzo.app/b/</span>
+          <input
+            value={slug}
+            onChange={(e) =>
+              setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))
+            }
+            placeholder="choisi à partir du nom"
+            maxLength={40}
+            pattern="[a-z0-9](?:[a-z0-9\-]{1,38}[a-z0-9])?"
+          />
+        </div>
+      </label>
+      <label>
+        Ta devise
+        <input
+          value={tagline}
+          onChange={(e) => setTagline(e.target.value)}
+          placeholder="Robes, sacs et chaussures à Lomé"
+          maxLength={80}
+        />
+      </label>
+      <label>
+        Présentation
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          rows={4}
+          maxLength={1500}
+          placeholder="Ce que tu vends, tes horaires, comment tu livres…"
+        />
+      </label>
+      <div className="row">
+        <label>
+          Pays
+          <CountrySelect value={shopCountry} onChange={setCountry} required />
+        </label>
+        <label>
+          Ville
+          <input
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+            placeholder="Lomé"
+            maxLength={60}
+          />
+        </label>
+      </div>
+      <label>
+        Adresse ou point de retrait
+        <input
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          placeholder="Marché d’Adawlato, boutique 12"
+          maxLength={160}
+        />
+      </label>
+      <div className="row">
+        <label>
+          WhatsApp de la boutique
+          <input
+            type="tel"
+            value={whatsapp}
+            onChange={(e) => setWhatsapp(e.target.value)}
+            placeholder="+228 90 00 00 00"
+            required
+          />
+        </label>
+        <label>
+          Compte TikTok
+          <input
+            value={tiktok}
+            onChange={(e) => setTiktok(e.target.value)}
+            placeholder="@maboutique"
+            maxLength={25}
+          />
+        </label>
+      </div>
+      <small className="hint">
+        Les acheteurs t’écrivent sur ce WhatsApp avec leur code. Tu conviens
+        avec eux du paiement et de la livraison.
+      </small>
+      {error && <p className="error">{error}</p>}
+      {saved && <p className={styles.ok}>Boutique enregistrée.</p>}
+      <button disabled={busy}>
+        {busy ? "Enregistrement…" : shop ? "Enregistrer" : "Ouvrir ma boutique"}
+      </button>
+    </form>
+  );
+}
+
+function Products({ onChange }: { onChange: () => void }) {
+  const [products, setProducts] = useState<SellerProduct[] | null>(null);
+  const [categories, setCategories] = useState<MarketCategory[]>([]);
+  const [editing, setEditing] = useState<SellerProduct | "new" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(
+    () =>
+      sellerMarketApi
+        .products()
+        .then(setProducts)
+        .catch((e) => setError((e as Error).message)),
+    [],
+  );
+
+  useEffect(() => {
+    reload();
+    marketApi
+      .categories()
+      .then(setCategories)
+      .catch(() => {});
+  }, [reload]);
+
+  async function toggle(p: SellerProduct) {
+    setError(null);
+    try {
+      await sellerMarketApi.update(p.id, { published: !p.published });
+      await reload();
+      onChange();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  if (editing) {
+    return (
+      <ProductEditor
+        product={editing === "new" ? null : editing}
+        categories={categories}
+        onDone={() => {
+          setEditing(null);
+          reload();
+          onChange();
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="card wide">
+      <div className={styles.head}>
+        <h2>Produits</h2>
+        <button className="coral" onClick={() => setEditing("new")}>
+          Ajouter un produit
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {products === null && !error && <div className="skeleton" />}
+      {products?.length === 0 && (
+        <p>
+          Aucun produit. Ajoute ton premier produit avec une photo : il apparaît
+          sur le Marché dès que tu le publies.
+        </p>
+      )}
+      <div className={styles.list}>
+        {products?.map((p) => (
+          <article key={p.id} className={styles.item}>
+            <div className={styles.itemPhoto}>
+              {p.images[0] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={p.images[0].url} alt="" />
+              ) : (
+                "🛍️"
+              )}
+            </div>
+            <div className={styles.itemBody}>
+              <strong>{p.name}</strong>
+              <span>
+                {formatFcfa(p.price)}
+                {p.stock !== null ? ` · ${p.stock} en stock` : ""}
+              </span>
+              <small>
+                {p.hiddenAt ? (
+                  <span className="pill refused">
+                    Retiré par l’équipe : {p.hiddenReason}
+                  </span>
+                ) : p.published ? (
+                  <span className="pill paid">En ligne</span>
+                ) : (
+                  <span className="pill neutral">Brouillon</span>
+                )}{" "}
+                {p.views} vue{p.views > 1 ? "s" : ""} · {p.orders} commande
+                {p.orders > 1 ? "s" : ""}
+              </small>
+            </div>
+            <div className={styles.itemActions}>
+              <button className="secondary" onClick={() => setEditing(p)}>
+                Modifier
+              </button>
+              {!p.hiddenAt && (
+                <button className="secondary" onClick={() => toggle(p)}>
+                  {p.published ? "Retirer" : "Publier"}
+                </button>
+              )}
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const CONDITIONS = Object.keys(CONDITION_LABELS) as ProductCondition[];
+
+function ProductEditor({
+  product,
+  categories,
+  onDone,
+}: {
+  product: SellerProduct | null;
+  categories: MarketCategory[];
+  onDone: () => void;
+}) {
+  const [name, setName] = useState(product?.name ?? "");
+  const [price, setPrice] = useState(product ? String(product.price) : "");
+  const [stock, setStock] = useState(
+    product?.stock != null ? String(product.stock) : "",
+  );
+  const [description, setDescription] = useState(product?.description ?? "");
+  const [categoryId, setCategoryId] = useState(product?.categoryId ?? "");
+  const [condition, setCondition] = useState<ProductCondition | "">(
+    product?.condition ?? "NEW",
+  );
+  const [images, setImages] = useState(product?.images ?? []);
+  const [variants, setVariants] = useState<Variant[]>(product?.variants ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(publish: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const body = {
+        name,
+        price: Number(price),
+        stock: stock === "" ? null : Number(stock),
+        description: description || null,
+        categoryId: categoryId || null,
+        condition: condition || null,
+        images: images.map((i) => i.id),
+        variants: variants
+          .map((v) => ({ name: v.name.trim(), values: v.values }))
+          .filter((v) => v.name && v.values.length),
+        published: publish,
+      };
+      if (product) await sellerMarketApi.update(product.id, body);
+      else await sellerMarketApi.create(body);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!product || !window.confirm("Supprimer ce produit ?")) return;
+    setBusy(true);
+    try {
+      await sellerMarketApi.remove(product.id);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    save(true);
+  }
+
+  return (
+    <form className="card wide" onSubmit={submit}>
+      <div className={styles.head}>
+        <h2>{product ? "Modifier le produit" : "Nouveau produit"}</h2>
+        <button type="button" className="secondary" onClick={onDone}>
+          Annuler
+        </button>
+      </div>
+
+      <div className={styles.photos}>
+        {images.map((img, i) => (
+          <div key={img.id} className={styles.picker}>
+            <span>{i === 0 ? "Photo principale" : `Photo ${i + 1}`}</span>
+            <div className={styles.photo}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={img.url} alt="" />
+              <button
+                type="button"
+                className={styles.removePhoto}
+                aria-label="Retirer la photo"
+                onClick={() =>
+                  setImages((list) => list.filter((x) => x.id !== img.id))
+                }
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        ))}
+        {images.length < 8 && (
+          <PhotoPicker
+            label={images.length ? "Ajouter" : "Photo principale"}
+            url={null}
+            onPicked={(photo) => setImages((list) => [...list, photo])}
+          />
+        )}
+      </div>
+
+      <label>
+        Nom du produit
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Robe en pagne wax"
+          minLength={2}
+          maxLength={120}
+          required
+        />
+      </label>
+      <div className="row">
+        <label>
+          Prix (FCFA)
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Stock
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            value={stock}
+            onChange={(e) => setStock(e.target.value)}
+            placeholder="Illimité"
+          />
+        </label>
+      </div>
+      <div className="row">
+        <label>
+          Catégorie
+          <select
+            value={categoryId}
+            onChange={(e) => setCategoryId(e.target.value)}
+          >
+            <option value="">Choisir…</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.emoji} {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          État
+          <select
+            value={condition}
+            onChange={(e) =>
+              setCondition(e.target.value as ProductCondition | "")
+            }
+          >
+            <option value="">Non précisé</option>
+            {CONDITIONS.map((c) => (
+              <option key={c} value={c}>
+                {CONDITION_LABELS[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        Description
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          rows={4}
+          maxLength={2000}
+          placeholder="Matière, tailles disponibles, délai…"
+        />
+      </label>
+
+      <div className={styles.variants}>
+        <span>Options (taille, couleur…)</span>
+        {variants.map((v, i) => (
+          <div key={i} className="row">
+            <input
+              value={v.name}
+              onChange={(e) =>
+                setVariants((list) =>
+                  list.map((x, j) =>
+                    j === i ? { ...x, name: e.target.value } : x,
+                  ),
+                )
+              }
+              placeholder="Taille"
+              maxLength={30}
+              aria-label="Nom de l’option"
+            />
+            <input
+              defaultValue={v.values.join(", ")}
+              onChange={(e) =>
+                setVariants((list) =>
+                  list.map((x, j) =>
+                    j === i
+                      ? {
+                          ...x,
+                          values: e.target.value
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }
+                      : x,
+                  ),
+                )
+              }
+              placeholder="S, M, L"
+              aria-label="Valeurs, séparées par des virgules"
+            />
+            <button
+              type="button"
+              className="secondary"
+              aria-label="Retirer l’option"
+              onClick={() =>
+                setVariants((list) => list.filter((_, j) => j !== i))
+              }
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {variants.length < 3 && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() =>
+              setVariants((list) => [...list, { name: "", values: [] }])
+            }
+          >
+            + Ajouter une option
+          </button>
+        )}
+      </div>
+
+      <small className="hint">
+        Pour publier sur le Marché : au moins une photo et une catégorie.
+      </small>
+      {error && <p className="error">{error}</p>}
+      <div className="actions">
+        <button disabled={busy}>
+          {busy ? "Enregistrement…" : "Publier sur le Marché"}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => save(false)}
+        >
+          Garder en brouillon
+        </button>
+        {product && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={remove}
+          >
+            Supprimer
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function Orders() {
+  const [orders, setOrders] = useState<MarketInquiry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    sellerMarketApi
+      .orders()
+      .then(setOrders)
+      .catch((e) => setError((e as Error).message));
+  }, []);
+  return (
+    <div className="card wide">
+      <h2>Commandes</h2>
+      <p className="hint">
+        Chaque fois qu’un acheteur appuie sur « Commander », il reçoit un code
+        et t’écrit sur WhatsApp. Retrouve ici ce qu’il a choisi grâce au code.
+      </p>
+      {error && <p className="error">{error}</p>}
+      {orders === null && !error && <div className="skeleton" />}
+      {orders?.length === 0 && <p>Aucune commande pour l’instant.</p>}
+      {orders && orders.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Produit</th>
+                <th>Quantité</th>
+                <th>Total</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((o) => (
+                <tr key={o.id}>
+                  <td>
+                    <strong>{o.code}</strong>
+                  </td>
+                  <td>
+                    {o.name}
+                    {o.variant ? ` (${o.variant})` : ""}
+                  </td>
+                  <td>{o.quantity}</td>
+                  <td>{formatFcfa(o.unitPrice * o.quantity)}</td>
+                  <td>{DATE.format(new Date(o.createdAt))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

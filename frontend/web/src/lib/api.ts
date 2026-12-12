@@ -1342,7 +1342,7 @@ export const staffPostsApi = {
 
 // ---- Modules switched on by the team ----------------------------------------
 
-export type ModuleKey = "LIVE_SALES";
+export type ModuleKey = "LIVE_SALES" | "MARKETPLACE";
 
 export interface PlatformModuleView {
   key: ModuleKey;
@@ -1813,5 +1813,325 @@ export const staffLiveApi = {
     call<LiveRate>(`/staff/live/rates/${country}`, {
       method: "PUT",
       body: JSON.stringify(input),
+    }),
+};
+
+// --- Viewzo Marché (module MARKETPLACE) -------------------------------------
+
+export type ProductCondition = "NEW" | "LIKE_NEW" | "GOOD" | "FAIR";
+
+export const CONDITION_LABELS: Record<ProductCondition, string> = {
+  NEW: "Neuf",
+  LIKE_NEW: "Comme neuf",
+  GOOD: "Bon état",
+  FAIR: "État correct",
+};
+
+export interface Variant {
+  name: string;
+  values: string[];
+}
+
+export interface MarketCategory {
+  id: string;
+  name: string;
+  emoji: string | null;
+  count: number;
+}
+
+export interface MarketShopRef {
+  slug: string;
+  name: string;
+  city: string | null;
+  country: string;
+  logoUrl: string | null;
+  verified: boolean;
+}
+
+export interface MarketProduct {
+  id: string;
+  name: string;
+  price: number;
+  stock: number | null;
+  condition: ProductCondition | null;
+  categoryId: string | null;
+  images: string[];
+  variants: Variant[];
+  createdAt: string;
+  shop: MarketShopRef;
+}
+
+export interface MarketProductPage extends MarketProduct {
+  description: string | null;
+  category: { id: string; name: string; emoji: string | null } | null;
+  more: MarketProduct[];
+}
+
+export interface MarketShopCard {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string | null;
+  country: string;
+  city: string | null;
+  tiktok: string | null;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  verified: boolean;
+  since: string;
+}
+
+export interface MarketShopPage extends MarketShopCard {
+  description: string | null;
+  address: string | null;
+  whatsappUrl: string;
+  products: MarketProduct[];
+}
+
+export interface Paged<T> {
+  total: number;
+  page: number;
+  pages: number;
+  items: T[];
+}
+
+export type MarketSort = "recent" | "price_asc" | "price_desc" | "popular";
+
+export interface MarketQuery {
+  category?: string;
+  q?: string;
+  country?: string;
+  city?: string;
+  min?: number;
+  max?: number;
+  sort?: MarketSort;
+  page?: number;
+}
+
+export interface MarketOrder {
+  code: string;
+  message: string;
+  total: number;
+  whatsappUrl: string;
+}
+
+export interface OwnShop {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string | null;
+  description: string | null;
+  logoId: string | null;
+  coverId: string | null;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  country: string;
+  city: string | null;
+  address: string | null;
+  whatsapp: string;
+  tiktok: string | null;
+  suspendedAt: string | null;
+  suspendReason: string | null;
+}
+
+export interface OwnShopStats {
+  products: number;
+  published: number;
+  orders30d: number;
+  views: number;
+}
+
+export interface ShopInput {
+  name: string;
+  slug?: string;
+  tagline?: string | null;
+  description?: string | null;
+  logoId?: string | null;
+  coverId?: string | null;
+  country: string;
+  city?: string | null;
+  address?: string | null;
+  whatsapp: string;
+  tiktok?: string | null;
+}
+
+export interface SellerProduct {
+  id: string;
+  name: string;
+  price: number;
+  stock: number | null;
+  active: boolean;
+  description: string | null;
+  categoryId: string | null;
+  condition: ProductCondition | null;
+  images: { id: string; url: string }[];
+  variants: Variant[];
+  published: boolean;
+  hiddenAt: string | null;
+  hiddenReason: string | null;
+  views: number;
+  orders: number;
+  createdAt: string;
+}
+
+export interface ProductInput {
+  name: string;
+  price: number;
+  stock: number | null;
+  description: string | null;
+  categoryId: string | null;
+  condition: ProductCondition | null;
+  images: string[];
+  variants: Variant[];
+  published: boolean;
+  active?: boolean;
+}
+
+export interface MarketInquiry {
+  id: string;
+  code: string;
+  productId: string | null;
+  name: string;
+  variant: string | null;
+  quantity: number;
+  unitPrice: number;
+  createdAt: string;
+}
+
+const query = (q: object) => {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+  }
+  const s = params.toString();
+  return s ? `?${s}` : "";
+};
+
+export const marketApi = {
+  categories: () => call<MarketCategory[]>("/market/categories"),
+  stats: () =>
+    call<{ shops: number; products: number; verifiedShops: number }>(
+      "/market/stats",
+    ),
+  products: (q: MarketQuery = {}) =>
+    call<Paged<MarketProduct>>(`/market/products${query(q)}`),
+  product: (id: string) => call<MarketProductPage>(`/market/products/${id}`),
+  order: (id: string, body: { quantity: number; variant?: string }) =>
+    call<MarketOrder>(`/market/products/${id}/order`, post(body)),
+  shops: (q: { country?: string; q?: string; page?: number } = {}) =>
+    call<
+      Paged<
+        MarketShopCard & { productCount: number; products: MarketProduct[] }
+      >
+    >(`/market/shops${query(q)}`),
+  shop: (slug: string) =>
+    call<MarketShopPage>(`/market/shops/${encodeURIComponent(slug)}`),
+  report: (body: { productId?: string; shopId?: string; reason: string }) =>
+    call<{ ok: true }>("/market/reports", post(body)),
+};
+
+export const sellerMarketApi = {
+  shop: () =>
+    call<{ shop: OwnShop | null; stats: OwnShopStats | null }>(
+      "/me/market/shop",
+    ),
+  saveShop: (body: ShopInput) =>
+    call<OwnShop>("/me/market/shop", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  uploadImage: (file: Blob) => {
+    const form = new FormData();
+    form.append("file", file, "photo.jpg");
+    return upload<{ id: string; url: string }>("/me/market/images", form);
+  },
+  products: () => call<SellerProduct[]>("/me/market/products"),
+  create: (body: ProductInput) =>
+    call<SellerProduct>("/me/market/products", post(body)),
+  update: (id: string, body: Partial<ProductInput>) =>
+    call<SellerProduct>(`/me/market/products/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  remove: (id: string) =>
+    call<void>(`/me/market/products/${id}`, { method: "DELETE" }),
+  orders: () => call<MarketInquiry[]>("/me/market/orders"),
+};
+
+export interface StaffShop extends MarketShopCard {
+  ownerId: string;
+  ownerPhone: string | null;
+  whatsapp: string;
+  suspendedAt: string | null;
+  suspendReason: string | null;
+  products: number;
+  openReports: number;
+  orders: number;
+}
+
+export interface StaffMarketProduct extends MarketProduct {
+  published: boolean;
+  active: boolean;
+  hiddenAt: string | null;
+  hiddenReason: string | null;
+  views: number;
+  orders: number;
+  openReports: number;
+}
+
+export interface StaffMarketReport {
+  id: string;
+  reason: string;
+  createdAt: string;
+  resolvedAt: string | null;
+  shop: { id: string; slug: string; name: string; country: string };
+  product: { id: string; name: string; hiddenAt: string | null } | null;
+}
+
+export interface StaffMarketCategory {
+  id: string;
+  name: string;
+  emoji: string | null;
+  position: number;
+  active: boolean;
+  _count: { products: number };
+}
+
+export const staffMarketApi = {
+  shops: (status?: "active" | "suspended", q?: string) =>
+    call<StaffShop[]>(`/staff/market/shops${query({ status, q })}`),
+  suspend: (id: string, reason: string) =>
+    call(`/staff/market/shops/${id}/suspend`, post({ reason })),
+  restore: (id: string, reason: string) =>
+    call(`/staff/market/shops/${id}/restore`, post({ reason })),
+  products: (status?: "visible" | "hidden" | "reported", q?: string) =>
+    call<StaffMarketProduct[]>(`/staff/market/products${query({ status, q })}`),
+  hide: (id: string, reason: string) =>
+    call(`/staff/market/products/${id}/hide`, post({ reason })),
+  show: (id: string, reason: string) =>
+    call(`/staff/market/products/${id}/show`, post({ reason })),
+  reports: (done = false) =>
+    call<StaffMarketReport[]>(`/staff/market/reports${done ? "?done=1" : ""}`),
+  resolve: (id: string) =>
+    call(`/staff/market/reports/${id}/resolve`, post({})),
+  categories: () => call<StaffMarketCategory[]>("/staff/market/categories"),
+  createCategory: (body: {
+    id: string;
+    name: string;
+    emoji?: string;
+    position?: number;
+  }) => call("/staff/market/categories", post(body)),
+  updateCategory: (
+    id: string,
+    body: Partial<{
+      name: string;
+      emoji: string | null;
+      position: number;
+      active: boolean;
+    }>,
+  ) =>
+    call(`/staff/market/categories/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
     }),
 };
