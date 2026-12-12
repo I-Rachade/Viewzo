@@ -249,7 +249,8 @@ class _MyShopScreenState extends State<MyShopScreen> {
                 children: [
                   Text(
                     'Chaque commande a un code. Le client te l’envoie sur '
-                    'WhatsApp : retrouve-la ici.',
+                    'WhatsApp : retrouve-la ici. Livraison Zedeka demandée : '
+                    'vérifie ton stock puis confirme.',
                     style: theme.textTheme.muted,
                   ),
                   const SizedBox(height: 12),
@@ -265,39 +266,10 @@ class _MyShopScreenState extends State<MyShopScreen> {
                   for (final o in _orders)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: ShadCard(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            Text(
-                              o.code,
-                              style: theme.textTheme.p.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: VzColors.violet,
-                              ),
-                            ),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${o.quantity} × ${o.name}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  if (o.variant != null)
-                                    Text(
-                                      o.variant!,
-                                      style: theme.textTheme.muted.copyWith(
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Text(formatFcfa(o.unitPrice * o.quantity)),
-                          ],
-                        ),
+                      child: ShopOrderCard(
+                        order: o,
+                        api: widget.api,
+                        onChanged: _load,
                       ),
                     ),
                 ],
@@ -305,6 +277,156 @@ class _MyShopScreenState extends State<MyShopScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One order; with a Zedeka delivery, the buyer and the send/cancel buttons.
+class ShopOrderCard extends StatefulWidget {
+  const ShopOrderCard({
+    super.key,
+    required this.order,
+    required this.api,
+    required this.onChanged,
+  });
+
+  final ShopOrder order;
+  final ApiClient api;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<ShopOrderCard> createState() => _ShopOrderCardState();
+}
+
+class _ShopOrderCardState extends State<ShopOrderCard> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _act(bool cancel) async {
+    final o = widget.order;
+    if (cancel) {
+      final ok = await showShadDialog<bool>(
+        context: context,
+        builder: (context) => ShadDialog.alert(
+          title: const Text('Annuler la livraison ?'),
+          description: Text('Commande ${o.code}'),
+          actions: [
+            ShadButton.outline(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Non'),
+            ),
+            ShadButton.destructive(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Annuler'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (cancel) {
+        await widget.api.cancelShopDelivery(o.id);
+      } else {
+        await widget.api.sendShopDelivery(o.id);
+      }
+      await widget.onChanged();
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final o = widget.order;
+    final d = o.delivery;
+    final muted = theme.textTheme.muted.copyWith(fontSize: 12);
+    return ShadCard(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 6,
+        children: [
+          Row(
+            spacing: 12,
+            children: [
+              Text(
+                o.code,
+                style: theme.textTheme.p.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: VzColors.violet,
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${o.quantity} × ${o.name}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (o.variant != null) Text(o.variant!, style: muted),
+                  ],
+                ),
+              ),
+              Text(formatFcfa(o.unitPrice * o.quantity)),
+            ],
+          ),
+          if (o.wantsDelivery) ...[
+            Text(
+              'Livraison Zedeka : ${o.buyerName ?? ''} · ${o.buyerPhone ?? ''}',
+              style: theme.textTheme.small,
+            ),
+            Text(o.deliveryAddress!, style: muted),
+            if (d != null)
+              Text(
+                d.status == 'CANCELLED' || d.status == 'RELEASED'
+                    ? d.label
+                    : '${d.label}${d.courier != null && d.status != 'DELIVERED' ? ' · ${d.courier}' : ''}'
+                          ' · livraison ${formatFcfa(d.fee)}',
+                style: theme.textTheme.small.copyWith(
+                  color: d.status == 'DELIVERED'
+                      ? VzColors.paidText
+                      : d.status == 'CANCELLED' || d.status == 'RELEASED'
+                      ? theme.colorScheme.destructive
+                      : null,
+                ),
+              ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: muted.copyWith(color: theme.colorScheme.destructive),
+              ),
+            if (o.canSend)
+              ShadButton(
+                size: ShadButtonSize.sm,
+                enabled: !_busy,
+                onPressed: () => _act(false),
+                child: Text(
+                  _busy
+                      ? 'Envoi…'
+                      : d == null
+                      ? 'Confirmer et envoyer à Zedeka'
+                      : 'Renvoyer à Zedeka',
+                ),
+              ),
+            if (o.canCancel)
+              ShadButton.outline(
+                size: ShadButtonSize.sm,
+                enabled: !_busy,
+                onPressed: () => _act(true),
+                child: const Text('Annuler la livraison'),
+              ),
+          ],
+        ],
       ),
     );
   }

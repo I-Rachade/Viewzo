@@ -69,6 +69,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LIVE_AI_MODEL: ${LIVE_AI_MODEL:-claude-opus-5-5}
       EULER_API_KEY: ${EULER_API_KEY:-}
+      ZEDEKA_API_URL: ${ZEDEKA_API_URL:-}
+      ZEDEKA_API_KEY: ${ZEDEKA_API_KEY:-}
+      ZEDEKA_WEBHOOK_SECRET: ${ZEDEKA_WEBHOOK_SECRET:-}
     volumes:
       # Screenshots creators send as proof.
       - uploads:/data/uploads

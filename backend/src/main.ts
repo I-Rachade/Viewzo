@@ -5,7 +5,10 @@ import { setupApp } from './setup-app';
 
 async function bootstrap() {
   checkProductionConfig();
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    // Zedeka's webhook signs the raw body.
+    rawBody: true,
+  });
   setupApp(app);
   await app.listen(process.env.PORT ?? 3001);
 }

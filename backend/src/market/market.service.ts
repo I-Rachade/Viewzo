@@ -25,6 +25,7 @@ import { FILE_STORAGE } from '../files/file-storage';
 import type { FileStorage } from '../files/file-storage';
 import { sniffFile } from '../files/file-types';
 import { ModulesService } from '../modules/modules.service';
+import { deliveryView, MarketDeliveryService } from './market-delivery.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CategoryDto,
@@ -103,6 +104,15 @@ export const SHOP_CARD = {
   owner: { select: { profiles: { select: { level: true } } } },
 } as const;
 
+// What decides whether buyers can ask for a delivery by Zedeka.
+const DELIVERY_FIELDS = {
+  country: true,
+  zedeka: true,
+  pickupAddress: true,
+  pickupLatitude: true,
+  pickupLongitude: true,
+} as const;
+
 export const PRODUCT_FIELDS = {
   id: true,
   name: true,
@@ -147,6 +157,7 @@ export class MarketService {
     private readonly countries: CountriesService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly modules: ModulesService,
+    private readonly delivery: MarketDeliveryService,
     config: ConfigService,
   ) {
     this.publicUrl = config.get<string>(
@@ -239,7 +250,7 @@ export class MarketService {
       }),
     ]);
     return {
-      shop: this.ownShopView(shop),
+      shop: await this.ownShopView(shop),
       stats: {
         products,
         published,
@@ -287,7 +298,21 @@ export class MarketService {
       address: dto.address?.trim() || null,
       whatsapp,
       tiktok: normalizeTiktok(dto.tiktok),
+      zedeka: dto.zedeka ?? existing?.zedeka ?? false,
+      pickupAddress:
+        dto.pickupAddress === undefined
+          ? (existing?.pickupAddress ?? null)
+          : dto.pickupAddress?.trim() || null,
+      pickupLatitude:
+        dto.pickupLatitude === undefined
+          ? (existing?.pickupLatitude ?? null)
+          : dto.pickupLatitude,
+      pickupLongitude:
+        dto.pickupLongitude === undefined
+          ? (existing?.pickupLongitude ?? null)
+          : dto.pickupLongitude,
     };
+    this.delivery.assertPickup(data);
     const shop = await this.prisma.shop.upsert({
       where: { ownerId },
       create: { ownerId, ...data },
@@ -296,9 +321,11 @@ export class MarketService {
     return this.ownShopView(shop);
   }
 
-  private ownShopView(shop: Prisma.ShopGetPayload<object>) {
+  private async ownShopView(shop: Prisma.ShopGetPayload<object>) {
     return {
       ...shop,
+      // The module is on and Zedeka's key is set: the shop can offer it.
+      zedekaAvailable: await this.delivery.enabled(),
       logoUrl: this.imageUrl(shop.logoId),
       coverUrl: this.imageUrl(shop.coverId),
     };
@@ -444,21 +471,34 @@ export class MarketService {
       select: { id: true },
     });
     if (!shop) return [];
-    return this.prisma.marketInquiry.findMany({
-      where: { shopId: shop.id },
-      select: {
-        id: true,
-        code: true,
-        productId: true,
-        name: true,
-        variant: true,
-        quantity: true,
-        unitPrice: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
+    return this.prisma.marketInquiry
+      .findMany({
+        where: { shopId: shop.id },
+        select: {
+          id: true,
+          code: true,
+          productId: true,
+          name: true,
+          variant: true,
+          quantity: true,
+          unitPrice: true,
+          createdAt: true,
+          buyerName: true,
+          buyerPhone: true,
+          deliveryAddress: true,
+          deliveryLatitude: true,
+          deliveryLongitude: true,
+          deliveries: { orderBy: { createdAt: 'desc' }, take: 1 },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      })
+      .then((rows) =>
+        rows.map(({ deliveries, ...o }) => ({
+          ...o,
+          delivery: deliveries[0] ? deliveryView(deliveries[0]) : null,
+        })),
+      );
   }
 
   // --- The public Marché ---------------------------------------------------
@@ -566,7 +606,9 @@ export class MarketService {
         ...PRODUCT_FIELDS,
         sellerId: true,
         category: { select: { id: true, name: true, emoji: true } },
-        seller: { select: { shop: { select: SHOP_CARD } } },
+        seller: {
+          select: { shop: { select: { ...SHOP_CARD, ...DELIVERY_FIELDS } } },
+        },
       },
     });
     if (!p) throw new NotFoundException('Produit introuvable');
@@ -587,6 +629,7 @@ export class MarketService {
       ...this.publicProduct(p, shop),
       description: p.description,
       category: p.category,
+      zedeka: this.delivery.offeredBy(shop, await this.delivery.enabled()),
       live: lives.get(p.sellerId) ?? null,
       more: more.map((m) => this.publicProduct(m, shop)),
     };
@@ -643,6 +686,7 @@ export class MarketService {
       where: { slug, suspendedAt: null },
       select: {
         ...SHOP_CARD,
+        ...DELIVERY_FIELDS,
         ownerId: true,
         description: true,
         address: true,
@@ -667,6 +711,7 @@ export class MarketService {
       live: lives.get(s.ownerId) ?? null,
       description: s.description,
       address: s.address,
+      zedeka: this.delivery.offeredBy(s, await this.delivery.enabled()),
       whatsappUrl: whatsappOrderLink(
         s.whatsapp,
         `Bonjour, je viens de votre boutique sur Viewzo Marché.`,
@@ -675,7 +720,10 @@ export class MarketService {
     };
   }
 
-  /** "Commander": a code for the shop's WhatsApp, nothing about the buyer. */
+  /**
+   * "Commander": a code for the shop's WhatsApp. Nothing about the buyer,
+   * unless they ask for a delivery by Zedeka (name, phone, drop-off point).
+   */
   async order(id: string, dto: OrderDto, ip?: string) {
     const p = await this.prisma.liveProduct.findFirst({
       where: { id, ...VISIBLE },
@@ -686,7 +734,11 @@ export class MarketService {
         stock: true,
         variants: true,
         sellerId: true,
-        seller: { select: { shop: { select: { id: true, whatsapp: true } } } },
+        seller: {
+          select: {
+            shop: { select: { id: true, whatsapp: true, ...DELIVERY_FIELDS } },
+          },
+        },
       },
     });
     if (!p) throw new NotFoundException('Produit introuvable');
@@ -722,6 +774,7 @@ export class MarketService {
       }
     }
     const shop = p.seller.shop!;
+    const delivery = await this.delivery.buyerDelivery(shop, dto.delivery);
     for (let attempt = 0; ; attempt++) {
       try {
         const inquiry = await this.prisma.$transaction(async (tx) => {
@@ -736,6 +789,7 @@ export class MarketService {
               unitPrice: p.price,
               ipHash,
               sessionId,
+              ...delivery,
             },
           });
           await tx.liveProduct.update({
@@ -748,6 +802,7 @@ export class MarketService {
         const message = orderMessage(inquiry);
         return {
           code: inquiry.code,
+          delivery: Boolean(delivery),
           message,
           total: inquiry.unitPrice * inquiry.quantity,
           whatsappUrl: whatsappOrderLink(shop.whatsapp, message),

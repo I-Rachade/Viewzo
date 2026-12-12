@@ -47,12 +47,16 @@ export function orderMessage(o: {
   variant?: string | null;
   quantity: number;
   unitPrice: number;
+  deliveryAddress?: string | null;
 }) {
   const lines = [
     `Bonjour, je commande sur Viewzo Marché (code ${o.code}) :`,
     `${o.quantity} × ${o.name}${o.variant ? ` (${o.variant})` : ''}`,
     `Total : ${formatFcfa(o.unitPrice * o.quantity)}`,
   ];
+  if (o.deliveryAddress) {
+    lines.push(`Livraison Zedeka à : ${o.deliveryAddress}`);
+  }
   return lines.join('\n');
 }
 
@@ -84,3 +88,22 @@ export function normalizeTiktok(raw?: string | null) {
   const v = raw?.trim().replace(/^@/, '');
   return v ? v : null;
 }
+
+// Zedeka delivers in Greater Lomé (Togo): pickup and drop-off must be inside.
+export const ZEDEKA_AREA = {
+  minLat: 6.08,
+  maxLat: 6.35,
+  minLng: 1.05,
+  maxLng: 1.45,
+};
+
+export const inZedekaArea = (lat?: number | null, lng?: number | null) =>
+  lat != null &&
+  lng != null &&
+  lat >= ZEDEKA_AREA.minLat &&
+  lat <= ZEDEKA_AREA.maxLat &&
+  lng >= ZEDEKA_AREA.minLng &&
+  lng <= ZEDEKA_AREA.maxLng;
+
+// Held a few days before withdrawal, until Zedeka pays Viewzo the cash.
+export const DELIVERY_CREDIT_HOLD_MS = 3 * 24 * 3600 * 1000;

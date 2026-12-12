@@ -97,6 +97,7 @@ export default function ShopPage() {
             .join(", ")}
         </span>
         <span>Sur Viewzo depuis {SINCE.format(new Date(shop.since))}</span>
+        {shop.zedeka && <span>🛵 Livraison Zedeka à Lomé</span>}
         {shop.tiktok && (
           <a
             href={`https://www.tiktok.com/@${shop.tiktok}`}

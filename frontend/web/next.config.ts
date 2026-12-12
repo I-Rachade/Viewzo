@@ -32,7 +32,8 @@ const SECURITY_HEADERS = [
   },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=()",
+    // The site itself may ask for the position (Zedeka delivery, pickup point).
+    value: "camera=(), microphone=(), geolocation=(self)",
   },
 ];
 

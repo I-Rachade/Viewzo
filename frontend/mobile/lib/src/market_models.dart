@@ -96,6 +96,7 @@ class MarketProduct {
     this.category,
     this.liveBadge,
     this.more = const [],
+    this.zedeka = false,
   });
 
   factory MarketProduct.fromJson(Map<String, dynamic> json) => MarketProduct(
@@ -113,6 +114,7 @@ class MarketProduct {
         ? null
         : MarketCategory.fromJson(json['category'] as Map<String, dynamic>),
     liveBadge: _badge(json['live']),
+    zedeka: json['zedeka'] as bool? ?? false,
     more: [
       for (final m in (json['more'] as List<dynamic>? ?? const []))
         MarketProduct.fromJson(m as Map<String, dynamic>),
@@ -132,6 +134,9 @@ class MarketProduct {
   final MarketCategory? category;
   final LiveBadge? liveBadge;
   final List<MarketProduct> more;
+
+  /// The shop delivers in Lomé with Zedeka (ordered on the website).
+  final bool zedeka;
 
   bool get soldOut => stock != null && stock! <= 0;
 }
@@ -369,29 +374,94 @@ class SellerProduct {
 
 class ShopOrder {
   ShopOrder({
+    required this.id,
     required this.code,
     required this.name,
     required this.quantity,
     required this.unitPrice,
     required this.createdAt,
     this.variant,
+    this.buyerName,
+    this.buyerPhone,
+    this.deliveryAddress,
+    this.delivery,
   });
 
   factory ShopOrder.fromJson(Map<String, dynamic> json) => ShopOrder(
+    id: json['id'] as String,
     code: json['code'] as String,
     name: json['name'] as String,
     variant: json['variant'] as String?,
     quantity: json['quantity'] as int,
     unitPrice: json['unitPrice'] as int,
     createdAt: _date(json['createdAt'])!,
+    buyerName: json['buyerName'] as String?,
+    buyerPhone: json['buyerPhone'] as String?,
+    deliveryAddress: json['deliveryAddress'] as String?,
+    delivery: json['delivery'] == null
+        ? null
+        : ShopDelivery.fromJson(json['delivery'] as Map<String, dynamic>),
   );
 
+  final String id;
   final String code;
   final String name;
   final String? variant;
   final int quantity;
   final int unitPrice;
   final DateTime createdAt;
+  final String? buyerName;
+  final String? buyerPhone;
+  final String? deliveryAddress;
+  final ShopDelivery? delivery;
+
+  /// The buyer asked for a delivery by Zedeka.
+  bool get wantsDelivery => deliveryAddress != null;
+
+  bool get canSend =>
+      wantsDelivery &&
+      (delivery == null ||
+          delivery!.status == 'CANCELLED' ||
+          delivery!.status == 'RELEASED');
+
+  bool get canCancel =>
+      delivery != null &&
+      (delivery!.status == 'PENDING' || delivery!.status == 'ACCEPTED');
+}
+
+/// A delivery of an order by Zedeka.
+class ShopDelivery {
+  ShopDelivery({
+    required this.status,
+    required this.fee,
+    required this.cashToCollect,
+    this.courier,
+    this.reason,
+  });
+
+  factory ShopDelivery.fromJson(Map<String, dynamic> json) => ShopDelivery(
+    status: json['status'] as String,
+    fee: json['fee'] as int? ?? 0,
+    cashToCollect: json['cashToCollect'] as int? ?? 0,
+    courier: json['courier'] as String?,
+    reason: json['reason'] as String?,
+  );
+
+  final String status;
+  final int fee;
+  final int cashToCollect;
+  final String? courier;
+  final String? reason;
+
+  String get label => switch (status) {
+    'PENDING' => 'En attente d’un livreur Zedeka',
+    'ACCEPTED' => 'Livreur en route vers toi',
+    'PICKED_UP' => 'Colis récupéré, en livraison',
+    'DELIVERED' => 'Livré',
+    'CANCELLED' => 'Livraison annulée',
+    'RELEASED' => 'Aucun livreur libre',
+    _ => status,
+  };
 }
 
 // --- Lives of the Marché ----------------------------------------------------

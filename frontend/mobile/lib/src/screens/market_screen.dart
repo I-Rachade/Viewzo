@@ -674,6 +674,28 @@ class _MarketProductScreenState extends State<MarketProductScreen> {
                         'le prix, la livraison et le paiement avec toi.',
                         style: theme.textTheme.muted.copyWith(fontSize: 12),
                       ),
+                      if (p.zedeka && !p.soldOut)
+                        ShadButton.outline(
+                          width: double.infinity,
+                          onPressed: () => launchUrl(
+                            Uri.parse('https://viewzo.app/marche/p/${p.id}'),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                          leading: const Icon(LucideIcons.bike),
+                          child: const Flexible(
+                            child: Text(
+                              'Livraison Zedeka à Lomé',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      if (p.zedeka && !p.soldOut)
+                        Text(
+                          'Sur le site, tu donnes ta position : un livreur '
+                          'Zedeka t’apporte le produit, payé en espèces.',
+                          style: theme.textTheme.muted.copyWith(fontSize: 12),
+                        ),
                       if (p.description case final d? when d.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text('Description', style: theme.textTheme.large),

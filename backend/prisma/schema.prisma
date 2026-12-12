@@ -778,6 +778,7 @@ enum NotificationType {
   DISPUTE_UPDATED
   LIVE_UPDATED
   LIVE_REMINDER
+  MARKET_DELIVERY
 }
 
 // In-app messages, shown in the bell on the web and in the app.
@@ -882,31 +883,36 @@ enum ProductCondition {
 
 // One public shop per user: viewzo.app/b/<slug>.
 model Shop {
-  id            String          @id @default(uuid())
-  ownerId       String          @unique
+  id              String          @id @default(uuid())
+  ownerId         String          @unique
   // Lowercase letters, digits and dashes.
-  slug          String          @unique
-  name          String
+  slug            String          @unique
+  name            String
   // Short line under the name ("Mode femme à Lomé").
-  tagline       String?
-  description   String?
-  logoId        String?
-  coverId       String?
-  country       String
-  city          String?
-  address       String?
+  tagline         String?
+  description     String?
+  logoId          String?
+  coverId         String?
+  country         String
+  city            String?
+  address         String?
   // E.164; buyers order on it with their code.
-  whatsapp      String
+  whatsapp        String
   // TikTok username without @, shown as a link.
-  tiktok        String?
+  tiktok          String?
+  // Delivery by Zedeka (module ZEDEKA, Lomé): the shop's pickup point.
+  zedeka          Boolean         @default(false)
+  pickupAddress   String?
+  pickupLatitude  Float?
+  pickupLongitude Float?
   // Set by the team; a suspended shop and its products leave the Marché.
-  suspendedAt   DateTime?
-  suspendReason String?
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  owner         User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  inquiries     MarketInquiry[]
-  reports       MarketReport[]
+  suspendedAt     DateTime?
+  suspendReason   String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  owner           User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  inquiries       MarketInquiry[]
+  reports         MarketReport[]
 
   @@index([country, createdAt])
 }
@@ -940,25 +946,32 @@ model MarketCategory {
 // "Commander" on the Marché: the buyer gets a code and writes it to the
 // shop on WhatsApp. No buyer data is kept, only what they chose.
 model MarketInquiry {
-  id        String       @id @default(uuid())
+  id                String           @id @default(uuid())
   // VZ + 5 characters (lives use 4), so the shop finds the order.
-  code      String       @unique
-  shopId    String
-  productId String?
-  name      String
-  variant   String?
-  quantity  Int          @default(1)
-  unitPrice Int
+  code              String           @unique
+  shopId            String
+  productId         String?
+  name              String
+  variant           String?
+  quantity          Int              @default(1)
+  unitPrice         Int
   // Signed-in buyer, when there is one.
-  buyerId   String?
+  buyerId           String?
   // Hash of the buyer's address, to slow down fake orders.
-  ipHash    String?
+  ipHash            String?
   // The live the order came from ("Acheter" during a live).
-  sessionId String?
-  createdAt DateTime     @default(now())
-  shop      Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  product   LiveProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
-  session   LiveSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  sessionId         String?
+  // Delivery by Zedeka: the buyer's contact and drop-off point.
+  buyerName         String?
+  buyerPhone        String?
+  deliveryAddress   String?
+  deliveryLatitude  Float?
+  deliveryLongitude Float?
+  createdAt         DateTime         @default(now())
+  deliveries        MarketDelivery[]
+  shop              Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  product           LiveProduct?     @relation(fields: [productId], references: [id], onDelete: SetNull)
+  session           LiveSession?     @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
   @@index([shopId, createdAt])
   @@index([sessionId])
@@ -966,6 +979,48 @@ model MarketInquiry {
 }
 
 // A product or shop reported by a visitor; the team decides.
+enum DeliveryStatus {
+  PENDING // sent, no Zedeka courier yet
+  ACCEPTED
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+  RELEASED // no Zedeka courier took it in time
+}
+
+// A delivery of a Marché order by Zedeka (partner API). An order can be sent
+// again after a cancellation or a release: one row per attempt.
+model MarketDelivery {
+  id            String         @id @default(uuid())
+  inquiryId     String
+  // Our reference at Zedeka: the order code and the attempt ("VZAB12C-1").
+  ref           String         @unique
+  status        DeliveryStatus @default(PENDING)
+  zedekaCode    String?
+  // Zedeka's delivery price, paid by the buyer to the courier.
+  fee           Int            @default(0)
+  // Price of the items, collected in cash with the fee.
+  codAmount     Int
+  cashToCollect Int            @default(0)
+  courierName   String?
+  reason        String?
+  acceptBy      DateTime?
+  pickedUpAt    DateTime?
+  deliveredAt   DateTime?
+  cancelledAt   DateTime?
+  // The items' price went to the shop's wallet (once).
+  creditedAt    DateTime?
+  // Zedeka paid the collected cash to Viewzo (marked by the team).
+  remittedAt    DateTime?
+  remittedBy    String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  inquiry       MarketInquiry  @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+
+  @@index([inquiryId, createdAt])
+  @@index([status, updatedAt])
+}
+
 model MarketReport {
   id         String       @id @default(uuid())
   shopId     String
