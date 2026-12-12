@@ -18,6 +18,9 @@ export default defineConfig(async () => {
             RATE_LIMITS: "off",
             PAYMENT_MODE: "local",
             ZEDEKA_WEBHOOK_SECRET: "zedeka-test-secret",
+            // A fake Zedeka, answered by the tests (globalThis.fetch).
+            ZEDEKA_API_URL: "https://zedeka.test",
+            ZEDEKA_API_KEY: "zdk_test",
             LIVE_READER_JURISDICTION: "none",
           },
         },
