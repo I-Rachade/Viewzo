@@ -94,3 +94,11 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 | CPU de scrypt | `GET /_probe/scrypt`, puis le temps CPU dans les journaux du Worker `viewzo-api-beta` |
 
 **Retour arrière** : supprimer le Worker `viewzo-api-beta`, la base `viewzo-beta` et le bucket `viewzo-beta-files`. Rien d'autre n'est touché.
+
+## 8. Phase 2 : règles de portage
+
+- **Écritures liées = un seul `env.DB.batch`.** D1 exécute un lot comme une transaction : tout ou rien. Prisma ne le fait pas : `$transaction(async tx => …)` est refusé sur D1, et `$transaction([a, b])` n'est **pas** atomique (vérifié : la première écriture reste si la seconde échoue). Chaque transaction du backend devient donc un lot SQL, avec le contrôle (solde, statut) dans la base : trigger ou `WHERE` de compare-and-set.
+- **Journal d'audit dans le même lot** que le changement qu'il décrit (`auditStatement` dans `src/audit.ts`).
+- **Listes** (`countries`, `staffCountries`…) : texte JSON dans D1, toujours renvoyées en liste par l'API ; les filtres « contient un de » passent par `json_each`.
+- **Mêmes réponses** que NestJS : codes HTTP, messages, forme des erreurs, messages de validation de class-validator.
+- Lots fusionnés : 1 connexion complète (PR 42), 2 pays, modules, équipe et journal.

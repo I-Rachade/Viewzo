@@ -1,0 +1,76 @@
+import { Hono } from "hono";
+import { randomUUID } from "node:crypto";
+import { requireAuth } from "./auth";
+import { prismaFor } from "./db";
+import type { Env } from "./env";
+import type { StaffActor, StaffVars } from "./staff";
+import { requireStaff } from "./staff";
+import { check, isString, isUuid, maxLength } from "./validate";
+import { dbDate } from "./wallet";
+
+export interface AuditEntry {
+  // Null for actions taken by the system (webhooks, jobs).
+  actor: StaffActor | { userId: string; ip?: string } | null;
+  action: string;
+  entity: string;
+  entityId: string;
+  before?: unknown;
+  after?: unknown;
+  reason?: string | null;
+}
+
+// Dates and other values as plain JSON text; nothing stays NULL.
+const toJson = (value: unknown) => (value === undefined || value === null ? null : JSON.stringify(value));
+
+/**
+ * The append-only journal row as a D1 statement. Put it in the same
+ * env.DB.batch as the change it describes: D1 runs a batch as one
+ * transaction, so both are saved or neither. (Prisma's $transaction([...])
+ * on D1 is not atomic, and interactive transactions do not exist there.)
+ */
+export function auditStatement(env: Pick<Env, "DB">, entry: AuditEntry, now = new Date()) {
+  const actor = entry.actor;
+  return env.DB.prepare(
+    `INSERT INTO "AuditLog" ("id","actorId","actorRole","action","entity","entityId","before","after","reason","ip","createdAt")
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(
+    randomUUID(),
+    actor?.userId ?? null,
+    actor && "role" in actor ? actor.role : null,
+    entry.action,
+    entry.entity,
+    entry.entityId,
+    toJson(entry.before),
+    toJson(entry.after),
+    entry.reason ?? null,
+    actor?.ip ?? null,
+    dbDate(now),
+  );
+}
+
+/** One journal row on its own, for actions that change nothing else in D1. */
+export async function record(env: Pick<Env, "DB">, entry: AuditEntry) {
+  await auditStatement(env, entry).run();
+}
+
+// The journal spans every country, so only super admins read it.
+export const audit = new Hono<{ Bindings: Env; Variables: StaffVars }>();
+audit.use("*", requireAuth, requireStaff(["SUPER_ADMIN"]));
+
+audit.get("/", async (c) => {
+  const filter = check<{ entity?: string; entityId?: string; actorId?: string }>(c.req.query(), {
+    entity: { optional: true, rules: [isString, maxLength(40)] },
+    entityId: { optional: true, rules: [isString, maxLength(64)] },
+    actorId: { optional: true, rules: [isUuid] },
+  });
+  const rows = await prismaFor(c.env).auditLog.findMany({
+    where: {
+      ...(filter.entity ? { entity: filter.entity } : {}),
+      ...(filter.entityId ? { entityId: filter.entityId } : {}),
+      ...(filter.actorId ? { actorId: filter.actorId } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  return c.json(rows);
+});
