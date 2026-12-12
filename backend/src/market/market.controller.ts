@@ -1,3 +1,4 @@
+import { BookLiveDto } from '../live/dto/booking.dto';
 import {
   Body,
   Controller,
@@ -177,6 +178,23 @@ export class SellerMarketController {
   @Post('lives')
   scheduleLive(@Req() req: AuthReq, @Body() dto: ScheduleLiveDto) {
     return this.lives.schedule(req.user.userId, dto);
+  }
+
+  // Booking a creator's live by the hour.
+  @Get('creators')
+  bookableCreators(@Req() req: AuthReq) {
+    return this.lives.bookableCreators(req.user.userId);
+  }
+
+  @Post('bookings')
+  book(@Req() req: AuthReq, @Body() dto: BookLiveDto) {
+    return this.lives.book(req.user.userId, dto);
+  }
+
+  @Post('bookings/:id/cancel')
+  @HttpCode(200)
+  cancelBooking(@Req() req: AuthReq, @Param('id', ParseUUIDPipe) id: string) {
+    return this.lives.cancelBooking(req.user.userId, id);
   }
 
   @Patch('lives/:id')

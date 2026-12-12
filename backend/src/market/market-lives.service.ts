@@ -18,6 +18,8 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { assertCountry, countryScope } from '../auth/staff';
 import type { StaffActor } from '../auth/staff';
+import type { BookLiveDto } from '../live/dto/booking.dto';
+import { LiveBookingsService } from '../live/live-bookings.service';
 import { LiveOffersService } from '../live/live-offers.service';
 import { ModulesService } from '../modules/modules.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -83,6 +85,7 @@ export class MarketLivesService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly market: MarketService,
     private readonly offers: LiveOffersService,
+    private readonly bookings: LiveBookingsService,
     private readonly modules: ModulesService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
@@ -336,6 +339,10 @@ export class MarketLivesService implements OnModuleInit, OnModuleDestroy {
         hiddenAt: true,
         hiddenReason: true,
         productIds: true,
+        statusReason: true,
+        budget: true,
+        hourlyRate: true,
+        respondBy: true,
         sessions: {
           orderBy: { scheduledAt: 'asc' },
           select: {
@@ -346,6 +353,10 @@ export class MarketLivesService implements OnModuleInit, OnModuleDestroy {
             endedAt: true,
             peakViewers: true,
             tiktokUsername: true,
+            cost: true,
+            payout: true,
+            payoutReason: true,
+            creator: { select: { firstName: true } },
             _count: { select: { leads: true, reminders: true } },
           },
         },
@@ -361,8 +372,21 @@ export class MarketLivesService implements OnModuleInit, OnModuleDestroy {
       where: { sessionId: { in: sessionIds } },
       select: { sessionId: true, unitPrice: true, quantity: true },
     });
-    return lives.map((l) => ({
+    return lives.map(({ budget, hourlyRate, respondBy, ...l }) => ({
       ...l,
+      // A creator's live booked by the hour: price, answer, what it cost.
+      booking:
+        l.mode === LiveMode.BOOKING
+          ? {
+              price: budget,
+              hourlyRate: hourlyRate ?? 0,
+              respondBy,
+              creator: l.sessions[0]?.creator?.firstName ?? null,
+              cost: l.sessions[0]?.cost ?? 0,
+              payout: l.sessions[0]?.payout ?? null,
+              payoutReason: l.sessions[0]?.payoutReason ?? null,
+            }
+          : null,
       sessions: l.sessions.map(({ _count, ...s }) => ({
         ...s,
         leads: _count.leads,
@@ -374,6 +398,23 @@ export class MarketLivesService implements OnModuleInit, OnModuleDestroy {
         tiktokUrl: tiktokLiveUrl(s.tiktokUsername),
       })),
     }));
+  }
+
+  // --- Booking a creator by the hour --------------------------------------
+
+  async bookableCreators(sellerId: string) {
+    await this.assertLivesOn();
+    return this.bookings.creators(sellerId);
+  }
+
+  async book(sellerId: string, dto: BookLiveDto) {
+    await this.assertLivesOn();
+    return this.bookings.book(sellerId, dto);
+  }
+
+  async cancelBooking(sellerId: string, liveId: string) {
+    await this.assertLivesOn();
+    return this.bookings.cancel(sellerId, liveId);
   }
 
   /** "Programmer mon live": the seller's own live, from their shop. */

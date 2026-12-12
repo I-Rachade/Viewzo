@@ -30,6 +30,13 @@ export class PayoutDecisionDto {
   @Max(10_000_000)
   peakViewers?: number;
 
+  // Booked live: the minutes the team accepts, when TikTok could not be read.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  minutes?: number;
+
   @IsOptional()
   @IsString()
   @MaxLength(300)
@@ -51,4 +58,23 @@ export class LiveRateDto {
   @Min(0)
   @Max(1_000_000)
   selfFee!: number;
+
+  // Lives booked by the hour: limits of the price of the hour, Viewzo's share.
+  @IsOptional()
+  @IsInt()
+  @Min(500)
+  @Max(10_000_000)
+  bookingMinRate?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(500)
+  @Max(10_000_000)
+  bookingMaxRate?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  bookingCommission?: number;
 }

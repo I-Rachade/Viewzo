@@ -596,6 +596,64 @@ class ApiClient {
     _decode(res);
   }
 
+  /// A shop's booking: accept or refuse, the hour is already set.
+  Future<void> answerBooking(String sessionId, bool accept) =>
+      _post('/me/live-tasks/sessions/$sessionId/respond', {'accept': accept});
+
+  Future<LiveAvailability> liveAvailability() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/live-tasks/availability'),
+      headers: _headers,
+    );
+    return LiveAvailability.fromJson(_decode(res));
+  }
+
+  Future<LiveAvailability> setLiveAvailability({
+    required int hourlyRate,
+    required List<BookingWindow> windows,
+    required bool active,
+  }) async {
+    final res = await _client.put(
+      Uri.parse('$baseUrl/me/live-tasks/availability'),
+      headers: _headers,
+      body: jsonEncode({
+        'hourlyRate': hourlyRate,
+        'windows': [for (final w in windows) w.toJson()],
+        'active': active,
+      }),
+    );
+    return LiveAvailability.fromJson(_decode(res));
+  }
+
+  Future<List<BookableCreator>> bookableCreators() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/market/creators'),
+      headers: _headers,
+    );
+    return [
+      for (final c in _decodeList(res))
+        BookableCreator.fromJson(c as Map<String, dynamic>),
+    ];
+  }
+
+  /// Books a creator's live; the price goes in escrow.
+  Future<void> bookLive({
+    required String creatorId,
+    required DateTime startsAt,
+    required int hours,
+    required String title,
+    List<String> productIds = const [],
+  }) => _post('/me/market/bookings', {
+    'creatorId': creatorId,
+    'startsAt': startsAt.toUtc().toIso8601String(),
+    'hours': hours,
+    'title': title,
+    'productIds': productIds,
+  });
+
+  Future<void> cancelBooking(String liveId) =>
+      _post('/me/market/bookings/$liveId/cancel', {});
+
   Future<void> withdrawLive(String sessionId) =>
       _post('/me/live-tasks/sessions/$sessionId/withdraw', {});
 

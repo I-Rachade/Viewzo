@@ -637,7 +637,11 @@ export class LiveService {
   setSource(sessionId: string, state: string, message: string) {
     return this.prisma.liveSession.update({
       where: { id: sessionId },
-      data: { sourceState: state, sourceMessage: message.slice(0, 300) },
+      data: {
+        sourceState: state,
+        sourceMessage: message.slice(0, 300),
+        ...(state === 'connected' ? { lastSeenAt: new Date() } : {}),
+      },
     });
   }
 
@@ -645,7 +649,12 @@ export class LiveService {
   setViewers(sessionId: string, viewers: number, peak: number, flag?: string) {
     return this.prisma.liveSession.update({
       where: { id: sessionId },
-      data: { viewers, peakViewers: peak, ...(flag ? { flag } : {}) },
+      data: {
+        viewers,
+        peakViewers: peak,
+        lastSeenAt: new Date(),
+        ...(flag ? { flag } : {}),
+      },
     });
   }
 

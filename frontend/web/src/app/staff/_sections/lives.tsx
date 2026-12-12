@@ -102,14 +102,16 @@ function Offers({ role }: { role: StaffRole }) {
           <p>
             {l.mode === "SELF"
               ? `Live de l’annonceur · ${DATE.format(new Date(l.startsAt))} · forfait ${formatFcfa(l.serviceFee ?? 0)}`
-              : `${DATE.format(new Date(l.startsAt))} → ${l.endsAt ? DATE.format(new Date(l.endsAt)) : "?"} · ${l.slots} créateur${l.slots > 1 ? "s" : ""} · ${l.countries.map(countryName).join(", ")} · budget ${formatFcfa(l.budget)} (${formatFcfa(l.spent)} payés)`}
+              : l.mode === "BOOKING"
+                ? `Live réservé · ${DATE.format(new Date(l.startsAt))}${l.endsAt ? ` → ${DATE.format(new Date(l.endsAt))}` : ""} · ${formatFcfa(l.budget)} en séquestre (${formatFcfa(l.spent)} payés, ${formatFcfa(l.refunded)} rendus)`
+                : `${DATE.format(new Date(l.startsAt))} → ${l.endsAt ? DATE.format(new Date(l.endsAt)) : "?"} · ${l.slots} créateur${l.slots > 1 ? "s" : ""} · ${l.countries.map(countryName).join(", ")} · budget ${formatFcfa(l.budget)} (${formatFcfa(l.spent)} payés)`}
           </p>
           <small>
             {l._count.comments} commentaire{l._count.comments > 1 ? "s" : ""} ·{" "}
             {l._count.leads} intéressé{l._count.leads > 1 ? "s" : ""}
             {l.statusReason ? ` · Raison : ${l.statusReason}` : ""}
           </small>
-          {l.sessions.length > 0 && l.mode === "CREATORS" && (
+          {l.sessions.length > 0 && l.mode !== "SELF" && (
             <ul>
               {l.sessions.map((s) => (
                 <li key={s.id}>
@@ -184,8 +186,9 @@ function Audiences({ role }: { role: StaffRole }) {
     <>
       <p className="hint">
         Lives de créateurs dont l’audience paraît anormale (hausse brutale, plus
-        de spectateurs que d’abonnés). Paie avec l’audience que tu retiens, ou
-        refuse le paiement.
+        de spectateurs que d’abonnés), ou lives réservés que TikTok n’a pas pu
+        lire. Paie avec l’audience ou la durée que tu retiens, ou refuse le
+        paiement.
       </p>
       {queue.error && <p className="error">{queue.error}</p>}
       {queue.items === null && !queue.error && <div className="skeleton" />}
@@ -210,16 +213,38 @@ function Audiences({ role }: { role: StaffRole }) {
             <b>{s.peakViewers.toLocaleString("fr-FR")}</b> spectateurs au plus
             fort · {(s.followers ?? 0).toLocaleString("fr-FR")} abonnés
           </p>
+          {s.live.mode === "BOOKING" && (
+            <p>
+              Live réservé ·{" "}
+              {s.live.endsAt
+                ? `${Math.round((new Date(s.live.endsAt).getTime() - new Date(s.live.startsAt).getTime()) / 60_000)} min réservées`
+                : ""}{" "}
+              · {formatFcfa(s.live.budget)} · dernier signe TikTok :{" "}
+              {s.lastSeenAt ? DATE.format(new Date(s.lastSeenAt)) : "aucun"}
+            </p>
+          )}
           {s.flag && <p className="error">{s.flag}</p>}
           {canModerate && (
             <PayoutForm
               peak={s.peakViewers}
+              booked={s.live.mode === "BOOKING"}
+              minutes={
+                s.startedAt && s.endedAt
+                  ? Math.round(
+                      (new Date(s.endedAt).getTime() -
+                        new Date(s.startedAt).getTime()) /
+                        60_000,
+                    )
+                  : 0
+              }
               busy={queue.busy}
-              onPay={(peakViewers, reason) =>
+              onPay={(value, reason) =>
                 queue.act(() =>
                   staffLiveApi.payout(s.id, {
                     decision: "PAY",
-                    peakViewers,
+                    ...(s.live.mode === "BOOKING"
+                      ? { minutes: value }
+                      : { peakViewers: value }),
                     reason,
                   }),
                 )
@@ -239,16 +264,21 @@ function Audiences({ role }: { role: StaffRole }) {
 
 function PayoutForm({
   peak,
+  booked,
+  minutes,
   busy,
   onPay,
   onRefuse,
 }: {
   peak: number;
+  // A booked live is paid on its duration, not its audience.
+  booked: boolean;
+  minutes: number;
   busy: boolean;
-  onPay: (peakViewers: number, reason?: string) => void;
+  onPay: (value: number, reason?: string) => void;
   onRefuse: (reason: string) => void;
 }) {
-  const [viewers, setViewers] = useState(String(peak));
+  const [viewers, setViewers] = useState(String(booked ? minutes : peak));
   const [reason, setReason] = useState("");
 
   function pay(e: FormEvent) {
@@ -259,7 +289,7 @@ function PayoutForm({
   return (
     <form className="row" onSubmit={pay}>
       <label>
-        Audience retenue
+        {booked ? "Minutes retenues" : "Audience retenue"}
         <input
           type="number"
           min={0}
@@ -301,6 +331,8 @@ function Rates({ role }: { role: StaffRole }) {
         Prix pour 100 spectateurs au plus fort d’un live de créateur, et forfait
         de lecture des commentaires quand l’annonceur fait son propre live. La
         différence entre le prix annonceur et le gain créateur revient à Viewzo.
+        Pour les lives réservés à l’heure : prix minimum et maximum de l’heure,
+        et part de Viewzo en pourcentage.
       </p>
       {queue.error && <p className="error">{queue.error}</p>}
       {queue.items === null && !queue.error && <div className="skeleton" />}
@@ -333,6 +365,9 @@ function RateRow({
   const [advertiser, setAdvertiser] = useState(String(rate.advertiserPer100));
   const [creator, setCreator] = useState(String(rate.creatorPer100));
   const [fee, setFee] = useState(String(rate.selfFee));
+  const [minRate, setMinRate] = useState(String(rate.bookingMinRate));
+  const [maxRate, setMaxRate] = useState(String(rate.bookingMaxRate));
+  const [share, setShare] = useState(String(rate.bookingCommission));
 
   return (
     <form
@@ -343,6 +378,9 @@ function RateRow({
           advertiserPer100: Number(advertiser),
           creatorPer100: Number(creator),
           selfFee: Number(fee),
+          bookingMinRate: Number(minRate),
+          bookingMaxRate: Number(maxRate),
+          bookingCommission: Number(share),
         });
       }}
     >
@@ -378,6 +416,37 @@ function RateRow({
           value={fee}
           disabled={!canEdit}
           onChange={(e) => setFee(e.target.value)}
+        />
+      </label>
+      <label>
+        Heure réservée min.
+        <input
+          type="number"
+          min={500}
+          value={minRate}
+          disabled={!canEdit}
+          onChange={(e) => setMinRate(e.target.value)}
+        />
+      </label>
+      <label>
+        Heure réservée max.
+        <input
+          type="number"
+          min={500}
+          value={maxRate}
+          disabled={!canEdit}
+          onChange={(e) => setMaxRate(e.target.value)}
+        />
+      </label>
+      <label>
+        Part Viewzo (%)
+        <input
+          type="number"
+          min={0}
+          max={50}
+          value={share}
+          disabled={!canEdit}
+          onChange={(e) => setShare(e.target.value)}
         />
       </label>
       {canEdit && <button disabled={busy}>Enregistrer</button>}

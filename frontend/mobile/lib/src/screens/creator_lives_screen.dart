@@ -7,6 +7,7 @@ import '../api_client.dart';
 import '../live_models.dart';
 import '../ui/widgets.dart';
 import '../wallet_models.dart';
+import 'live_booking_screens.dart';
 import 'live_screen.dart';
 
 /// Lets the creator pick the hour of their live inside an offer's period.
@@ -229,7 +230,24 @@ class _CreatorLivesScreenState extends State<CreatorLivesScreen> {
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Lives de vente')),
+      appBar: AppBar(
+        title: const Text('Lives de vente'),
+        actions: [
+          if (home.eligible)
+            TextButton.icon(
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => LiveAgendaScreen(api: widget.api),
+                  ),
+                );
+                _load();
+              },
+              icon: const Icon(LucideIcons.calendarClock, size: 18),
+              label: const Text('Agenda'),
+            ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -263,7 +281,27 @@ class _CreatorLivesScreenState extends State<CreatorLivesScreen> {
             ],
             if (_error != null) liveErrorBox(_error!),
             if (invitations.isNotEmpty) section('Invitations'),
-            for (final s in invitations)
+            for (final s in invitations.where((s) => s.booking != null))
+              BookingRequestCard(
+                session: s,
+                busy: _busy,
+                onAnswer: (accept) async {
+                  if (!accept &&
+                      !await _confirm(
+                        'Refuser la réservation ?',
+                        'La boutique est remboursée. Cela ne compte pas comme '
+                            'un retrait.',
+                        'Refuser',
+                      )) {
+                    return;
+                  }
+                  await _act(
+                    () => widget.api.answerBooking(s.id, accept),
+                    accept ? 'Réservation acceptée' : null,
+                  );
+                },
+              ),
+            for (final s in invitations.where((s) => s.booking == null))
               _OfferCard(
                 offer: s.offer,
                 busy: _busy,
@@ -311,6 +349,13 @@ class _CreatorLivesScreenState extends State<CreatorLivesScreen> {
                           'Prévu le ${liveDate(s.scheduledAt!)}',
                           style: muted,
                         ),
+                      if (s.booking case final b?)
+                        Text(
+                          'Réservé par ${s.offer.shop ?? 'une boutique'} · '
+                          '${b.hours} h · ${formatFcfa(b.earning)} pour toi à '
+                          'partir de 80 % du temps en live',
+                          style: muted,
+                        ),
                       ShadButton(
                         width: double.infinity,
                         onPressed: () => _open(s.id),
@@ -325,27 +370,32 @@ class _CreatorLivesScreenState extends State<CreatorLivesScreen> {
                         Row(
                           spacing: 8,
                           children: [
-                            ShadButton.outline(
-                              size: ShadButtonSize.sm,
-                              enabled: !_busy,
-                              onPressed: () async {
-                                final at = await pickLiveHour(context, s.offer);
-                                if (at != null) {
-                                  await _act(
-                                    () => widget.api.rescheduleLive(s.id, at),
-                                    'Heure changée',
+                            if (s.booking == null)
+                              ShadButton.outline(
+                                size: ShadButtonSize.sm,
+                                enabled: !_busy,
+                                onPressed: () async {
+                                  final at = await pickLiveHour(
+                                    context,
+                                    s.offer,
                                   );
-                                }
-                              },
-                              child: const Text('Changer l’heure'),
-                            ),
+                                  if (at != null) {
+                                    await _act(
+                                      () => widget.api.rescheduleLive(s.id, at),
+                                      'Heure changée',
+                                    );
+                                  }
+                                },
+                                child: const Text('Changer l’heure'),
+                              ),
                             ShadButton.outline(
                               size: ShadButtonSize.sm,
                               enabled: !_busy,
                               onPressed: () async {
                                 if (await _confirm(
                                   'Te retirer de ce live ?',
-                                  'Tu ne pourras plus accepter de live pendant '
+                                  '${s.booking != null ? 'La boutique est remboursée. ' : ''}'
+                                      'Tu ne pourras plus accepter de live pendant '
                                       '${home.blockDays} jours.',
                                   'Me retirer',
                                 )) {

@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -17,7 +18,9 @@ import {
   ModuleEnabledGuard,
   RequiresModule,
 } from '../modules/module-enabled.guard';
+import { AvailabilityDto } from './dto/booking.dto';
 import { AcceptLiveDto, RespondInviteDto } from './dto/live.dto';
+import { LiveBookingsService } from './live-bookings.service';
 import { LiveOffersService } from './live-offers.service';
 
 type Req = { user: AuthUser };
@@ -27,11 +30,26 @@ type Req = { user: AuthUser };
 @UseGuards(JwtAuthGuard, ModuleEnabledGuard)
 @RequiresModule('LIVE_SALES')
 export class CreatorLiveController {
-  constructor(private readonly offers: LiveOffersService) {}
+  constructor(
+    private readonly offers: LiveOffersService,
+    private readonly bookings: LiveBookingsService,
+  ) {}
 
   @Get()
   home(@Req() req: Req) {
     return this.offers.creatorHome(req.user.userId);
+  }
+
+  // When shops can book the creator's live, and the price of the hour.
+  @Get('availability')
+  availability(@Req() req: Req) {
+    return this.bookings.availability(req.user.userId);
+  }
+
+  @Put('availability')
+  @UseGuards(PhoneVerifiedGuard)
+  setAvailability(@Req() req: Req, @Body() dto: AvailabilityDto) {
+    return this.bookings.setAvailability(req.user.userId, dto);
   }
 
   @Get('sessions/:id')

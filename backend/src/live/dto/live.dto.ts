@@ -97,7 +97,8 @@ export class RespondInviteDto {
   @IsBoolean()
   accept!: boolean;
 
-  @ValidateIf((o: RespondInviteDto) => o.accept)
+  // Required to accept an invitation; a booked live's hour is already set.
+  @IsOptional()
   @IsDateString()
   scheduledAt?: string;
 }
