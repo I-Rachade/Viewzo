@@ -6,18 +6,23 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { LivePayoutStatus, LiveSale, LiveSaleStatus, LiveSessionStatus } from "./generated/prisma/client";
 import {
+  audienceFlag,
   BAN_AFTER_WITHDRAWALS,
   bookingCancelCost,
+  bookingPayout,
   bookingSplit,
   DEFAULT_LIVE_RATES,
   EARLY_START_MS,
+  livePayout,
   MIN_LIVE_FOLLOWERS,
   MIN_PAID_MINUTES,
+  readMinutes,
   slotCap,
   WITHDRAW_BLOCK_DAYS,
   type LiveRates,
 } from "./live-billing";
-import { assertSeller, catalog, checkProducts, liveBoard, ownLive, SESSION_SELECT } from "./live-sales";
+import type { LiveRunner } from "./live-runner";
+import { assertSeller, catalog, checkProducts, liveBoard, markEnded, ownLive, SESSION_SELECT } from "./live-sales";
 import { notify, notifyMany } from "./notifications";
 import { assertCountry, assertNotSelf, countryScope, type StaffActor } from "./staff";
 import { isUniqueViolation, jsonList } from "./users";
@@ -38,6 +43,8 @@ const DAY_MS = 24 * 3600 * 1000;
 const MAX_PERIOD_DAYS = 60;
 // Times a decision is read again when the offer changed under it.
 const ATTEMPTS = 3;
+// A live still running this long after its period is stopped by the jobs.
+const OVERRUN_MS = 3 * 3600 * 1000;
 
 // Sessions that hold one of the offer's places.
 const TAKEN: LiveSessionStatus[] = ["INVITED", "ACCEPTED", "RUNNING", "ENDED"];
@@ -52,6 +59,10 @@ const isInsufficient = (e: unknown) => String(e).includes("INSUFFICIENT_BALANCE"
 /** Sum of the creator's completed earnings (level 1 cap). */
 const EARNINGS_SQL = `(SELECT COALESCE(SUM("amount"), 0) FROM "Transaction"
   WHERE "userId" = ? AND "type" = 'EARNING' AND "status" = 'COMPLETED')`;
+
+/** Available balance, as the trigger Transaction_no_overdraft counts it. */
+const BALANCE_SQL = `(SELECT COALESCE(SUM("amount"), 0) FROM "Transaction" WHERE "userId" = ? AND (
+  ("status" = 'COMPLETED' AND "frozen" = 0 AND "availableAt" <= ?) OR ("status" = 'PENDING' AND "amount" < 0)))`;
 
 /** An approved, paid offer still in its period. */
 const OPEN_OFFER_SQL = `EXISTS (SELECT 1 FROM "LiveSale" WHERE "id" = ? AND "mode" = 'CREATORS' AND "status" = 'ACTIVE'
@@ -864,6 +875,448 @@ export async function withdraw(env: Env, userId: string, sessionId: string) {
 
 // --- Lives booked by the hour ------------------------------------------------
 
+// --- Running a live ----------------------------------------------------------
+
+export async function startAsCreator(env: Env, userId: string, sessionId: string, runner: LiveRunner) {
+  const session = await ownSession(prismaFor(env), userId, sessionId);
+  return start(env, session.id, runner);
+}
+
+export async function stopAsCreator(env: Env, userId: string, sessionId: string, runner: LiveRunner) {
+  const session = await ownSession(prismaFor(env), userId, sessionId);
+  return stop(env, session.id, runner);
+}
+
+/** The advertiser's own live, started from the offer screen. */
+export async function startSelf(env: Env, sellerId: string, liveId: string, runner: LiveRunner) {
+  return start(env, await selfSession(prismaFor(env), sellerId, liveId), runner);
+}
+
+export async function stopSelf(env: Env, sellerId: string, liveId: string, runner: LiveRunner) {
+  return stop(env, await selfSession(prismaFor(env), sellerId, liveId), runner);
+}
+
+async function selfSession(db: Db, sellerId: string, liveId: string) {
+  const live = await ownLive(db, sellerId, liveId);
+  if (live.mode !== "SELF") fail(403, "Ce sont les créateurs qui font ce live");
+  const session = await db.liveSession.findFirst({ where: { liveId, creatorId: null }, select: { id: true } });
+  if (!session) fail(404, "Live introuvable");
+  return session.id;
+}
+
+/**
+ * Starts (or resumes) reading a live. The first start moves the session to
+ * RUNNING; for the advertiser's own live it also takes the reading fee, in
+ * the same batch and only if the balance covers it.
+ */
+async function start(env: Env, sessionId: string, runner: LiveRunner) {
+  const db = prismaFor(env);
+  const session = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, include: { live: true } });
+  const { live } = session;
+  if (session.status !== "ACCEPTED" && session.status !== "RUNNING") fail(409, "Ce live est fini");
+  if (live.status !== "ACTIVE") fail(409, "Cette offre n’est pas ouverte");
+  const now = new Date();
+  if (live.mode !== "SELF") {
+    if (now.getTime() < live.startsAt.getTime() - EARLY_START_MS) {
+      fail(409, "La période de cette offre n’a pas encore commencé");
+    }
+    if (live.endsAt && now >= live.endsAt) fail(409, "La période de cette offre est finie");
+  }
+  if (session.status === "ACCEPTED") {
+    const stamp = dbDate(now);
+    const fee = live.mode === "SELF" ? (live.serviceFee ?? 0) : 0;
+    const [claimed] = await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE "LiveSession" SET "status" = 'RUNNING', "startedAt" = ?, "sourceState" = 'connecting',
+           "sourceMessage" = 'Connexion au live…', "updatedAt" = ?
+         WHERE "id" = ? AND "status" = 'ACCEPTED'
+           AND EXISTS (SELECT 1 FROM "LiveSale" WHERE "id" = ? AND "status" = 'ACTIVE')
+           ${fee > 0 ? `AND ${BALANCE_SQL} >= ?` : ""}`,
+      ).bind(stamp, stamp, sessionId, live.id, ...(fee > 0 ? [live.sellerId, stamp, fee] : [])),
+      ...(fee > 0
+        ? [
+            transactionStatement(
+              env,
+              {
+                userId: live.sellerId,
+                type: "COMMISSION",
+                amount: -fee,
+                liveId: live.id,
+                liveSessionId: sessionId,
+                note: `Lecture des commentaires · live « ${live.title} »`,
+              },
+              stamp,
+              "changes() = 1",
+            ),
+          ]
+        : []),
+    ]);
+    if (claimed.meta.changes !== 1) {
+      const fresh = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, include: { live: true } });
+      if (fresh.status !== "ACCEPTED") fail(409, "Live déjà commencé");
+      if (fresh.live.status !== "ACTIVE") fail(409, "Cette offre n’est pas ouverte");
+      const left = await balance(db, live.sellerId);
+      fail(
+        400,
+        `Solde insuffisant : le service de lecture des commentaires coûte ${fcfa(fee)}. Recharge ${fcfa(Math.max(0, fee - left))}.`,
+      );
+    }
+  }
+  const running = await runner.start({
+    id: session.id,
+    liveId: live.id,
+    tiktokUsername: session.tiktokUsername,
+    demo: live.demo,
+    peakViewers: session.peakViewers,
+  });
+  const fresh = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, select: SESSION_SELECT });
+  return { ...fresh, running };
+}
+
+async function stop(env: Env, sessionId: string, runner: LiveRunner) {
+  const db = prismaFor(env);
+  const session = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, select: { status: true } });
+  if (session.status !== "RUNNING") fail(409, "Ce live n’est pas en cours");
+  await runner.detach(sessionId);
+  // Only one stop settles: the other one sees the live already ended.
+  if (!(await markEnded(db, sessionId))) fail(409, "Ce live n’est pas en cours");
+  await settle(env, sessionId);
+  return db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, select: SESSION_SELECT });
+}
+
+/** For the jobs: stops the lives still running long after their period. */
+export function stopOverrun(env: Env, runner: LiveRunner, now = new Date()) {
+  return async (sessionId: string, endsAt: Date) => {
+    if (endsAt.getTime() + OVERRUN_MS <= now.getTime()) await stop(env, sessionId, runner);
+  };
+}
+
+const minutesOf = (s: { startedAt: Date | null; endedAt: Date | null }) =>
+  !s.startedAt || !s.endedAt ? 0 : (s.endedAt.getTime() - s.startedAt.getTime()) / 60_000;
+
+function noPayReason(demo: boolean, minutes: number, peak: number) {
+  if (demo) return "Live de démonstration : pas de paiement.";
+  if (minutes < MIN_PAID_MINUTES) return `Live de moins de ${MIN_PAID_MINUTES} minutes : pas de paiement.`;
+  if (peak < 100) return "Moins de 100 spectateurs : pas de paiement.";
+  return null;
+}
+
+/** A live long enough ends the creator's run of withdrawals. */
+const clearStreak = (db: Db, userId: string) =>
+  db.liveCreatorStanding.updateMany({ where: { userId }, data: { withdrawStreak: 0 } });
+
+/** Sends a finished live to the team; false when it was already settled. */
+async function toReview(db: Db, sessionId: string, flag: string, why: string) {
+  const held = await db.liveSession.updateMany({
+    where: { id: sessionId, payout: "NONE" },
+    data: { flag, payout: "TO_REVIEW", payoutReason: why },
+  });
+  return held.count === 1;
+}
+
+/**
+ * Pays a finished creator's live from the escrow: per 100 viewers at the
+ * peak, at the creator's country rate, at most the slot's share. Unusual
+ * audiences wait for the team.
+ */
+async function settle(env: Env, sessionId: string) {
+  const db = prismaFor(env);
+  const session = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, include: { live: true } });
+  const { live } = session;
+  if (live.mode === "SELF") {
+    await db.liveSale.updateMany({
+      where: { id: live.id, status: "ACTIVE" },
+      data: { status: "COMPLETED", completedAt: new Date() },
+    });
+    return;
+  }
+  if (!session.creatorId) return;
+  if (live.mode === "BOOKING") return settleBooking(env, sessionId);
+  const minutes = minutesOf(session);
+  if (minutes >= MIN_PAID_MINUTES) await clearStreak(db, session.creatorId);
+  const flag = audienceFlag({ peakViewers: session.peakViewers, followers: session.followers, spike: Boolean(session.flag) });
+  if (flag && !live.demo && minutes >= MIN_PAID_MINUTES) {
+    if (await toReview(db, sessionId, flag, "Audience à vérifier par l’équipe avant paiement")) {
+      await notify(env, session.creatorId, {
+        type: "LIVE_UPDATED",
+        title: `Live terminé : ${live.title}`,
+        body: "L’équipe vérifie ton audience avant de te payer.",
+        link: "/lives",
+      });
+    }
+    return;
+  }
+  const earned = await payCreator(env, sessionId, session.peakViewers, null);
+  await notify(env, session.creatorId, {
+    type: "LIVE_UPDATED",
+    title: `Live terminé : ${live.title}`,
+    body:
+      earned > 0
+        ? `${fcfa(earned)} gagnés pour ${session.peakViewers.toLocaleString("fr-FR")} spectateurs au plus fort.`
+        : (noPayReason(live.demo, minutes, session.peakViewers) ?? "Pas de gain pour ce live."),
+    link: "/lives",
+  });
+}
+
+/**
+ * The statements that pay a session from its offer's escrow. The first one
+ * pins the offer's money and the session's payout to what was read (and, at
+ * level 1, the creator's earnings so far); the others follow it.
+ */
+function payStatements(
+  env: Env,
+  read: {
+    live: Pick<LiveSale, "id" | "spent" | "refunded">;
+    sessionId: string;
+    payout: LivePayoutStatus;
+    creatorId: string;
+    earnedSoFar: number | null;
+  },
+  pay: {
+    cost: number;
+    earned: number;
+    payoutReason: string | null;
+    peakViewers?: number;
+    level: number;
+    note: string;
+  },
+  audit: Parameters<typeof auditStatement>[1] | null,
+  now: Date,
+): Stmt[] {
+  const stamp = dbDate(now);
+  const capped = read.earnedSoFar !== null;
+  return [
+    env.DB.prepare(
+      `UPDATE "LiveSale" SET "spent" = "spent" + ?, "updatedAt" = ?
+       WHERE "id" = ? AND "spent" = ? AND "refunded" = ?
+         AND EXISTS (SELECT 1 FROM "LiveSession" WHERE "id" = ? AND "payout" = ?)
+         ${capped ? `AND ${EARNINGS_SQL} = ?` : ""}`,
+    ).bind(
+      pay.cost,
+      stamp,
+      read.live.id,
+      read.live.spent,
+      read.live.refunded,
+      read.sessionId,
+      read.payout,
+      ...(capped ? [read.creatorId, read.earnedSoFar] : []),
+    ),
+    env.DB.prepare(
+      `UPDATE "LiveSession" SET "peakViewers" = COALESCE(?, "peakViewers"),
+         "cost" = ?, "earned" = ?, "payout" = ?, "payoutReason" = ?, "updatedAt" = ?
+       WHERE "id" = ? AND changes() = 1`,
+    ).bind(pay.peakViewers ?? null, pay.cost, pay.earned, pay.cost > 0 ? "PAID" : "NONE", pay.payoutReason, stamp, read.sessionId),
+    ...(pay.earned > 0
+      ? [
+          transactionStatement(
+            env,
+            {
+              userId: read.creatorId,
+              type: "EARNING",
+              amount: pay.earned,
+              liveId: read.live.id,
+              liveSessionId: read.sessionId,
+              note: pay.note,
+              availableAt: dbDate(availableAt(pay.level, now)),
+            },
+            stamp,
+            "changes() = 1",
+          ),
+        ]
+      : []),
+    ...(audit ? [auditStatement(env, audit, { onlyIfChanged: true }, now)] : []),
+  ];
+}
+
+/** Credits the creator and takes the cost from the escrow. */
+async function payCreator(
+  env: Env,
+  sessionId: string,
+  peakViewers: number,
+  actor: StaffActor | null,
+  reason?: string | null,
+) {
+  const db = prismaFor(env);
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const session = await db.liveSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      include: { live: true, creator: { select: { country: true, profiles: { where: { type: "CREATOR" } } } } },
+    });
+    const { live, creator } = session;
+    if (session.payout === "PAID" || session.payout === "REFUSED") fail(409, "Ce live est déjà réglé");
+    const minutes = minutesOf(session);
+    const remaining = live.budget - live.spent - live.refunded;
+    const { cost, earned: due } = live.demo
+      ? { cost: 0, earned: 0 }
+      : livePayout({
+          peakViewers,
+          minutes,
+          rates: await rates(db, creator!.country),
+          cap: Math.min(slotCap(live.budget, live.slots), remaining),
+        });
+    const level = creator!.profiles[0]?.level ?? 1;
+    let earned = due;
+    let earnedSoFar: number | null = null;
+    if (level < 2 && earned > 0) {
+      earnedSoFar = await earningsSoFar(env, session.creatorId!);
+      earned = Math.min(earned, Math.max(0, LEVEL1_EARNINGS_CAP - earnedSoFar));
+    }
+    const payoutReason =
+      reason ?? noPayReason(live.demo, minutes, peakViewers) ?? (earned < due ? "Plafond des gains du niveau 1 atteint" : null);
+    const now = new Date();
+    const [claimed] = await env.DB.batch(
+      payStatements(
+        env,
+        { live, sessionId, payout: session.payout, creatorId: session.creatorId!, earnedSoFar },
+        { cost, earned, payoutReason, peakViewers, level, note: `Live « ${live.title} » · ${peakViewers} spectateurs` },
+        actor && {
+          actor,
+          action: "live.payout",
+          entity: "LiveSession",
+          entityId: sessionId,
+          before: { payout: session.payout, peakViewers: session.peakViewers },
+          after: { payout: "PAID", peakViewers, cost, earned },
+          reason: reason ?? null,
+        },
+        now,
+      ),
+    );
+    if (claimed.meta.changes === 1) return earned;
+  }
+  busyOffer();
+}
+
+// --- Lives booked by the hour: reading and pay ---------------------------------
+
+/** Last sign of a live on TikTok: viewers, connection or a comment. */
+async function lastSign(db: Db, sessionId: string, lastSeenAt: Date | null) {
+  const comment = await db.liveComment.findFirst({ where: { sessionId }, orderBy: { at: "desc" }, select: { at: true } });
+  const times = [lastSeenAt, comment?.at]
+    .filter((d): d is Date => Boolean(d))
+    .map((d) => Math.min(d.getTime(), Date.now()));
+  return times.length ? new Date(Math.max(...times)) : null;
+}
+
+/** Minutes of a booked live seen on TikTok, for the session as it is now. */
+export async function bookingReadMinutes(db: Db, sessionId: string) {
+  const s = await db.liveSession.findUniqueOrThrow({
+    where: { id: sessionId },
+    select: { startedAt: true, endedAt: true, lastSeenAt: true },
+  });
+  return readMinutes({ startedAt: s.startedAt, endedAt: s.endedAt, lastSeenAt: await lastSign(db, sessionId, s.lastSeenAt) });
+}
+
+/**
+ * A booked live is over: the full price from 80 % of the booked time read
+ * on TikTok, the share read below. When TikTok could not be read or the
+ * audience looks unusual, the team decides first.
+ */
+async function settleBooking(env: Env, sessionId: string) {
+  const db = prismaFor(env);
+  const session = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, include: { live: true } });
+  const { live } = session;
+  const creatorId = session.creatorId!;
+  const read = await bookingReadMinutes(db, sessionId);
+  const sign = await lastSign(db, sessionId, session.lastSeenAt);
+  if (read >= MIN_PAID_MINUTES) await clearStreak(db, creatorId);
+  const flag = audienceFlag({ peakViewers: session.peakViewers, followers: session.followers, spike: Boolean(session.flag) });
+  const unread = !sign && minutesOf(session) >= MIN_PAID_MINUTES;
+  if (!live.demo && (unread || (flag && read >= MIN_PAID_MINUTES))) {
+    const why = unread
+      ? "Lecture TikTok impossible : l’équipe vérifie la durée du live"
+      : "Audience à vérifier par l’équipe avant paiement";
+    if (await toReview(db, sessionId, flag ?? "Live non lu sur TikTok", why)) {
+      await notify(env, creatorId, {
+        type: "LIVE_UPDATED",
+        title: `Live terminé : ${live.title}`,
+        body: `${why}. Tu es payé dès sa décision.`,
+        link: "/lives",
+      });
+    }
+    return;
+  }
+  const { earned } = await payBooking(env, sessionId, read, null);
+  await complete(env, live.id, new Date());
+  await notify(env, creatorId, {
+    type: "LIVE_UPDATED",
+    title: `Live terminé : ${live.title}`,
+    body:
+      earned > 0
+        ? `${fcfa(earned)} gagnés pour ${Math.round(read)} minutes de live.`
+        : live.demo
+          ? "Live de démonstration : pas de paiement."
+          : `Live de moins de ${MIN_PAID_MINUTES} minutes lu sur TikTok : pas de paiement.`,
+    link: "/lives",
+  });
+}
+
+/** Pays a booked live from its escrow, after Viewzo's share. */
+async function payBooking(env: Env, sessionId: string, minutes: number, actor: StaffActor | null, reason?: string | null) {
+  const db = prismaFor(env);
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const session = await db.liveSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      include: { live: true, creator: { select: { profiles: { where: { type: "CREATOR" } } } } },
+    });
+    const { live } = session;
+    if (session.payout === "PAID" || session.payout === "REFUSED") fail(409, "Ce live est déjà réglé");
+    const booked = (live.endsAt!.getTime() - live.startsAt.getTime()) / 60_000;
+    const remaining = live.budget - live.spent - live.refunded;
+    const split = live.demo
+      ? { cost: 0, earned: 0, fee: 0 }
+      : bookingPayout({
+          price: Math.min(live.budget, remaining),
+          bookedMinutes: booked,
+          readMinutes: minutes,
+          commissionPct: live.commissionPct ?? 0,
+        });
+    const level = session.creator!.profiles[0]?.level ?? 1;
+    let earned = split.earned;
+    let earnedSoFar: number | null = null;
+    if (level < 2 && earned > 0) {
+      earnedSoFar = await earningsSoFar(env, session.creatorId!);
+      earned = Math.min(earned, Math.max(0, LEVEL1_EARNINGS_CAP - earnedSoFar));
+    }
+    const payoutReason =
+      reason ??
+      (split.cost === 0
+        ? live.demo
+          ? "Live de démonstration : pas de paiement."
+          : `Moins de ${MIN_PAID_MINUTES} minutes lues sur TikTok`
+        : split.cost < live.budget
+          ? `${Math.round(minutes)} minutes sur ${Math.round(booked)} : paiement au prorata`
+          : earned < split.earned
+            ? "Plafond des gains du niveau 1 atteint"
+            : null);
+    const now = new Date();
+    const [claimed] = await env.DB.batch(
+      payStatements(
+        env,
+        { live, sessionId, payout: session.payout, creatorId: session.creatorId!, earnedSoFar },
+        {
+          cost: split.cost,
+          earned,
+          payoutReason,
+          level,
+          note: `Live réservé « ${live.title} » · ${Math.round(minutes)} min`,
+        },
+        actor && {
+          actor,
+          action: "live.payout",
+          entity: "LiveSession",
+          entityId: sessionId,
+          before: { payout: session.payout },
+          after: { payout: "PAID", minutes, cost: split.cost, earned },
+          reason: reason ?? null,
+        },
+        now,
+      ),
+    );
+    if (claimed.meta.changes === 1) return { cost: split.cost, earned };
+  }
+  busyOffer();
+}
+
 /**
  * The shop cancels a booking: free while the creator has not accepted or a
  * day ahead, half the price to the creator after that.
@@ -1393,6 +1846,75 @@ export function staffSessions(db: Db, actor: StaffActor, payout?: LivePayoutStat
     orderBy: { endedAt: { sort: "desc", nulls: "first" } },
     take: 200,
   });
+}
+
+export interface PayoutDecision {
+  decision: "PAY" | "REFUSE";
+  peakViewers?: number;
+  minutes?: number;
+  reason?: string;
+}
+
+/** The team decides on a live whose audience looked unusual. */
+export async function decidePayout(env: Env, actor: StaffActor, sessionId: string, dto: PayoutDecision) {
+  const db = prismaFor(env);
+  const session = await db.liveSession.findUnique({
+    where: { id: sessionId },
+    include: { creator: { select: { country: true } }, live: { select: { title: true, sellerId: true, mode: true } } },
+  });
+  if (!session || !session.creatorId) fail(404, "Live introuvable");
+  assertCountry(actor, session.creator!.country);
+  assertNotSelf(actor, session.creatorId);
+  assertNotSelf(actor, session.live.sellerId);
+  if (session.payout !== "TO_REVIEW") fail(409, "Ce live est déjà réglé");
+  const reason = dto.reason?.trim() || null;
+  const booking = session.live.mode === "BOOKING";
+  let earned = 0;
+  if (dto.decision === "PAY" && booking) {
+    ({ earned } = await payBooking(env, sessionId, dto.minutes ?? (await bookingReadMinutes(db, sessionId)), actor, reason));
+  } else if (dto.decision === "PAY") {
+    earned = await payCreator(env, sessionId, dto.peakViewers ?? session.peakViewers, actor, reason);
+  } else {
+    if (!reason) fail(400, "Donne la raison du refus");
+    const now = new Date();
+    const [claimed] = await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE "LiveSession" SET "payout" = 'REFUSED', "payoutReason" = ?, "updatedAt" = ? WHERE "id" = ? AND "payout" = 'TO_REVIEW'`,
+      ).bind(reason, dbDate(now), sessionId),
+      auditStatement(
+        env,
+        {
+          actor,
+          action: "live.payout.refuse",
+          entity: "LiveSession",
+          entityId: sessionId,
+          before: { payout: session.payout },
+          after: { payout: "REFUSED" },
+          reason,
+        },
+        { onlyIfChanged: true },
+        now,
+      ),
+    ]);
+    if (claimed.meta.changes !== 1) fail(409, "Ce live est déjà réglé");
+  }
+  await notify(env, session.creatorId, {
+    type: "LIVE_UPDATED",
+    title: `Live vérifié : ${session.live.title}`,
+    body:
+      dto.decision === "PAY"
+        ? earned > 0
+          ? `${fcfa(earned)} gagnés.`
+          : (reason ?? "Pas de gain pour ce live.")
+        : `Pas de paiement : ${reason}`,
+    link: "/lives",
+  });
+  // The offer may have waited for this decision to close.
+  const live = await db.liveSale.findUniqueOrThrow({ where: { id: session.liveId }, select: { status: true, endsAt: true } });
+  if (live.status === "ACTIVE" && (booking || (live.endsAt && live.endsAt <= new Date()))) {
+    await complete(env, session.liveId, new Date());
+  }
+  return db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, select: SESSION_SELECT });
 }
 
 // --- Helpers -----------------------------------------------------------------

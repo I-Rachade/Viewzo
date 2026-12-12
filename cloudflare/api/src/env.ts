@@ -1,6 +1,8 @@
 export interface Env {
   DB: D1Database;
   LIVE_READER: DurableObjectNamespace;
+  // "none" only in local tests: workerd has no jurisdictions.
+  LIVE_READER_JURISDICTION?: string;
   FILES: R2Bucket;
   // "production" turns on the config check (src/config-check.ts);
   // "development" allows the refresh cookie over plain http.
@@ -65,6 +67,8 @@ export interface Env {
   // Lives (src/live-*.ts): Claude reads the buyers in the comments.
   ANTHROPIC_API_KEY?: string;
   LIVE_AI_MODEL?: string;
+  // Pause between two comments of a demo live.
+  LIVE_DEMO_INTERVAL_MS?: string;
   ZEDEKA_API_URL?: string;
   ZEDEKA_WEBHOOK_SECRET?: string;
   FLUTTERWAVE_WEBHOOK_HASH?: string;

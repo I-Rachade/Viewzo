@@ -12,6 +12,7 @@ import {
   createOffer,
   creatorBoard,
   creatorHome,
+  decidePayout,
   invite,
   listRates,
   pay,
@@ -21,10 +22,16 @@ import {
   setRate,
   staffCancel,
   staffSessions,
+  startAsCreator,
+  startSelf,
+  stopAsCreator,
+  stopSelf,
   withdraw,
   type CreateLiveInput,
   type LiveRateInput,
+  type PayoutDecision,
 } from "./live-offers";
+import { liveRunner } from "./live-runner";
 import {
   addManualLead,
   createProduct,
@@ -69,8 +76,8 @@ const LEAD_STATUSES: LiveLeadStatus[] = ["NEW", "CONTACTED", "PAID", "DELIVERED"
 const SALE_STATUSES: LiveSaleStatus[] = ["PENDING_PAYMENT", "PENDING_REVIEW", "ACTIVE", "COMPLETED", "REJECTED", "CANCELLED"];
 const PAYOUT_STATUSES: LivePayoutStatus[] = ["NONE", "TO_REVIEW", "PAID", "REFUSED"];
 
-/** Whether the live reader is reading a session; the reader comes in lot 7b. */
-const reading = async (_env: Env, _sessionId: string) => false;
+/** Whether the live reader is reading a session. */
+const reading = (env: Env, sessionId: string) => liveRunner(env).isRunning(sessionId);
 
 // --- Bodies --------------------------------------------------------------------
 
@@ -173,6 +180,15 @@ sellerLive.get("/sales/:id", async (c) => {
   });
 });
 
+// The advertiser's own live only; creators start theirs.
+sellerLive.post("/sales/:id/start", async (c) =>
+  c.json(await startSelf(c.env, c.var.userId, uuidParam(c.req.param("id")), liveRunner(c.env))),
+);
+
+sellerLive.post("/sales/:id/stop", async (c) =>
+  c.json(await stopSelf(c.env, c.var.userId, uuidParam(c.req.param("id")), liveRunner(c.env))),
+);
+
 sellerLive.post("/sales/:id/pay", async (c) => c.json(await pay(c.env, c.var.userId, uuidParam(c.req.param("id")))));
 
 sellerLive.post("/sales/:id/cancel", async (c) =>
@@ -256,6 +272,14 @@ creatorLive.post("/sessions/:id/withdraw", async (c) =>
   c.json(await withdraw(c.env, c.var.userId, uuidParam(c.req.param("id")))),
 );
 
+creatorLive.post("/sessions/:id/start", async (c) =>
+  c.json(await startAsCreator(c.env, c.var.userId, uuidParam(c.req.param("id")), liveRunner(c.env))),
+);
+
+creatorLive.post("/sessions/:id/stop", async (c) =>
+  c.json(await stopAsCreator(c.env, c.var.userId, uuidParam(c.req.param("id")), liveRunner(c.env))),
+);
+
 // --- Back-office: /staff/live --------------------------------------------------------
 
 export const staffLive = new Hono<{ Bindings: Env; Variables: StaffVars }>();
@@ -279,12 +303,25 @@ staffLive.post("/sales/:id/cancel", requireStaff(MODERATION), requireModule("LIV
   const dto = await body<{ reason: string }>(c, {
     reason: { rules: [isString, maxLength(300), matches(/\S{3,}/, "Donne une raison")] },
   });
-  return c.json(await staffCancel(c.env, c.var.staff, id, dto.reason));
+  return c.json(await staffCancel(c.env, c.var.staff, id, dto.reason, liveRunner(c.env).detach));
 });
 
 staffLive.get("/sessions", requireStaff(), requireModule("LIVE_SALES"), async (c) =>
   c.json(await staffSessions(prismaFor(c.env), c.var.staff, enumQuery(c.req.query("payout"), PAYOUT_STATUSES))),
 );
+
+staffLive.post("/sessions/:id/payout", requireStaff(MODERATION), requireModule("LIVE_SALES"), async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<PayoutDecision>(c, {
+    decision: { rules: [isEnum(["PAY", "REFUSE"])] },
+    // The audience the team accepts, when it differs from what was read.
+    peakViewers: { optional: true, rules: [isInt, min(0), max(10_000_000)] },
+    // Booked live: the minutes the team accepts, when TikTok could not be read.
+    minutes: { optional: true, rules: [isInt, min(0), max(600)] },
+    reason: { optional: true, rules: [isString, maxLength(300)] },
+  });
+  return c.json(await decidePayout(c.env, c.var.staff, id, dto));
+});
 
 staffLive.get("/rates", requireStaff(), requireModule("LIVE_SALES"), async (c) =>
   c.json(await listRates(prismaFor(c.env))),

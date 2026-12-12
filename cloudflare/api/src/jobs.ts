@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { purgeOrphanFiles } from "./campaign-files";
-import { closeDue as closeDueLives } from "./live-offers";
+import { closeDue as closeDueLives, stopOverrun } from "./live-offers";
+import { liveRunner } from "./live-runner";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { dbDate } from "./wallet";
 
@@ -41,7 +42,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["captureReminders", () => sendCaptureReminders(env, now)],
     ["views", () => fetchViews(env, now)],
     ["closedCampaigns", () => closeDueCampaigns(env, now)],
-    ["closedLives", () => closeDueLives(env, now)],
+    ["closedLives", () => closeDueLives(env, now, stopOverrun(env, liveRunner(env), now))],
     ["orphanFiles", () => purgeOrphanFiles(env, now)],
   ];
   const out: Record<string, unknown> = {};
