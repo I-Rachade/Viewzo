@@ -58,7 +58,7 @@ import {
 // "Viewzo Marché" (backend/src/market/market.service.ts and its
 // controllers): public shops and products, orders sent to the shop's
 // WhatsApp with a code, shop pictures on R2, and the team's moderation.
-// The Marché's lives programme comes with lot 8b.
+// Its lives programme is in market-lives.ts.
 
 // Pictures: JPEG, PNG or WebP up to 8 MB, 300 per seller.
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
