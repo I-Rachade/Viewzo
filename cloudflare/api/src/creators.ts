@@ -152,7 +152,7 @@ function toStaffView(account: StaffAccount) {
 
 const mustWait = (a: SocialAccount) => a.status === "NOT_ELIGIBLE" && !!a.retryAfter && a.retryAfter > new Date();
 
-function accountReviewStatement(
+export function accountReviewStatement(
   env: Env,
   r: { accountId: string; userId: string; network: string; reviewerId: string | null; status: string; reason: string | null },
   now: string,
@@ -345,7 +345,7 @@ creator.post("/accounts/:id/resubmit", ...guards, async (c) => {
   return c.json(toView(c.env, await precheck(c.env, resubmitted), user.country));
 });
 
-const SKILL_LISTS = ["taskTypes", "specialties", "exampleLinks", "languages", "countries", "cities", "themes"] as const;
+export const SKILL_LISTS = ["taskTypes", "specialties", "exampleLinks", "languages", "countries", "cities", "themes"] as const;
 
 /** The skills with their lists as lists (JSON text in D1). */
 async function getSkills(db: Db, userId: string) {
