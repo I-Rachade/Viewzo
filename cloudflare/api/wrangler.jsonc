@@ -12,6 +12,13 @@
     "FOUNDER_BADGE_LIMIT": "1000",
     "MIN_WITHDRAWAL": "1000"
   },
+  // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts).
+  "ratelimits": [
+    { "name": "SEND_CODE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+    { "name": "CHECK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "REFRESH_LIMIT", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
+    { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
@@ -38,10 +45,19 @@
       "workers_dev": true,
       "observability": { "enabled": true },
       "vars": {
+        "ENVIRONMENT": "beta",
+        "WEB_ORIGIN": "https://beta.viewzo.app,http://localhost:3000",
         "DEFAULT_REGION": "TG",
         "FOUNDER_BADGE_LIMIT": "1000",
         "MIN_WITHDRAWAL": "1000"
       },
+      // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts).
+      "ratelimits": [
+        { "name": "SEND_CODE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+        { "name": "CHECK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+        { "name": "REFRESH_LIMIT", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
+        { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
+      ],
       "d1_databases": [
         {
           "binding": "DB",

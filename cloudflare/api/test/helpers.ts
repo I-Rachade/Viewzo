@@ -9,11 +9,17 @@ export async function makeUser(opts: { level?: number; balance?: number; staffRo
   const db = prismaFor(env);
   rank++;
   const email = `user${rank}-${crypto.randomUUID().slice(0, 6)}@viewzo.test`;
+  // Take the rank from the same counter as sign-ups, so both never collide.
+  const counter = await db.countryCounter.upsert({
+    where: { country: "TG" },
+    create: { country: "TG", lastRank: 1 },
+    update: { lastRank: { increment: 1 } },
+  });
   const user = await db.user.create({
     data: {
       email,
       country: "TG",
-      priorityRank: rank,
+      priorityRank: counter.lastRank,
       passwordHash: await hashPassword("secret-password"),
       role: opts.staffRole ? "STAFF" : "USER",
       staffRole: (opts.staffRole as never) ?? null,

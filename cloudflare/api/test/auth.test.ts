@@ -10,7 +10,7 @@ describe("login on Workers + D1", () => {
     expect(body.user).toMatchObject({ id: user.id, country: "TG", hasPassword: true, isFounder: true });
     expect(body.refreshToken.split(".")[0]).toHaveLength(32);
 
-    const me = await SELF.fetch("https://api.test/users/me", {
+    const me = await SELF.fetch("https://api.test/me", {
       headers: { authorization: `Bearer ${body.accessToken}` },
     });
     expect(me.status).toBe(200);
@@ -45,7 +45,7 @@ describe("login on Workers + D1", () => {
   });
 
   it("rejects requests without a valid token", async () => {
-    const res = await SELF.fetch("https://api.test/users/me", { headers: { authorization: "Bearer nope" } });
+    const res = await SELF.fetch("https://api.test/me", { headers: { authorization: "Bearer nope" } });
     expect(res.status).toBe(401);
   });
 });

@@ -96,10 +96,12 @@ jobs:
           # The beta signs its own sessions; its secret is made once and kept.
           jwt=""
           if ! grep -qx JWT_SECRET <<< "$existing"; then jwt=$(openssl rand -hex 32); fi
+          otp=""
+          if ! grep -qx OTP_SECRET <<< "$existing"; then otp=$(openssl rand -hex 32); fi
           jq -n \
-            --arg jwt "$jwt" --arg probe "$PROBE_TOKEN" --arg euler "$EULER_API_KEY" \
+            --arg jwt "$jwt" --arg otp "$otp" --arg probe "$PROBE_TOKEN" --arg euler "$EULER_API_KEY" \
             --arg zurl "$ZEDEKA_API_URL" --arg zsec "$ZEDEKA_WEBHOOK_SECRET" --arg fw "$FLUTTERWAVE_WEBHOOK_HASH" \
-            '{JWT_SECRET: $jwt, PROBE_TOKEN: $probe, EULER_API_KEY: $euler, ZEDEKA_API_URL: $zurl,
+            '{JWT_SECRET: $jwt, OTP_SECRET: $otp, PROBE_TOKEN: $probe, EULER_API_KEY: $euler, ZEDEKA_API_URL: $zurl,
               ZEDEKA_WEBHOOK_SECRET: $zsec, FLUTTERWAVE_WEBHOOK_HASH: $fw}
              | with_entries(select(.value != ""))' > /tmp/secrets.json
           npx wrangler secret bulk /tmp/secrets.json --env beta

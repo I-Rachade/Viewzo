@@ -1,114 +1,64 @@
-import { Hono, type MiddlewareHandler } from "hono";
-import { sign, verify } from "hono/jwt";
-import { parsePhoneNumberWithError, type CountryCode } from "libphonenumber-js";
-import { createHash, randomBytes } from "node:crypto";
-import { prismaFor, type Db } from "./db";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { verify } from "hono/jwt";
+import { isSupportedCountry } from "libphonenumber-js";
+import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
+import { sendCode, verifyCode, requestPhoneCode, verifyPhoneCode } from "./otp";
 import { hashPassword, verifyPassword } from "./password";
+import { clientIp, limit } from "./ratelimit";
+import {
+  isSessionActive,
+  issueSession,
+  refreshSession,
+  revokeAllSessions,
+  revokeSession,
+  signJwt,
+  type ClientInfo,
+  type IssuedSession,
+} from "./sessions";
+import {
+  ALREADY_REGISTERED,
+  findByContact,
+  findOrCreateByPhone,
+  getById,
+  parseIdentifier,
+  parsePhone,
+  phoneRequired,
+  register,
+  setContact,
+  SIGNUP_CLOSED,
+  assertCountriesAllowed,
+  toView,
+  type UserWithProfiles,
+} from "./users";
+import { body, identifier, isString, length, matches, oneOf, password, sixDigits } from "./validate";
 
 // Same rules as backend/src/auth: 5 wrong passwords lock the account for
-// 15 minutes, access tokens live 15 minutes, sessions 30 days (staff 12 h).
+// 15 minutes; registration tickets live 15 minutes.
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MS = 15 * 60 * 1000;
-const ACCESS_TOKEN_SECONDS = 15 * 60;
-const USER_SESSION_MS = 30 * 24 * 3600 * 1000;
-const STAFF_SESSION_MS = 12 * 3600 * 1000;
+const TICKET_SECONDS = 15 * 60;
 const WRONG_CREDENTIALS = "Identifiants incorrects";
+export const REFRESH_COOKIE = "vz_refresh";
 
 export interface AuthVars {
   userId: string;
   sessionId: string;
 }
 
-type Contact = { kind: "email"; value: string } | { kind: "phone"; value: string };
+type App = { Bindings: Env; Variables: AuthVars };
 
-function parseContact(raw: string, defaultRegion: string): Contact {
-  const trimmed = raw.trim();
-  if (trimmed.includes("@")) {
-    const value = trimmed.toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(400, "Adresse e-mail invalide");
-    return { kind: "email", value };
-  }
-  try {
-    const phone = parsePhoneNumberWithError(trimmed, defaultRegion as CountryCode);
-    if (!phone.isValid()) throw new Error();
-    return { kind: "phone", value: phone.number };
-  } catch {
-    fail(400, "Numéro de téléphone invalide");
-  }
-}
+/** Kept for the probe's other modules. */
+export const userView = (env: Env, user: UserWithProfiles) => toView(env, user);
 
-const sha256 = (token: string) => createHash("sha256").update(token).digest("hex");
-
-// Compared against when the account does not exist, so a wrong identifier
-// takes as long as a wrong password.
-let decoyHash: Promise<string> | undefined;
-
-async function issueSession(
-  db: Db,
-  env: Env,
-  user: { id: string; role: string; tokenVersion: number },
-  client: { userAgent?: string; ip?: string },
-) {
-  const id = randomBytes(16).toString("hex");
-  const refreshToken = `${id}.${randomBytes(32).toString("base64url")}`;
-  const expiresAt = new Date(Date.now() + (user.role === "STAFF" ? STAFF_SESSION_MS : USER_SESSION_MS));
-  await db.session.create({
-    data: {
-      id,
-      userId: user.id,
-      tokenHash: sha256(refreshToken),
-      expiresAt,
-      userAgent: client.userAgent?.slice(0, 200),
-      ip: client.ip,
-    },
-  });
-  const now = Math.floor(Date.now() / 1000);
-  const accessToken = await sign(
-    { sub: user.id, ver: user.tokenVersion, sid: id, iat: now, exp: now + ACCESS_TOKEN_SECONDS },
-    env.JWT_SECRET,
-    "HS256",
-  );
-  return { accessToken, refreshToken, refreshExpiresAt: expiresAt };
-}
-
-export function userView(
-  env: Env,
-  user: {
-    id: string;
-    phone: string | null;
-    email: string | null;
-    firstName: string | null;
-    passwordHash: string | null;
-    country: string;
-    priorityRank: number;
-    locale: string;
-    role: string;
-    staffRole: string | null;
-    createdAt: Date;
-    profiles: { type: string; level: number }[];
-  },
-) {
-  return {
-    id: user.id,
-    phone: user.phone,
-    email: user.email,
-    firstName: user.firstName,
-    hasPassword: user.passwordHash !== null,
-    country: user.country,
-    priorityRank: user.priorityRank,
-    isFounder: user.priorityRank <= Number(env.FOUNDER_BADGE_LIMIT),
-    locale: user.locale,
-    isStaff: user.role === "STAFF" && user.staffRole !== null,
-    staffRole: user.role === "STAFF" ? user.staffRole : null,
-    createdAt: user.createdAt,
-    profiles: user.profiles.map((p) => ({ type: p.type, level: p.level })),
-  };
+function client(c: Context): ClientInfo {
+  return { userAgent: c.req.header("user-agent"), ip: clientIp(c.req.raw) };
 }
 
 /** Bearer access token, checked against the session row on every request. */
-export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: AuthVars }> = async (c, next) => {
+export const requireAuth: MiddlewareHandler<App> = async (c, next) => {
   const header = c.req.header("authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   let payload: { sub?: string; sid?: string; ver?: number; purpose?: string };
@@ -117,39 +67,139 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: AuthVars
   } catch {
     fail(401, "Unauthorized");
   }
+  // Registration tickets are signed with the same key but are not sessions.
   if (payload.purpose || !payload.sub || !payload.sid) fail(401, "Unauthorized");
-  const session = await prismaFor(c.env).session.findUnique({
-    where: { id: payload.sid },
-    select: { userId: true, revokedAt: true, expiresAt: true, user: { select: { tokenVersion: true } } },
-  });
-  const active =
-    !!session &&
-    session.userId === payload.sub &&
-    !session.revokedAt &&
-    session.expiresAt > new Date() &&
-    session.user.tokenVersion === (payload.ver ?? 0);
-  if (!active) fail(401, "Unauthorized");
+  if (!(await isSessionActive(prismaFor(c.env), payload.sid, payload.sub, payload.ver ?? 0))) {
+    fail(401, "Unauthorized");
+  }
   c.set("userId", payload.sub);
   c.set("sessionId", payload.sid);
   await next();
 };
 
-export const auth = new Hono<{ Bindings: Env; Variables: AuthVars }>();
+export const PHONE_REQUIRED = { code: "PHONE_REQUIRED", message: "Ajoute ton numéro de téléphone pour continuer" };
 
-auth.post("/login", async (c) => {
-  const body = await c.req.json<{ identifier?: string; password?: string }>().catch(() => ({}) as never);
-  if (typeof body.identifier !== "string" || typeof body.password !== "string") {
-    fail(400, "Identifiant et mot de passe requis");
-  }
-  const db = prismaFor(c.env);
-  const contact = parseContact(body.identifier, c.env.DEFAULT_REGION);
-  const user = await db.user.findUnique({
-    where: contact.kind === "email" ? { email: contact.value } : { phone: contact.value },
-    include: { profiles: true },
+/** After requireAuth on creator actions: a verified phone number first. */
+export const requirePhone: MiddlewareHandler<App> = async (c, next) => {
+  const user = await prismaFor(c.env).user.findUnique({
+    where: { id: c.var.userId },
+    select: { phoneVerifiedAt: true, profiles: { select: { type: true } } },
   });
+  if (user && phoneRequired(user)) fail(403, PHONE_REQUIRED.message, { code: PHONE_REQUIRED.code });
+  await next();
+};
+
+/**
+ * The web app sends X-Viewzo-Client: web. Its refresh token goes into an
+ * httpOnly cookie that page scripts can't read; the app gets it in the body.
+ */
+function sendSession<T extends IssuedSession>(c: Context, session: T, status: 200 | 201 = 200) {
+  if (c.req.header("x-viewzo-client") !== "web") return c.json(session, status);
+  setCookie(c, REFRESH_COOKIE, session.refreshToken, {
+    httpOnly: true,
+    secure: c.env.ENVIRONMENT !== "development",
+    sameSite: "Lax",
+    path: "/auth",
+    expires: session.refreshExpiresAt,
+  });
+  const { refreshToken: _hidden, ...rest } = session;
+  void _hidden;
+  return c.json(rest, status);
+}
+
+function clearSession(c: Context) {
+  deleteCookie(c, REFRESH_COOKIE, { path: "/auth" });
+}
+
+function refreshTokenFrom(c: Context, bodyToken?: string) {
+  return bodyToken || getCookie(c, REFRESH_COOKIE) || undefined;
+}
+
+async function session(c: Context<App>, user: UserWithProfiles) {
+  const issued = await issueSession(prismaFor(c.env), c.env, user, client(c));
+  return { ...issued, user: toView(c.env, user) };
+}
+
+interface RegisterTicket {
+  purpose: "register";
+  kind: "email" | "phone";
+  value: string;
+}
+
+async function readTicket(env: Env, token: string): Promise<RegisterTicket> {
+  try {
+    const ticket = (await verify(token, env.JWT_SECRET, "HS256")) as unknown as RegisterTicket;
+    if (ticket.purpose === "register") return ticket;
+  } catch {
+    // Expired or forged: same answer below.
+  }
+  fail(401, "Vérification expirée, recommence l’inscription");
+}
+
+// Compared against when the account does not exist, so a wrong identifier
+// takes as long as a wrong password.
+let decoyHash: Promise<string> | undefined;
+
+export const auth = new Hono<App>();
+
+// --- Sign-up: code to the email or phone, then the password. ---------------
+
+auth.post("/register/start", limit("SEND_CODE_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string }>(c, { identifier });
+  const db = prismaFor(c.env);
+  const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
+  if (await findByContact(db, id)) fail(409, ALREADY_REGISTERED);
+  // Before any code is sent; e-mail sign-ups are checked at the last step.
+  if (id.kind === "phone") await assertCountriesAllowed(db, id.country, SIGNUP_CLOSED);
+  await sendCode(c.env, id);
+  return c.json({ sentTo: id.value });
+});
+
+auth.post("/register/verify", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string; code: string }>(c, {
+    identifier,
+    code: sixDigits("Le code contient 6 chiffres"),
+  });
+  const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
+  await verifyCode(c.env, id, dto.code);
+  // A valid code proves the email or phone; the ticket carries that proof.
+  const ticket = await signJwt(c.env, { purpose: "register", kind: id.kind, value: id.value }, TICKET_SECONDS);
+  return c.json({ ticket });
+});
+
+auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ ticket: string; password: string; role: "CREATOR" | "ADVERTISER"; firstName?: string; country?: string }>(c, {
+    ticket: { rules: [isString] },
+    password: { rules: password },
+    role: { rules: [oneOf(["CREATOR", "ADVERTISER"])] },
+    firstName: { optional: true, rules: [isString, length(1, 40)] },
+    country: { optional: true, rules: [matches(/^[A-Z]{2}$/)] },
+  });
+  const ticket = await readTicket(c.env, dto.ticket);
+  const country = ticket.kind === "phone" ? parsePhone(ticket.value, c.env.DEFAULT_REGION).country : dto.country;
+  if (!country || !isSupportedCountry(country)) fail(400, "Choisis ton pays");
+  const user = await register(prismaFor(c.env), {
+    contact: { kind: ticket.kind, value: ticket.value },
+    country,
+    passwordHash: await hashPassword(dto.password),
+    role: dto.role,
+    firstName: dto.firstName,
+  });
+  return sendSession(c, { ...(await session(c, user)), isNew: true }, 201);
+});
+
+// --- Login with a password. -------------------------------------------------
+
+auth.post("/login", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string; password: string }>(c, {
+    identifier,
+    password: { rules: [isString, length(1, 128)] },
+  });
+  const db = prismaFor(c.env);
+  const user = await findByContact(db, parseIdentifier(dto.identifier, c.env.DEFAULT_REGION));
   if (!user) {
     decoyHash ??= hashPassword("decoy-password-1");
-    await verifyPassword(body.password, await decoyHash);
+    await verifyPassword(dto.password, await decoyHash);
     fail(401, WRONG_CREDENTIALS);
   }
   if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -159,7 +209,7 @@ auth.post("/login", async (c) => {
   if (!user.passwordHash) {
     fail(403, "Définis ton mot de passe pour te connecter", "PASSWORD_NOT_SET");
   }
-  if (!(await verifyPassword(body.password, user.passwordHash))) {
+  if (!(await verifyPassword(dto.password, user.passwordHash))) {
     // One UPDATE ... RETURNING: parallel attempts all count.
     const { failedLogins } = await db.user.update({
       where: { id: user.id },
@@ -177,9 +227,138 @@ auth.post("/login", async (c) => {
   if (user.failedLogins > 0 || user.lockedUntil) {
     await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
   }
-  const session = await issueSession(db, c.env, user, {
-    userAgent: c.req.header("user-agent"),
-    ip: c.req.header("cf-connecting-ip"),
+  return sendSession(c, await session(c, user));
+});
+
+// --- Sessions. -------------------------------------------------------------
+
+const refreshSpec = { refreshToken: { optional: true, rules: [isString, length(0, 200)] } };
+
+// Swaps the refresh token for new tokens; the old one stops working.
+auth.post("/refresh", limit("REFRESH_LIMIT"), async (c) => {
+  const dto = await body<{ refreshToken?: string }>(c, refreshSpec);
+  const token = refreshTokenFrom(c, dto.refreshToken);
+  if (!token) fail(401, "Reconnecte-toi");
+  const db = prismaFor(c.env);
+  try {
+    const { user, session: issued } = await refreshSession(db, c.env, token, client(c));
+    const full = await db.user.findUniqueOrThrow({ where: { id: user.id }, include: { profiles: true } });
+    return sendSession(c, { ...issued, user: toView(c.env, full) });
+  } catch (e) {
+    clearSession(c);
+    throw e;
+  }
+});
+
+// Ends this device's session on the server, not only in the browser.
+auth.post("/logout", async (c) => {
+  const dto = await body<{ refreshToken?: string }>(c, refreshSpec);
+  const token = refreshTokenFrom(c, dto.refreshToken);
+  if (token) await revokeSession(prismaFor(c.env), token);
+  clearSession(c);
+  return c.body(null, 204);
+});
+
+// --- Forgotten password. ------------------------------------------------------
+
+// Answers the same whether or not the account exists.
+auth.post("/password/forgot", limit("SEND_CODE_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string }>(c, { identifier });
+  const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
+  if (await findByContact(prismaFor(c.env), id)) await sendCode(c.env, id);
+  return c.json({ sentTo: id.value });
+});
+
+auth.post("/password/reset", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string; code: string; password: string }>(c, {
+    identifier,
+    code: sixDigits("Le code contient 6 chiffres"),
+    password: { rules: password },
   });
-  return c.json({ ...session, user: userView(c.env, user) });
+  const db = prismaFor(c.env);
+  const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
+  const user = await findByContact(db, id);
+  if (!user) fail(401, "Code expiré, demande un nouveau code");
+  await verifyCode(c.env, id, dto.code);
+  const updated = await db.user.update({
+    where: { id: user.id },
+    data: {
+      passwordHash: await hashPassword(dto.password),
+      // Logs out every other session.
+      tokenVersion: { increment: 1 },
+      failedLogins: 0,
+      lockedUntil: null,
+    },
+    include: { profiles: true },
+  });
+  await revokeAllSessions(db, user.id);
+  return sendSession(c, await session(c, updated));
+});
+
+// --- Adds the other way to sign in (email or phone) to the account. --------
+
+// A phone added later belongs to the account's country, which has to be
+// open. Checked before the SMS goes out.
+async function parseContact(c: Context<App>, raw: string) {
+  const db = prismaFor(c.env);
+  const user = await getById(db, c.var.userId);
+  const id = parseIdentifier(raw, user.country);
+  if (id.kind === "phone") {
+    const { country } = parsePhone(id.value, user.country);
+    if (country !== user.country) {
+      fail(400, "Ce numéro doit être du même pays que ton compte", {
+        code: "PHONE_COUNTRY_MISMATCH",
+        country: user.country,
+      });
+    }
+    await assertCountriesAllowed(db, country, SIGNUP_CLOSED);
+  }
+  return id;
+}
+
+auth.post("/contact/request", limit("SEND_CODE_LIMIT"), requireAuth, async (c) => {
+  const dto = await body<{ identifier: string }>(c, { identifier });
+  const id = await parseContact(c, dto.identifier);
+  const owner = await findByContact(prismaFor(c.env), id);
+  if (owner) {
+    fail(
+      409,
+      owner.id === c.var.userId
+        ? "Cet identifiant est déjà sur ton compte"
+        : "Cet identifiant est déjà utilisé par un autre compte",
+    );
+  }
+  await sendCode(c.env, id);
+  return c.json({ sentTo: id.value });
+});
+
+auth.post("/contact/verify", limit("CHECK_LIMIT"), requireAuth, async (c) => {
+  const dto = await body<{ identifier: string; code: string }>(c, {
+    identifier,
+    code: sixDigits("Le code contient 6 chiffres"),
+  });
+  const id = await parseContact(c, dto.identifier);
+  await verifyCode(c.env, id, dto.code);
+  return c.json(toView(c.env, await setContact(prismaFor(c.env), c.var.userId, id)));
+});
+
+// --- Code-only login, for accounts from before passwords. ------------------
+
+const phoneSpec = { phone: { rules: [isString, length(6, 20)] } };
+
+auth.post("/otp/request", limit("SEND_CODE_LIMIT"), async (c) => {
+  const dto = await body<{ phone: string }>(c, phoneSpec);
+  const { e164 } = parsePhone(dto.phone, c.env.DEFAULT_REGION);
+  await requestPhoneCode(c.env, e164);
+  return c.json({ phone: e164 });
+});
+
+auth.post("/otp/verify", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ phone: string; code: string }>(c, { ...phoneSpec, code: sixDigits() });
+  const { e164, country } = parsePhone(dto.phone, c.env.DEFAULT_REGION);
+  await verifyPhoneCode(c.env, e164, dto.code);
+  const { user, isNew } = await findOrCreateByPhone(prismaFor(c.env), e164, country);
+  // An account with a password signs in with it: a code alone is not enough.
+  if (user.passwordHash) fail(403, "Connecte-toi avec ton mot de passe", "PASSWORD_LOGIN_REQUIRED");
+  return sendSession(c, { ...(await session(c, user)), isNew });
 });
