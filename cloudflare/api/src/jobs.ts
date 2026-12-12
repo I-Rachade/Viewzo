@@ -1,4 +1,6 @@
 import type { Env } from "./env";
+import { purgeOrphanFiles } from "./campaign-files";
+import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { dbDate } from "./wallet";
 
 // Background work without a long-running process. The backend runs its jobs
@@ -25,8 +27,34 @@ export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
   return { sessionsDeleted: sessions.meta.changes, locksLifted: locks.meta.changes };
 }
 
+/**
+ * Every 10 minutes, as posts.scheduler.ts: proof reminders, view counts,
+ * closing campaigns that are over, orphan campaign files. One failing step
+ * does not stop the others.
+ */
+export async function runAllJobs(env: Env, now = new Date()) {
+  const steps: [string, () => Promise<unknown>][] = [
+    ["housekeeping", () => runJobs(env, now)],
+    ["reminders", () => sendReminders(env, now)],
+    ["captureReminders", () => sendCaptureReminders(env, now)],
+    ["views", () => fetchViews(env, now)],
+    ["closedCampaigns", () => closeDueCampaigns(env, now)],
+    ["orphanFiles", () => purgeOrphanFiles(env, now)],
+  ];
+  const out: Record<string, unknown> = {};
+  for (const [name, step] of steps) {
+    try {
+      out[name] = await step();
+    } catch (e) {
+      console.error(`job ${name} failed`, e);
+      out[name] = "failed";
+    }
+  }
+  return out;
+}
+
 export async function scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
   ctx.waitUntil(
-    runJobs(env, new Date(controller.scheduledTime)).then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))),
+    runAllJobs(env, new Date(controller.scheduledTime)).then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))),
   );
 }

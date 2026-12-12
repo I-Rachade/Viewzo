@@ -11,6 +11,7 @@ import { identity, staffIdentity } from "./identity";
 import type { Env } from "./env";
 import { proofFiles, proofs } from "./proofs";
 import { disputes, staffDisputes, staffPosts } from "./posts";
+import { report } from "./report";
 import { scheduled } from "./jobs";
 import { me } from "./me";
 import { modules, staffModules } from "./modules";
@@ -86,6 +87,7 @@ app.route("/files/proofs", proofFiles);
 app.route("/staff", staffPosts);
 app.route("/me/posts", disputes);
 app.route("/staff/disputes", staffDisputes);
+app.route("/", report);
 // Phase 1 measurements, only when the PROBE_TOKEN secret is set (beta).
 app.route("/_probe", probe);
 
