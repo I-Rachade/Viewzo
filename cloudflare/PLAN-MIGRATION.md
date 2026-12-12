@@ -70,3 +70,27 @@ Tout est vérifié par le CI de GitHub (workflow « Cloudflare probe »), dans l
 4. **Région des données** : D1 et R2 en Europe (recommandé, juridiction UE) ou ailleurs.
 5. **Fusion de la PR #35** dans `main` : elle n'ajoute que `cloudflare/` et un workflow de test, ne déploie rien et ne touche ni au backend ni à viewzo.app.
 6. **Branche par défaut du dépôt** : c'est `claude/project-thread-bou6pm`, alors que tout le travail est fusionné dans `main`. Passer `main` en branche par défaut éviterait des PR mal ciblées.
+
+## 7. Phase 1 : bêta isolée, mode d'emploi
+
+Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservations et Zedeka) est dans le document « Plan de migration de Viewzo vers Cloudflare ». Les décisions 1 à 4 sont prises : voie D1, bêta lancée, clés de test, juridiction UE.
+
+**Ce que tu fais une fois** (personne d'autre ne saisit ces valeurs) :
+
+1. Cloudflare : plan Workers Paid et limite de dépense.
+2. Un jeton API avec : Account › Workers Scripts (Edit), D1 (Edit), Workers R2 Storage (Edit), Account Settings (Read) ; Zone `viewzo.app` › Workers Routes (Edit), DNS (Edit).
+3. Secrets du dépôt GitHub : `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `VIEWZO_BETA_PROBE_TOKEN` (une longue chaîne au hasard, `openssl rand -hex 24`), et si possible `EULER_API_KEY`, `ZEDEKA_API_URL`, `ZEDEKA_WEBHOOK_SECRET`, `FLUTTERWAVE_WEBHOOK_HASH`.
+4. Lancer le workflow « Cloudflare beta » (Actions › Cloudflare beta › Run workflow). Il crée `viewzo-beta` (D1, UE) et `viewzo-beta-files` (R2, UE), déploie sur `api-beta.viewzo.app` et pose les secrets.
+
+**Les mesures** (`<jeton>` = `VIEWZO_BETA_PROBE_TOKEN`) :
+
+| Question | Comment |
+| --- | --- |
+| Latence depuis le Togo | ouvrir `https://api-beta.viewzo.app/_probe?token=<jeton>` sur un téléphone à Lomé, en 4G puis en Wi-Fi |
+| IP fixe pour CinetPay ? | `GET /_probe/egress` : 5 appels sortants et leurs adresses |
+| Fournisseurs joignables depuis un Worker | `GET /_probe/providers` |
+| Vrai live TikTok | pendant un live : `POST /_probe/live/<compte>`, puis `GET /_probe/live/<compte>` (étapes, commentaires reçus) |
+| Webhooks | URL de test chez le fournisseur : `https://api-beta.viewzo.app/_probe/webhooks/{fedapay,cinetpay,flutterwave,zedeka}`, puis `GET /_probe/webhooks` |
+| CPU de scrypt | `GET /_probe/scrypt`, puis le temps CPU dans les journaux du Worker `viewzo-api-beta` |
+
+**Retour arrière** : supprimer le Worker `viewzo-api-beta`, la base `viewzo-beta` et le bucket `viewzo-beta-files`. Rien d'autre n'est touché.

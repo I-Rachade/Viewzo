@@ -12,6 +12,8 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             JWT_SECRET: "test-secret-at-least-32-characters-long",
+            PROBE_TOKEN: "probe-token-for-tests",
+            ZEDEKA_WEBHOOK_SECRET: "zedeka-test-secret",
           },
         },
       }),
