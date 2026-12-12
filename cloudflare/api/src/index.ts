@@ -23,6 +23,7 @@ import { notifications } from "./notifications";
 import { campaignPay, payments, staffWallet, wallet } from "./wallet";
 import { campaigns, staffCampaigns } from "./campaigns";
 import { campaignFileOpen, campaignFileUpload } from "./campaign-files";
+import { creatorLive, sellerLive, staffLive } from "./live-routes";
 
 export { LiveReader } from "./live";
 
@@ -91,6 +92,9 @@ app.route("/staff/disputes", staffDisputes);
 app.route("/", report);
 app.route("/me/connections", connections);
 app.route("/connections", connectionCallbacks);
+app.route("/me/live", sellerLive);
+app.route("/me/live-tasks", creatorLive);
+app.route("/staff/live", staffLive);
 // Phase 1 measurements, only when the PROBE_TOKEN secret is set (beta).
 app.route("/_probe", probe);
 
