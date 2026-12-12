@@ -101,6 +101,9 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 - **Journal d'audit dans le même lot** que le changement qu'il décrit (`auditStatement` dans `src/audit.ts`).
 - **Listes** (`countries`, `staffCountries`…) : texte JSON dans D1, toujours renvoyées en liste par l'API ; les filtres « contient un de » passent par `json_each`.
 - **Mêmes réponses** que NestJS : codes HTTP, messages, forme des erreurs, messages de validation de class-validator.
-- Lots fusionnés : 1 connexion complète (PR 42), 2 pays, modules, équipe et journal (PR 43), 3 portefeuille, paiements, webhooks et notifications (PR 44), 4 comptes créateurs, compétences et identité.
+- Lots fusionnés : 1 connexion complète (PR 42), 2 pays, modules, équipe et journal (PR 43), 3 portefeuille, paiements, webhooks et notifications (PR 44), 4 comptes créateurs, compétences et identité (PR 45), 5a campagnes, tâches et fichiers de campagne sur R2.
 - **Chaîne compare-and-set** : `UPDATE … WHERE status = …` en tête de lot, puis chaque écriture dépendante avec `WHERE changes() = 1` ; un deuxième clic ou un webhook répété ne change rien. Les gains des publications, reprises et clôtures de campagnes viennent avec le lot campagnes.
+- **Décomptes D1** : `meta.changes` d'un `DELETE` compte aussi les lignes supprimées en cascade ; tester `=== 0`, pas `!== 1`.
+- **Plafond mensuel** des annonceurs non vérifiés : vérifié par l'`INSERT … SELECT … WHERE` lui-même, donc deux envois simultanés ne passent pas tous les deux.
+- **Risque connu** : les vidéos proches de 100 Mo touchent la limite de taille de requête des Workers (100 Mo sur le plan payant). À prévoir : envoi direct vers R2 par URL signée ou envoi en plusieurs morceaux, avant la bascule.
 - **Passerelles de paiement** (FedaPay, CinetPay, Flutterwave) copiées telles quelles du backend, avec une petite couche `nest-shim.ts`. La bêta tourne en `PAYMENT_MODE=local` : aucun argent réel.

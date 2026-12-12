@@ -1,0 +1,1021 @@
+import { Hono } from "hono";
+import { randomInt, randomUUID } from "node:crypto";
+import { auditStatement } from "./audit";
+import { requireAuth, requirePhone, type AuthVars } from "./auth";
+import { attachStatements, filesForCampaigns, type FileView } from "./campaign-files";
+import { dbDate, insertStatement, prismaFor, sqlValue, type Db } from "./db";
+import { MIN_PAID_VIEWS } from "./earnings";
+import type { Env } from "./env";
+import { fail } from "./errors";
+import type {
+  Campaign,
+  CampaignPackage,
+  CampaignStatus,
+  CampaignTask,
+  ContentType,
+  CreatorSkills,
+  Dispute,
+  PostProof,
+  SocialNetwork,
+} from "./generated/prisma/client";
+import { notify, notifyMany } from "./notifications";
+import {
+  CONTENT_TYPES,
+  creatorRatePer1000,
+  estimatedViews,
+  MIN_BUDGET,
+  platformOptions,
+  proposeAllocation,
+} from "./pricing";
+import { creatorProofView, disputeView } from "./proof-views";
+import { assertCountry, assertNotSelf, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
+import { assertCountriesAllowed, isUniqueViolation, jsonList } from "./users";
+import {
+  arrayMaxSize,
+  arrayMinSize,
+  body,
+  check,
+  problems,
+  each,
+  isArray,
+  isBoolean,
+  isEnum,
+  isInt,
+  isString,
+  isUrl,
+  isUuid,
+  matches,
+  max,
+  maxLength,
+  min,
+  minLength,
+  uuidParam,
+  withMessage,
+  type Rule,
+  type Spec,
+} from "./validate";
+
+// Campaigns of backend/src/campaigns. The PostgreSQL locks become guarded
+// statements in one D1 batch: the monthly cap of unverified advertisers is
+// checked by the INSERT or UPDATE itself, and every write that depends on it
+// only runs when that statement went through.
+
+const NETWORKS: SocialNetwork[] = [
+  "TIKTOK",
+  "INSTAGRAM",
+  "FACEBOOK",
+  "YOUTUBE",
+  "SNAPCHAT",
+  "X",
+  "LINKEDIN",
+  "THREADS",
+  "TELEGRAM",
+  "WHATSAPP_STATUS",
+];
+const PACKAGES: CampaignPackage[] = ["BASIC", "PRO", "PREMIUM", "ELITE"];
+const OBJECTIVES = ["AWARENESS", "SALES", "DOWNLOADS", "TRAFFIC"];
+const CONTENT_CASES = ["READY", "PARTIAL", "NONE"];
+const CONTENT_TYPE_LIST = Object.keys(CONTENT_TYPES) as ContentType[];
+const NO_ASSETS = ["CREATOR_VIDEOS", "STUDIO"];
+const CAMPAIGN_STATUSES: CampaignStatus[] = [
+  "DRAFT",
+  "PENDING_PAYMENT",
+  "PENDING_REVIEW",
+  "ACTIVE",
+  "PAUSED",
+  "REJECTED",
+  "COMPLETED",
+];
+
+// Level 1 advertisers: Basique only, at most this much per calendar month.
+const UNVERIFIED_MONTHLY_BUDGET = 100_000;
+const MONTHLY_CAP_MESSAGE = "Budget maximum de 100 000 FCFA par mois avant vérification";
+// The advertiser may still change or delete a campaign until it is paid.
+const EDITABLE: CampaignStatus[] = ["DRAFT", "PENDING_PAYMENT"];
+const EDITABLE_SQL = `"fundedAt" IS NULL AND "status" IN ('DRAFT','PENDING_PAYMENT')`;
+const LIST_FIELDS = ["countries", "cities", "assetUrls", "mandatoryElements", "forbiddenElements", "examples"] as const;
+
+type CampaignWithTasks = Campaign & { tasks: CampaignTask[] };
+type Lists = { [K in (typeof LIST_FIELDS)[number]]: string[] };
+
+/** The campaign with its JSON-text lists as lists. */
+const lists = (c: Campaign): Lists =>
+  Object.fromEntries(LIST_FIELDS.map((k) => [k, jsonList(c[k])])) as Lists;
+
+/** A JSON list contains one of these values: Prisma "hasSome" on D1. */
+const hasSome = (values: string[]) => ({ OR: values.map((v) => ({ countries: { contains: JSON.stringify(v) } })) });
+
+const monthStart = () => {
+  const start = new Date();
+  start.setUTCDate(1);
+  start.setUTCHours(0, 0, 0, 0);
+  return start;
+};
+
+/**
+ * SQL condition: the advertiser's campaigns this month (sent ones, not the
+ * one being changed) plus this budget stay within the cap.
+ */
+function underMonthlyCap(advertiserId: string, budget: number, except: string) {
+  return {
+    sql: `(SELECT COALESCE(SUM("budget"), 0) FROM "Campaign" WHERE "advertiserId" = ? AND "createdAt" >= ?
+             AND "status" NOT IN ('REJECTED','DRAFT') AND "id" <> ?) + ? <= ${UNVERIFIED_MONTHLY_BUDGET}`,
+    params: [advertiserId, dbDate(monthStart()), except, budget],
+  };
+}
+
+async function monthlyBudgetLeft(db: Db, advertiserId: string, budget: number, except?: string) {
+  const spent = await db.campaign.aggregate({
+    where: {
+      advertiserId,
+      createdAt: { gte: monthStart() },
+      status: { notIn: ["REJECTED", "DRAFT"] },
+      ...(except ? { id: { not: except } } : {}),
+    },
+    _sum: { budget: true },
+  });
+  return (spent._sum.budget ?? 0) + budget <= UNVERIFIED_MONTHLY_BUDGET;
+}
+
+// ---- Form -------------------------------------------------------------------
+
+interface PlatformDto {
+  network: SocialNetwork;
+  contentType: ContentType;
+  budget?: number;
+}
+
+interface CampaignDto {
+  title: string;
+  objective: string;
+  countries: string[];
+  cities?: string[];
+  startsAt: string;
+  endsAt: string;
+  package: CampaignPackage;
+  budget: number;
+  platforms: PlatformDto[];
+  draft?: boolean;
+  contentCase: string;
+  fileIds?: string[];
+  briefFileIds?: string[];
+  assetUrls?: string[];
+  noAssetsChoice?: string;
+  keyMessage: string;
+  callToAction?: string;
+  caption?: string;
+  sound?: string;
+  productDetails?: string;
+  shipsProduct?: boolean;
+  productPickup?: string;
+  faceRequired?: boolean;
+  language: string;
+  minDurationSec?: number;
+  maxDurationSec?: number;
+  tone?: string;
+  mandatoryElements?: string[];
+  forbiddenElements?: string[];
+  examples?: string[];
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+const isDateString: Rule = (v, f) =>
+  typeof v === "string" && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v)) ? null : `${f} must be a valid ISO 8601 date string`;
+
+const text = (maxLen: number) => ({ optional: true, rules: [isString, maxLength(maxLen)] });
+const textList = (size: number, len: number) => ({
+  optional: true,
+  rules: [isArray, arrayMaxSize(size), each(isString), each(maxLength(len))],
+});
+
+const PLATFORM_SPEC: Spec = {
+  network: { rules: [isEnum(NETWORKS)] },
+  contentType: { rules: [isEnum(CONTENT_TYPE_LIST)] },
+  // Advertiser's own split; the automatic proposal is used when left out.
+  budget: { optional: true, rules: [isInt, min(1)] },
+};
+
+const CAMPAIGN_SPEC: Spec = {
+  title: { rules: [isString, minLength(3), maxLength(80)] },
+  objective: { rules: [isEnum(OBJECTIVES)] },
+  countries: {
+    rules: [isArray, arrayMinSize(1), arrayMaxSize(30), withMessage(each(matches(/^[A-Z]{2}$/)), "Code pays invalide")],
+  },
+  cities: textList(50, 80),
+  startsAt: { rules: [isDateString] },
+  endsAt: { rules: [isDateString] },
+  package: { rules: [isEnum(PACKAGES)] },
+  budget: { rules: [isInt, min(1), max(1_000_000_000)] },
+  // In the order the advertiser added them.
+  platforms: { rules: [isArray, arrayMinSize(1)] },
+  // Saved without sending: the advertiser comes back to it later.
+  draft: { optional: true, rules: [isBoolean] },
+  // « Qu'apportes-tu pour le contenu ? »
+  contentCase: { rules: [isEnum(CONTENT_CASES)] },
+  // Files sent beforehand with POST /me/campaign-files.
+  fileIds: { optional: true, rules: [isArray, arrayMaxSize(20), each(isUuid)] },
+  // Voice or video brief, sent the same way.
+  briefFileIds: { optional: true, rules: [isArray, arrayMaxSize(2), each(isUuid)] },
+  // Extra links, a shared folder for instance.
+  assetUrls: { optional: true, rules: [isArray, arrayMaxSize(20), each(isUrl)] },
+  noAssetsChoice: { optional: true, rules: [isEnum(NO_ASSETS)] },
+  // The one thing people must remember.
+  keyMessage: { rules: [isString, minLength(3), maxLength(300)] },
+  callToAction: text(120),
+  // Text to put under the post.
+  caption: text(500),
+  // Sound or music to use, by name or link.
+  sound: text(200),
+  productDetails: text(500),
+  shipsProduct: { optional: true, rules: [isBoolean] },
+  productPickup: text(300),
+  faceRequired: { optional: true, rules: [isBoolean] },
+  language: { rules: [isString, minLength(2), maxLength(40)] },
+  minDurationSec: { optional: true, rules: [isInt, min(1), max(3600)] },
+  maxDurationSec: { optional: true, rules: [isInt, min(1), max(3600)] },
+  tone: text(100),
+  mandatoryElements: textList(20, 200),
+  forbiddenElements: textList(20, 200),
+  examples: { optional: true, rules: [isArray, arrayMaxSize(10), each(isUrl)] },
+};
+
+/** The campaign form, with the nested platforms checked one by one (ValidateNested). */
+function checkCampaign(input: unknown): CampaignDto {
+  const messages = problems(input, CAMPAIGN_SPEC);
+  const platforms = (input as { platforms?: unknown } | null)?.platforms;
+  if (Array.isArray(platforms)) {
+    platforms.forEach((item, i) => {
+      const nested =
+        item && typeof item === "object" && !Array.isArray(item)
+          ? problems(item, PLATFORM_SPEC)
+          : ["nested property platforms must be either object or array"];
+      messages.push(...nested.map((m) => `platforms.${i}.${m}`));
+    });
+  }
+  if (messages.length) fail(400, messages);
+  return input as CampaignDto;
+}
+
+function assertContent(dto: CampaignDto) {
+  const files = dto.fileIds?.length ?? 0;
+  const links = dto.assetUrls?.length ?? 0;
+  // Big videos may stay behind a link (a shared folder) until resumable
+  // uploads exist.
+  switch (dto.contentCase) {
+    case "READY":
+      if (!files && !links) fail(400, "Ajoute les fichiers à publier");
+      break;
+    case "PARTIAL":
+      if (!files && !links) fail(400, "Ajoute la matière que tu fournis : logo, photos, rushes");
+      break;
+    case "NONE":
+      if (!dto.noAssetsChoice) fail(400, "Choisis des vidéos des créateurs ou le Studio Viewzo");
+      if (files) fail(400, "Sans contenu fourni, ne joins pas de fichier");
+      break;
+  }
+  for (const p of dto.platforms) {
+    if (p.contentType === "PROVIDED_ASSETS" && dto.contentCase !== "READY") {
+      fail(400, "Publication des éléments fournis : il faut un contenu prêt");
+    }
+    if (p.contentType === "VIDEO_WITH_POSTERS" && dto.contentCase === "NONE") {
+      fail(400, "Ajoute les affiches à intégrer");
+    }
+    // WhatsApp Statut needs something ready to post.
+    if (p.network === "WHATSAPP_STATUS" && dto.contentCase !== "READY" && dto.noAssetsChoice !== "STUDIO") {
+      fail(400, "WhatsApp Statut exige un contenu prêt ou le Studio Viewzo");
+    }
+  }
+}
+
+function allocate(dto: CampaignDto) {
+  const custom = dto.platforms.map((p) => p.budget);
+  if (custom.every((b) => b === undefined)) {
+    return proposeAllocation(
+      dto.budget,
+      dto.platforms.map((p) => p.network),
+    ).map((a) => a.budget);
+  }
+  if (custom.some((b) => b === undefined)) fail(400, "Répartis le budget sur toutes les plateformes");
+  const sum = custom.reduce((a, b) => a! + b!, 0)!;
+  if (sum !== dto.budget) fail(400, "La répartition doit égaler le budget");
+  for (const p of dto.platforms) {
+    if (p.budget! < MIN_BUDGET[p.network]) fail(400, `Budget minimum pour ${p.network} : ${MIN_BUDGET[p.network]} FCFA`);
+  }
+  return custom as number[];
+}
+
+/** Checks the form and returns the campaign's fields and tasks. */
+async function validated(db: Db, level: number, dto: CampaignDto) {
+  const startsAt = new Date(dto.startsAt);
+  const endsAt = new Date(dto.endsAt);
+  if (endsAt <= startsAt) fail(400, "La fin doit être après le début");
+  if (dto.minDurationSec && dto.maxDurationSec && dto.minDurationSec > dto.maxDurationSec) {
+    fail(400, "Durée minimale supérieure à la maximale");
+  }
+  await assertCountriesAllowed(db, dto.countries);
+  const networks = dto.platforms.map((p) => p.network);
+  if (new Set(networks).size !== networks.length) fail(400, "Chaque plateforme une seule fois");
+  if (level < 2 && dto.package !== "BASIC") fail(403, "Vérifie ton compte pour accéder aux autres packages");
+  const { overLimit } = platformOptions(dto.package, dto.budget, networks);
+  if (overLimit.length) fail(400, `Budget ou package insuffisant pour : ${overLimit.join(", ")}`);
+  assertContent(dto);
+  const allocation = allocate(dto);
+  const none = dto.contentCase === "NONE";
+  const txt = (v?: string) => v?.trim() || null;
+  return {
+    fields: {
+      title: dto.title.trim(),
+      objective: dto.objective,
+      countries: [...new Set(dto.countries)],
+      cities: dto.cities ?? [],
+      startsAt,
+      endsAt,
+      package: dto.package,
+      budget: dto.budget,
+      contentCase: dto.contentCase,
+      assetUrls: none ? [] : (dto.assetUrls ?? []),
+      noAssetsChoice: none ? (dto.noAssetsChoice ?? null) : null,
+      keyMessage: dto.keyMessage.trim(),
+      callToAction: txt(dto.callToAction),
+      caption: txt(dto.caption),
+      sound: txt(dto.sound),
+      productDetails: txt(dto.productDetails),
+      shipsProduct: dto.shipsProduct ?? false,
+      productPickup: dto.shipsProduct ? (dto.productPickup ?? null) : null,
+      faceRequired: dto.faceRequired ?? false,
+      language: dto.language.trim(),
+      minDurationSec: dto.minDurationSec ?? null,
+      maxDurationSec: dto.maxDurationSec ?? null,
+      tone: dto.tone ?? null,
+      mandatoryElements: dto.mandatoryElements ?? [],
+      forbiddenElements: dto.forbiddenElements ?? [],
+      examples: dto.examples ?? [],
+    },
+    tasks: dto.platforms.map((p, position) => ({
+      network: p.network,
+      contentType: p.contentType,
+      budget: allocation[position],
+      position,
+      creatorRatePer1000: creatorRatePer1000(p.contentType),
+    })),
+  };
+}
+
+async function advertiserProfile(db: Db, advertiserId: string) {
+  const profile = await db.userProfile.findUnique({
+    where: { userId_type: { userId: advertiserId, type: "ADVERTISER" } },
+  });
+  if (!profile) fail(403, "Active d'abord le profil Annonceur");
+  return profile;
+}
+
+/** Why a guarded write on an unpaid campaign changed nothing. */
+async function explainNotEditable(db: Db, advertiserId: string, id: string, level: number, budget?: number) {
+  const campaign = await db.campaign.findUnique({ where: { id } });
+  if (!campaign || campaign.advertiserId !== advertiserId) fail(404, "Not Found");
+  if (campaign.fundedAt || !EDITABLE.includes(campaign.status)) {
+    fail(409, "Campagne déjà payée : elle ne peut plus être modifiée");
+  }
+  if (level < 2 && !(await monthlyBudgetLeft(db, advertiserId, budget ?? campaign.budget, id))) {
+    fail(403, MONTHLY_CAP_MESSAGE);
+  }
+  return campaign;
+}
+
+function taskStatements(env: Env, campaignId: string, tasks: Awaited<ReturnType<typeof validated>>["tasks"], guard: string, guardParams: unknown[]) {
+  return tasks.map((t) => insertStatement(env, "CampaignTask", { id: randomUUID(), campaignId, ...t }, guard, guardParams));
+}
+
+// ---- Views ------------------------------------------------------------------
+
+// The brief, as the advertiser wrote it and as creators read it.
+function brief(c: Campaign, files: FileView[]) {
+  const l = lists(c);
+  return {
+    contentCase: c.contentCase,
+    noAssetsChoice: c.noAssetsChoice,
+    keyMessage: c.keyMessage,
+    callToAction: c.callToAction,
+    caption: c.caption,
+    sound: c.sound,
+    productDetails: c.productDetails,
+    assetUrls: l.assetUrls,
+    files,
+    faceRequired: c.faceRequired,
+    language: c.language,
+    minDurationSec: c.minDurationSec,
+    maxDurationSec: c.maxDurationSec,
+    tone: c.tone,
+    mandatoryElements: l.mandatoryElements,
+    forbiddenElements: l.forbiddenElements,
+    examples: l.examples,
+  };
+}
+
+function toAdvertiserView(c: CampaignWithTasks, counts?: Map<string, number>, files: FileView[] = []) {
+  const l = lists(c);
+  return {
+    id: c.id,
+    code: c.code,
+    title: c.title,
+    objective: c.objective,
+    countries: l.countries,
+    cities: l.cities,
+    startsAt: c.startsAt,
+    endsAt: c.endsAt,
+    package: c.package,
+    budget: c.budget,
+    status: c.status,
+    statusReason: c.statusReason,
+    // Null until the budget is in escrow.
+    fundedAt: c.fundedAt,
+    spent: c.spent,
+    completedAt: c.completedAt,
+    refunded: c.refunded,
+    ...brief(c, files),
+    shipsProduct: c.shipsProduct,
+    productPickup: c.productPickup,
+    platforms: c.tasks.map((t) => ({
+      network: t.network,
+      contentType: t.contentType,
+      budget: t.budget,
+      estimatedViews: estimatedViews(t.budget, t.contentType),
+      creators: counts?.get(t.id) ?? 0,
+    })),
+    estimatedViews: c.tasks.reduce((sum, t) => sum + estimatedViews(t.budget, t.contentType), 0),
+    createdAt: c.createdAt,
+  };
+}
+
+// What a creator sees: the brief and their rate, never the advertiser's budget.
+function toTaskView(t: CampaignTask, c: Campaign, files: FileView[] = []) {
+  return {
+    id: t.id,
+    // True when the creator has no eligible account on the network yet.
+    locked: false,
+    network: t.network,
+    contentType: t.contentType,
+    creatorRatePer1000: t.creatorRatePer1000,
+    campaign: { title: c.title, hashtag: `#${c.code}`, endsAt: c.endsAt, ...brief(c, files) },
+  };
+}
+
+export function toAssignmentView(
+  env: Env,
+  a: {
+    id: string;
+    status: string;
+    postUrl: string | null;
+    acceptedAt: Date;
+    submittedAt: Date | null;
+    reviewStatus: string;
+    reviewReason: string | null;
+    validViews: number;
+    earned: number;
+  },
+  t: CampaignTask,
+  c: Campaign,
+  proofs: PostProof[] = [],
+  snapshots: { views: number; takenAt: Date }[] = [],
+  files: FileView[] = [],
+  dispute?: Dispute,
+) {
+  return {
+    id: a.id,
+    status: a.status,
+    postUrl: a.postUrl,
+    acceptedAt: a.acceptedAt,
+    submittedAt: a.submittedAt,
+    // The team's decision, with the reason shown to the creator.
+    reviewStatus: a.reviewStatus,
+    reviewReason: a.reviewReason,
+    validViews: a.validViews,
+    earned: a.earned,
+    // Paid from this many validated views.
+    minPaidViews: MIN_PAID_VIEWS,
+    dispute: disputeView(dispute),
+    ...creatorProofView(env, t.network, proofs, snapshots, a.submittedAt),
+    task: toTaskView(t, c, files),
+  };
+}
+
+async function assignmentCounts(db: Db, campaignIds: string[]) {
+  const rows = await db.taskAssignment.groupBy({
+    by: ["taskId"],
+    where: { task: { campaignId: { in: campaignIds } } },
+    _count: true,
+  });
+  const tasks = await db.campaignTask.findMany({
+    where: { id: { in: rows.map((r) => r.taskId) } },
+    select: { id: true, campaignId: true },
+  });
+  const byTask = new Map(rows.map((r) => [r.taskId, r._count]));
+  const counts = new Map<string, Map<string, number>>();
+  for (const t of tasks) {
+    const m = counts.get(t.campaignId) ?? new Map<string, number>();
+    m.set(t.id, byTask.get(t.id) ?? 0);
+    counts.set(t.campaignId, m);
+  }
+  return counts;
+}
+
+async function getOwn(env: Env, advertiserId: string, id: string) {
+  const db = prismaFor(env);
+  const campaign = await db.campaign.findUnique({
+    where: { id },
+    include: { tasks: { orderBy: { position: "asc" } } },
+  });
+  if (!campaign || campaign.advertiserId !== advertiserId) fail(404, "Not Found");
+  const [counts, files] = await Promise.all([assignmentCounts(db, [id]), filesForCampaigns(env, db, [id])]);
+  return toAdvertiserView(campaign, counts.get(id), files.get(id));
+}
+
+// ---- Creators ---------------------------------------------------------------
+
+interface CreatorContext {
+  country: string;
+  level: number;
+  skills: CreatorSkills;
+  taskTypes: string[];
+  specialties: string[];
+  networks: SocialNetwork[];
+}
+
+async function creatorContext(db: Db, creatorId: string): Promise<CreatorContext | null> {
+  const user = await db.user.findUnique({
+    where: { id: creatorId },
+    include: { profiles: true, skills: true, accounts: { where: { status: "ELIGIBLE" } } },
+  });
+  const creator = user?.profiles.find((p) => p.type === "CREATOR");
+  if (!user || !creator || !user.skills) return null;
+  return {
+    country: user.country,
+    level: creator.level,
+    skills: user.skills,
+    taskTypes: jsonList(user.skills.taskTypes),
+    specialties: jsonList(user.skills.specialties),
+    networks: user.accounts.map((a) => a.network),
+  };
+}
+
+function canTake(ctx: CreatorContext, campaign: Campaign, task: CampaignTask) {
+  const rule = CONTENT_TYPES[task.contentType];
+  if (rule.specialties === null) {
+    if (!ctx.taskTypes.includes("POST_PROVIDED_VISUAL") && !ctx.taskTypes.includes("POST_PROVIDED_VIDEO")) return false;
+  } else {
+    // Unverified creators only post provided posters and videos.
+    if (ctx.level < 2) return false;
+    if (!ctx.taskTypes.includes("CREATE_ORIGINAL_VIDEO")) return false;
+    if (rule.specialties.length && !rule.specialties.some((s) => ctx.specialties.includes(s))) return false;
+  }
+  if (ctx.level < 2 && campaign.package !== "BASIC") return false;
+  const needsFace = campaign.faceRequired || task.contentType === "FACECAM";
+  return !needsFace || ctx.skills.showsFace;
+}
+
+/** Tells creators who can take a task of a campaign that just opened. */
+async function notifyNewTasks(env: Env, campaign: CampaignWithTasks) {
+  const db = prismaFor(env);
+  const candidates = await db.user.findMany({
+    where: {
+      id: { not: campaign.advertiserId },
+      country: { in: lists(campaign).countries },
+      accounts: { some: { status: "ELIGIBLE", network: { in: campaign.tasks.map((t) => t.network) } } },
+      skills: { isNot: null },
+    },
+    select: { id: true },
+    take: 2000,
+  });
+  const ids: string[] = [];
+  for (const { id } of candidates) {
+    const ctx = await creatorContext(db, id);
+    if (ctx && campaign.tasks.some((t) => ctx.networks.includes(t.network) && canTake(ctx, campaign, t))) ids.push(id);
+  }
+  await notifyMany(env, ids, {
+    type: "NEW_TASK",
+    title: `Nouvelle campagne : ${campaign.title}`,
+    body: "Une tâche correspond à ton profil. Accepte-la avant les autres.",
+    link: "/taches",
+  });
+}
+
+// ---- Routes: advertisers and creators (mounted on /) -----------------------
+
+export const campaigns = new Hono<{ Bindings: Env; Variables: AuthVars }>();
+
+// Live platform picker: what is greyed out and why, minimum budget, views.
+campaigns.get("/campaigns/quote", requireAuth, (c) => {
+  const q = c.req.query();
+  const query = {
+    ...q,
+    budget: q.budget === undefined ? undefined : Number(q.budget),
+    platforms: q.platforms === undefined ? undefined : q.platforms.split(",").filter(Boolean),
+  };
+  const dto = check<{ package: CampaignPackage; budget: number; platforms?: SocialNetwork[] }>(query, {
+    package: { rules: [isEnum(PACKAGES)] },
+    budget: { rules: [isInt, min(0)] },
+    platforms: { optional: true, rules: [isArray, each(isEnum(NETWORKS))] },
+  });
+  const platforms = dto.platforms ?? [];
+  const result = platformOptions(dto.package, dto.budget, platforms);
+  const usable = platforms.filter((n) => !result.overLimit.includes(n));
+  const open = usable.length && dto.budget >= result.minBudget;
+  return c.json({
+    ...result,
+    allocation: open ? proposeAllocation(dto.budget, usable) : [],
+    estimatedViews: open ? estimatedViews(dto.budget, "PROVIDED_ASSETS") : 0,
+  });
+});
+
+campaigns.post("/campaigns", requireAuth, async (c) => {
+  const dto = checkCampaign(await c.req.json().catch(() => ({})));
+  const env = c.env;
+  const db = prismaFor(env);
+  const advertiserId = c.var.userId;
+  const profile = await advertiserProfile(db, advertiserId);
+  const { fields, tasks } = await validated(db, profile.level, dto);
+  const draft = dto.draft === true;
+  const id = randomUUID();
+  const exists = { sql: `EXISTS (SELECT 1 FROM "Campaign" WHERE "id" = ?)`, params: [id] };
+  const files = await attachStatements(env, db, advertiserId, id, dto.fileIds ?? [], dto.briefFileIds ?? [], exists);
+  // The monthly cap is checked by the INSERT itself, so parallel requests
+  // can't both fit under it. Drafts count once they are sent.
+  const cap = profile.level < 2 && !draft ? underMonthlyCap(advertiserId, dto.budget, id) : null;
+  const now = new Date();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const [inserted] = await env.DB.batch([
+        insertStatement(
+          env,
+          "Campaign",
+          {
+            id,
+            advertiserId,
+            code: `VZ${randomInt(1000, 1_000_000)}`,
+            ...fields,
+            status: draft ? "DRAFT" : "PENDING_PAYMENT",
+            spent: 0,
+            refunded: 0,
+            createdAt: now,
+            updatedAt: now,
+          },
+          cap?.sql,
+          cap?.params,
+        ),
+        ...taskStatements(env, id, tasks, exists.sql, exists.params),
+        // File links only change if the campaign was saved.
+        ...files,
+      ]);
+      if (inserted.meta.changes !== 1) fail(403, MONTHLY_CAP_MESSAGE);
+      break;
+    } catch (e) {
+      // Another campaign drew the same code: draw again.
+      if (isUniqueViolation(e) || /UNIQUE constraint failed: Campaign\.code/.test(String(e))) {
+        if (attempt < 5) continue;
+      }
+      throw e;
+    }
+  }
+  return c.json(await getOwn(env, advertiserId, id), 201);
+});
+
+/** Replaces a campaign that is not paid yet, files and platforms included. */
+campaigns.put("/campaigns/:id", requireAuth, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = checkCampaign(await c.req.json().catch(() => ({})));
+  const env = c.env;
+  const db = prismaFor(env);
+  const advertiserId = c.var.userId;
+  const profile = await advertiserProfile(db, advertiserId);
+  const { fields, tasks } = await validated(db, profile.level, dto);
+  const current = await explainNotEditable(db, advertiserId, id, 2);
+  const now = new Date();
+  const stamp = dbDate(now);
+  const mine = { sql: `EXISTS (SELECT 1 FROM "Campaign" WHERE "id" = ? AND "updatedAt" = ?)`, params: [id, stamp] };
+  const files = await attachStatements(env, db, advertiserId, id, dto.fileIds ?? [], dto.briefFileIds ?? [], mine);
+  // The update is a compare-and-set on "still editable" (and the monthly cap
+  // when the campaign was sent); the rest only follows if it went through,
+  // recognised by the updatedAt it wrote.
+  const cap =
+    profile.level < 2 && current.status !== "DRAFT"
+      ? underMonthlyCap(advertiserId, dto.budget, id)
+      : { sql: "1 = 1", params: [] as unknown[] };
+  const setCols = { ...fields, updatedAt: now };
+  const cols = Object.keys(setCols);
+  const [updated] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE "Campaign" SET ${cols.map((k) => `"${k}" = ?`).join(", ")}
+       WHERE "id" = ? AND "advertiserId" = ? AND ${EDITABLE_SQL} AND ${cap.sql}`,
+    ).bind(...cols.map((k) => sqlValue(setCols[k as keyof typeof setCols])), id, advertiserId, ...cap.params),
+    env.DB.prepare(`DELETE FROM "CampaignTask" WHERE "campaignId" = ? AND ${mine.sql}`).bind(id, ...mine.params),
+    ...taskStatements(env, id, tasks, mine.sql, mine.params),
+    ...files,
+  ]);
+  if (updated.meta.changes !== 1) await explainNotEditable(db, advertiserId, id, profile.level, dto.budget);
+  return c.json(await getOwn(env, advertiserId, id));
+});
+
+/** Deletes a campaign that is not paid yet; its files are cleaned later. */
+campaigns.delete("/campaigns/:id", requireAuth, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const db = prismaFor(c.env);
+  const r = await c.env.DB.prepare(`DELETE FROM "Campaign" WHERE "id" = ? AND "advertiserId" = ? AND ${EDITABLE_SQL}`)
+    .bind(id, c.var.userId)
+    .run();
+  // D1 counts the cascaded rows (tasks) in changes too.
+  if (r.meta.changes === 0) await explainNotEditable(db, c.var.userId, id, 2);
+  return c.body(null, 204);
+});
+
+/** Sends a draft: it then waits for the payment. */
+campaigns.post("/campaigns/:id/send", requireAuth, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const env = c.env;
+  const db = prismaFor(env);
+  const advertiserId = c.var.userId;
+  const profile = await advertiserProfile(db, advertiserId);
+  const campaign = await explainNotEditable(db, advertiserId, id, 2);
+  if (campaign.status !== "DRAFT") fail(409, "Campagne déjà envoyée");
+  if (campaign.endsAt <= new Date()) fail(400, "La date de fin est passée");
+  const cap = profile.level < 2 ? underMonthlyCap(advertiserId, campaign.budget, id) : { sql: "1 = 1", params: [] };
+  const r = await env.DB.prepare(
+    `UPDATE "Campaign" SET "status" = 'PENDING_PAYMENT', "updatedAt" = ?
+     WHERE "id" = ? AND "status" = 'DRAFT' AND "fundedAt" IS NULL AND ${cap.sql}`,
+  )
+    .bind(dbDate(new Date()), id, ...cap.params)
+    .run();
+  if (r.meta.changes !== 1) {
+    const now = await explainNotEditable(db, advertiserId, id, profile.level);
+    if (now.status !== "DRAFT") fail(409, "Campagne déjà envoyée");
+  }
+  return c.json(await getOwn(env, advertiserId, id));
+});
+
+/** Stops new creators from taking the tasks, or opens them again. */
+for (const [path, paused] of [
+  ["pause", true],
+  ["resume", false],
+] as const) {
+  campaigns.post(`/campaigns/:id/${path}`, requireAuth, async (c) => {
+    const id = uuidParam(c.req.param("id"));
+    const env = c.env;
+    const advertiserId = c.var.userId;
+    const [from, to] = paused ? ["ACTIVE", "PAUSED"] : ["PAUSED", "ACTIVE"];
+    const campaign = await prismaFor(env).campaign.findUnique({ where: { id } });
+    if (!campaign || campaign.advertiserId !== advertiserId) fail(404, "Not Found");
+    const refuse = () =>
+      fail(409, paused ? "Seule une campagne en cours peut être mise en pause" : "Cette campagne n'est pas en pause");
+    if (campaign.status !== from) refuse();
+    if (!paused && campaign.endsAt <= new Date()) fail(400, "La date de fin est passée");
+    const now = dbDate(new Date());
+    const [claimed] = await env.DB.batch([
+      env.DB.prepare(`UPDATE "Campaign" SET "status" = ?, "updatedAt" = ? WHERE "id" = ? AND "status" = ?`).bind(
+        to,
+        now,
+        id,
+        from,
+      ),
+      auditStatement(
+        env,
+        {
+          actor: null,
+          action: paused ? "campaign.pause" : "campaign.resume",
+          entity: "Campaign",
+          entityId: id,
+          before: { status: from },
+          after: { status: to, by: advertiserId },
+        },
+        { onlyIfChanged: true },
+      ),
+    ]);
+    if (claimed.meta.changes !== 1) refuse();
+    return c.json(await getOwn(env, advertiserId, id));
+  });
+}
+
+campaigns.get("/me/campaigns", requireAuth, async (c) => {
+  const env = c.env;
+  const db = prismaFor(env);
+  const rows = await db.campaign.findMany({
+    where: { advertiserId: c.var.userId },
+    orderBy: { createdAt: "desc" },
+    include: { tasks: { orderBy: { position: "asc" } } },
+  });
+  const ids = rows.map((r) => r.id);
+  const [counts, files] = await Promise.all([assignmentCounts(db, ids), filesForCampaigns(env, db, ids)]);
+  return c.json(rows.map((r) => toAdvertiserView(r, counts.get(r.id), files.get(r.id))));
+});
+
+campaigns.get("/me/campaigns/:id", requireAuth, async (c) =>
+  c.json(await getOwn(c.env, c.var.userId, uuidParam(c.req.param("id")))),
+);
+
+// Tasks for the right country, skills and level, never the creator's own
+// campaigns. The creator can take them with an eligible account on the
+// network; the others come last, locked, to show which account to add.
+campaigns.get("/me/tasks", requireAuth, async (c) => {
+  const env = c.env;
+  const db = prismaFor(env);
+  const creatorId = c.var.userId;
+  const ctx = await creatorContext(db, creatorId);
+  if (!ctx) return c.json([]);
+  const now = new Date();
+  const tasks = await db.campaignTask.findMany({
+    where: {
+      assignments: { none: { creatorId } },
+      campaign: {
+        status: "ACTIVE",
+        fundedAt: { not: null },
+        startsAt: { lte: now },
+        endsAt: { gt: now },
+        countries: { contains: JSON.stringify(ctx.country) },
+        advertiserId: { not: creatorId },
+      },
+    },
+    include: { campaign: true },
+    orderBy: { creatorRatePer1000: "desc" },
+    take: 200,
+  });
+  const open = tasks.filter((t) => canTake(ctx, t.campaign, t));
+  const files = await filesForCampaigns(env, db, [...new Set(open.map((t) => t.campaignId))]);
+  const view = (t: (typeof open)[number]) => toTaskView(t, t.campaign, files.get(t.campaignId));
+  const unlocked = (t: CampaignTask) => ctx.networks.includes(t.network);
+  return c.json([
+    ...open.filter(unlocked).map(view),
+    ...open.filter((t) => !unlocked(t)).map((t) => ({ ...view(t), locked: true })),
+  ]);
+});
+
+campaigns.post("/tasks/:id/accept", requireAuth, requirePhone, async (c) => {
+  const taskId = uuidParam(c.req.param("id"));
+  const env = c.env;
+  const db = prismaFor(env);
+  const creatorId = c.var.userId;
+  const task = await db.campaignTask.findUnique({ where: { id: taskId }, include: { campaign: true } });
+  if (!task) fail(404, "Not Found");
+  const ctx = await creatorContext(db, creatorId);
+  const now = new Date();
+  if (task.campaign.advertiserId === creatorId) {
+    fail(403, "Tu ne peux pas accepter les tâches de tes propres campagnes");
+  }
+  if (
+    !ctx ||
+    task.campaign.status !== "ACTIVE" ||
+    !task.campaign.fundedAt ||
+    task.campaign.startsAt > now ||
+    task.campaign.endsAt <= now ||
+    !ctx.networks.includes(task.network) ||
+    !lists(task.campaign).countries.includes(ctx.country) ||
+    !canTake(ctx, task.campaign, task)
+  ) {
+    fail(403, "Cette tâche n'est pas disponible pour toi");
+  }
+  try {
+    const assignment = await db.taskAssignment.create({ data: { taskId, creatorId } });
+    const files = await filesForCampaigns(env, db, [task.campaignId]);
+    return c.json(toAssignmentView(env, assignment, task, task.campaign, [], [], files.get(task.campaignId)), 201);
+  } catch (e) {
+    if (isUniqueViolation(e)) fail(409, "Tâche déjà acceptée");
+    throw e;
+  }
+});
+
+campaigns.get("/me/assignments", requireAuth, async (c) => {
+  const env = c.env;
+  const db = prismaFor(env);
+  const assignments = await db.taskAssignment.findMany({
+    where: { creatorId: c.var.userId },
+    orderBy: { acceptedAt: "desc" },
+    include: {
+      task: { include: { campaign: true } },
+      proofs: { orderBy: { uploadedAt: "asc" } },
+      snapshots: { select: { views: true, takenAt: true } },
+      disputes: { orderBy: { createdAt: "desc" }, take: 1 },
+    },
+  });
+  const files = await filesForCampaigns(env, db, [...new Set(assignments.map((a) => a.task.campaignId))]);
+  return c.json(
+    assignments.map((a) =>
+      toAssignmentView(env, a, a.task, a.task.campaign, a.proofs, a.snapshots, files.get(a.task.campaignId), a.disputes[0]),
+    ),
+  );
+});
+
+// ---- Back-office (mounted on /staff/campaigns) -------------------------------
+
+// Moderation: checks the brief and the provided assets before anything is posted.
+export const staffCampaigns = new Hono<{ Bindings: Env; Variables: StaffVars }>();
+staffCampaigns.use("*", requireAuth);
+
+staffCampaigns.get("/", requireStaff(), async (c) => {
+  const raw = c.req.query("status");
+  if (raw !== undefined && !CAMPAIGN_STATUSES.includes(raw as CampaignStatus)) {
+    fail(400, "Validation failed (enum string is expected)");
+  }
+  const status = (raw as CampaignStatus | undefined) ?? "PENDING_REVIEW";
+  const env = c.env;
+  const db = prismaFor(env);
+  const scope = countryScope(c.var.staff);
+  const rows = await db.campaign.findMany({
+    where: { status, ...(scope ? hasSome(scope) : {}) },
+    orderBy: { createdAt: "asc" },
+    include: {
+      tasks: { orderBy: { position: "asc" } },
+      advertiser: { select: { phone: true, email: true, country: true } },
+    },
+    take: 100,
+  });
+  const files = await filesForCampaigns(env, db, rows.map((r) => r.id));
+  return c.json(
+    rows.map((r) => ({
+      // The moderator checks the files and the brief before anything is posted.
+      ...toAdvertiserView(r, undefined, files.get(r.id)),
+      advertiserId: r.advertiserId,
+      advertiser: r.advertiser,
+    })),
+  );
+});
+
+staffCampaigns.post("/:id/review", requireStaff(MODERATION), async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const raw = (await c.req.raw.clone().json().catch(() => ({}))) as { status?: string };
+  const rejecting = raw.status === "REJECTED";
+  const dto = await body<{ status: "ACTIVE" | "REJECTED"; reason?: string }>(c, {
+    status: { rules: [isEnum(["ACTIVE", "REJECTED"])] },
+    // Shown to the advertiser when the campaign is rejected.
+    reason: { optional: !rejecting, rules: rejecting ? [isString, maxLength(500)] : [] },
+  });
+  return c.json(await reviewCampaign(c.env, c.var.staff, id, dto.status, dto.reason));
+});
+
+async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "ACTIVE" | "REJECTED", reasonInput?: string) {
+  const db = prismaFor(env);
+  const campaign = await db.campaign.findUnique({ where: { id } });
+  if (!campaign) fail(404, "Not Found");
+  assertCountry(actor, lists(campaign).countries);
+  assertNotSelf(actor, campaign.advertiserId);
+  if (campaign.status !== "PENDING_REVIEW") fail(409, "Campagne déjà traitée");
+  const reason = typeof reasonInput === "string" ? reasonInput.trim() || null : null;
+  const now = dbDate(new Date());
+  // Only one decision wins, even on a double click or two moderators. The
+  // writes after it run only if this batch made the decision (its updatedAt).
+  const mine = { sql: `EXISTS (SELECT 1 FROM "Campaign" WHERE "id" = ? AND "status" = ? AND "updatedAt" = ?)`, params: [id, status, now] };
+  // A refused campaign gives its escrow back to the advertiser.
+  const refunded = status === "REJECTED" && campaign.fundedAt ? Math.max(0, campaign.budget - campaign.spent) : 0;
+  const statements = [
+    env.DB.prepare(
+      `UPDATE "Campaign" SET "status" = ?, "statusReason" = ?, "updatedAt" = ? WHERE "id" = ? AND "status" = 'PENDING_REVIEW'`,
+    ).bind(status, reason, now, id),
+    // Right after the decision, so it is written only if this batch made it.
+    auditStatement(
+      env,
+      {
+        actor,
+        action: status === "ACTIVE" ? "CAMPAIGN_APPROVE" : "CAMPAIGN_REJECT",
+        entity: "Campaign",
+        entityId: id,
+        before: { status: campaign.status },
+        after: { status, refunded },
+        reason,
+      },
+      { onlyIfChanged: true },
+    ),
+    insertStatement(
+      env,
+      "CampaignReview",
+      { id: randomUUID(), campaignId: id, reviewerId: actor.userId, status, reason, createdAt: now },
+      mine.sql,
+      mine.params,
+    ),
+  ];
+  if (status === "REJECTED") {
+    // What is left in escrow goes back: the refund row first (it reads the
+    // amount), then the campaign marked spent.
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","campaignId","note","createdAt","updatedAt")
+         SELECT ?, "advertiserId", 'REFUND', "budget" - "spent", 'XOF', 'COMPLETED', ?, 0, "id", ?, ?, ?
+         FROM "Campaign" WHERE "id" = ? AND "fundedAt" IS NOT NULL AND "budget" - "spent" > 0 AND ${mine.sql}`,
+      ).bind(randomUUID(), now, `Remboursement #${campaign.code}`, now, now, id, ...mine.params),
+      env.DB.prepare(
+        `UPDATE "Campaign" SET "spent" = "budget" WHERE "id" = ? AND "fundedAt" IS NOT NULL AND ${mine.sql}`,
+      ).bind(id, ...mine.params),
+    );
+  }
+  const [claimed] = await env.DB.batch(statements);
+  if (claimed.meta.changes !== 1) fail(409, "Campagne déjà traitée");
+  const updated = await db.campaign.findUniqueOrThrow({ where: { id }, include: { tasks: { orderBy: { position: "asc" } } } });
+  await notify(env, campaign.advertiserId, {
+    type: "CAMPAIGN_REVIEWED",
+    title: status === "ACTIVE" ? `Campagne validée · #${campaign.code}` : `Campagne refusée · #${campaign.code}`,
+    body:
+      status === "ACTIVE"
+        ? updated.fundedAt
+          ? "Les créateurs voient maintenant tes tâches."
+          : "Paie la campagne pour que les créateurs la voient."
+        : (reason ?? "Le budget en séquestre revient sur ton solde."),
+    link: `/campaigns/${campaign.id}`,
+  });
+  if (status === "ACTIVE" && updated.fundedAt) await notifyNewTasks(env, updated);
+  return toAdvertiserView(updated);
+}
