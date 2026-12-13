@@ -1,5 +1,5 @@
 // The web app (frontend/web) on Workers with OpenNext. Built by build.sh
-// in .build/, where this file is copied; deployed only to the isolated beta.
+// in .build/, where this file is copied; deployed to the beta, and with --env production to viewzo.app.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "viewzo-web-beta",
@@ -9,5 +9,17 @@
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "workers_dev": false,
   "routes": [{ "pattern": "beta.viewzo.app", "custom_domain": true }],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "env": {
+    // Phase 5, the switch: viewzo.app on Workers, built against
+    // https://api.viewzo.app (.github/workflows/cloudflare-production.yml).
+    "production": {
+      "name": "viewzo-web",
+      "workers_dev": false,
+      "routes": [
+        { "pattern": "viewzo.app", "custom_domain": true },
+        { "pattern": "www.viewzo.app", "custom_domain": true }
+      ]
+    }
+  }
 }

@@ -66,7 +66,18 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
+      # After the switch to Cloudflare (phase 5 of cloudflare/PLAN-MIGRATION.md)
+      # the server only stays as a fallback with its API stopped: a deploy
+      # would start it again, next to the Worker.
+      - name: Server still in use?
+        id: gate
+        run: |
+          if [ -f deploy/SERVER_RETIRED ]; then
+            echo "::notice::viewzo.app runs on Cloudflare (deploy/SERVER_RETIRED): nothing deployed to the server."
+            echo "retired=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Set up SSH
+        if: steps.gate.outputs.retired != 'true'
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
@@ -81,10 +92,12 @@ jobs:
             ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
           fi
       - name: Copy stack files
+        if: steps.gate.outputs.retired != 'true'
         run: |
           scp deploy/docker-compose.yml deploy/Caddyfile \
             "deploy@${{ vars.DEPLOY_HOST }}:/opt/viewzo/"
       - name: Pull and restart
+        if: steps.gate.outputs.retired != 'true'
         # The pulled images are also tagged latest on the server, so a manual
         # `docker compose up -d` without IMAGE_TAG starts this version too.
         env:

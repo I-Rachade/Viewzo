@@ -16,6 +16,8 @@
 # Timings go to build/import/timings.txt.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The beta by default; the production switch sets D1_NAME=viewzo D1_ENV=production.
+export D1_NAME=${D1_NAME:-viewzo-beta} D1_ENV=${D1_ENV:-beta}
 
 dump=$(realpath "$1")
 remote=${2:-}
@@ -84,7 +86,7 @@ quiet() {
     return 1
   fi
 }
-d1local() { quiet npx wrangler d1 execute viewzo-beta --env beta --local --persist-to "$out/state" "$@"; }
+d1local() { quiet npx wrangler d1 execute "$D1_NAME" --env "$D1_ENV" --local --persist-to "$out/state" "$@"; }
 d1local --file migrations/0001_init.sql
 d1local --file "$out/load.sql"
 # Twice: the second run empties a filled database, as on the beta.
@@ -94,9 +96,9 @@ node scripts/verify-beta.mjs "$out" --local
 step "local check"
 
 if [ "$remote" = "--remote" ]; then
-  quiet npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file "$out/load.sql"
+  quiet npx wrangler d1 execute "$D1_NAME" --env "$D1_ENV" --remote --yes --file "$out/load.sql"
   step "beta D1 import (remote)"
   node scripts/verify-beta.mjs "$out" --remote
   step "beta check"
-  npx wrangler d1 info viewzo-beta --env beta | tee -a "$out/timings.txt"
+  npx wrangler d1 info "$D1_NAME" --env "$D1_ENV" | tee -a "$out/timings.txt"
 fi
