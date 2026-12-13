@@ -116,7 +116,9 @@ function Welcome() {
     run(async () => {
       const res = await authApi.registerStart(phone);
       resend.markSent();
-      setSentTo(res.sentTo);
+      setSentTo(
+        res.sentTo.startsWith("+") ? showNumber(res.sentTo) : res.sentTo,
+      );
       setCode("");
       setStep("code");
     });
