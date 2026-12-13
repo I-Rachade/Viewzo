@@ -13,6 +13,8 @@ export interface UserView {
   // At least one of phone and email is set.
   phone: string | null;
   email: string | null;
+  // Typed at a phone sign-up, not confirmed yet.
+  pendingEmail?: string | null;
   // Null until given at sign-up, on the dashboard or by the verified ID.
   firstName: string | null;
   hasPassword: boolean;
@@ -182,8 +184,24 @@ interface Session {
   user: UserView;
 }
 
+// A Google address without an account: the sign-up's last step comes next.
+export interface GoogleSignup {
+  ticket: string;
+  email: string;
+  firstName: string | null;
+}
+
 // identifier = an email address or a phone number.
 export const authApi = {
+  phoneCheck: (identifier: string) =>
+    call<{ phone: string; exists: boolean; hasPassword: boolean }>(
+      "/auth/phone/check",
+      post({ identifier }),
+    ),
+  googleConfig: () =>
+    call<{ webClientId: string | null }>("/auth/google/config"),
+  google: (idToken: string) =>
+    call<Session | { signup: GoogleSignup }>("/auth/google", post({ idToken })),
   registerStart: (identifier: string) =>
     call<{ sentTo: string }>("/auth/register/start", post({ identifier })),
   registerVerify: (identifier: string, code: string) =>
@@ -193,10 +211,13 @@ export const authApi = {
     ),
   registerComplete: (body: {
     ticket: string;
-    password: string;
+    // Left out after Google.
+    password?: string;
     role: "CREATOR" | "ADVERTISER";
     country?: string;
     firstName?: string;
+    // Typed at a phone sign-up, confirmed later.
+    email?: string;
   }) => call<Session>("/auth/register/complete", post(body)),
   login: (identifier: string, password: string) =>
     call<Session>("/auth/login", post({ identifier, password })),
