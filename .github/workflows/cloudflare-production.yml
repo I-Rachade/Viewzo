@@ -16,6 +16,9 @@ name: Cloudflare production
 #            server's API is started again.
 #  rollback  puts the three addresses back on the server and starts its API.
 #            What was written on Cloudflare in between stays there only.
+#  retire    phase 6: a last pg_dump of the server, checked and archived in
+#            R2 (viewzo-backups/final/), then every service of the server is
+#            stopped (volumes kept). The machine itself is powered off apart.
 #
 # The repository is public and so are these logs: secrets, rows, amounts and
 # the server's address are never printed, and nothing is kept as artifact.
@@ -25,7 +28,7 @@ on:
       action:
         description: "prepare, cutover or rollback"
         type: choice
-        options: [prepare, cutover, rollback]
+        options: [prepare, cutover, rollback, retire]
         required: true
   # Only so that GitHub knows the workflow and lets it be started by hand
   # (the default branch of this repository is not main); does nothing.
@@ -286,6 +289,25 @@ jobs:
           done
           ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose start api'
           echo "::error::Switch failed: addresses, jobs and API are back on the server." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # ----------------------------------------------------------------- retire
+      - name: Last copy of the server's database, archived
+        if: env.ACTION == 'retire'
+        run: |
+          umask 077
+          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose exec -T postgres pg_dump -Fc -U viewzo viewzo' > /tmp/final.dump
+          pg_restore --list /tmp/final.dump > /dev/null
+          name="viewzo-final-$(date -u +%Y-%m-%dT%H%M%SZ).dump"
+          npx wrangler r2 object put "viewzo-backups/final/$name" --file /tmp/final.dump --remote > /dev/null
+          npx wrangler r2 object get "viewzo-backups/final/$name" --file /tmp/check.dump --remote > /dev/null
+          cmp /tmp/final.dump /tmp/check.dump
+          echo "Archived: viewzo-backups/final/$name ($(stat -c %s /tmp/final.dump) bytes, read back identical)" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f /tmp/final.dump /tmp/check.dump
+
+      - name: Stop every service of the server
+        if: env.ACTION == 'retire'
+        run: |
+          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose stop && docker compose ps -a --format "{{.Service}} {{.State}}"'
 
       # --------------------------------------------------------------- rollback
       - name: Addresses back to the server
