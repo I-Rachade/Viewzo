@@ -14,10 +14,8 @@ export class RegisterCompleteDto {
   @IsString()
   ticket!: string;
 
-  // Left out only after a Google check, which needs no password.
-  @IsOptional()
   @IsPassword()
-  password?: string;
+  password!: string;
 
   // The starting role; the other one can be added later in the profile.
   @IsIn([ProfileType.CREATOR, ProfileType.ADVERTISER])

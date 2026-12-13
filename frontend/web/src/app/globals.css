@@ -1817,28 +1817,6 @@ ul.files {
   color: var(--muted);
 }
 
-.or-sep {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.or-sep::before,
-.or-sep::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
-.google-slot {
-  display: flex;
-  justify-content: center;
-  min-height: 44px;
-}
-
 .phone-field {
   display: flex;
   flex-direction: column;

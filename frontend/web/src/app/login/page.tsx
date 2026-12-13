@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
-import { authApi, GoogleSignup, setToken } from "@/lib/api";
+import { authApi, setToken } from "@/lib/api";
 import { LoadingCard } from "../loading-card";
 import { AuthScreen } from "../_auth/auth-screen";
-import { GOOGLE_SIGNUP_KEY, GoogleButton } from "../_auth/google-button";
 import { PasswordInput } from "../_auth/password-input";
 import { fullNumber, PhoneField } from "../_auth/phone-field";
 import { useAction } from "../_auth/use-action";
@@ -21,7 +20,7 @@ export default function LoginPage() {
   );
 }
 
-// Number or e-mail with the password, or Google.
+// Number or e-mail with the password.
 function Login() {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>(
@@ -52,16 +51,6 @@ function Login() {
         return true;
       },
     );
-  }
-
-  // A new Google address finishes its sign-up on /inscription.
-  function googleSignup(signup: GoogleSignup) {
-    try {
-      sessionStorage.setItem(GOOGLE_SIGNUP_KEY, JSON.stringify(signup));
-    } catch {
-      // Storage blocked: /inscription starts with the number instead.
-    }
-    router.push("/inscription");
   }
 
   return (
@@ -111,7 +100,6 @@ function Login() {
           Mot de passe oublié ?
         </Link>
         <button disabled={busy}>Se connecter</button>
-        <GoogleButton onSignup={googleSignup} />
       </form>
       {error && <p className="error">{error}</p>}
       <p className="auth-foot">

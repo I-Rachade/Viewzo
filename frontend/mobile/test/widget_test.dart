@@ -68,7 +68,6 @@ Future<void> enter(WidgetTester tester, String key, String text) async {
 MockClientHandler welcomeBackend({
   Set<String> known = const {},
   bool hasPassword = true,
-  String? googleClientId,
   void Function(Map<String, dynamic> body)? onComplete,
   void Function()? onStart,
   void Function(Map<String, dynamic> body)? onLogin,
@@ -76,8 +75,6 @@ MockClientHandler welcomeBackend({
   switch (request.url.path) {
     case '/countries':
       return json(['TG', 'BJ']);
-    case '/auth/google/config':
-      return json({'webClientId': googleClientId});
   }
   final body = jsonDecode(request.body) as Map<String, dynamic>;
   switch (request.url.path) {
@@ -286,9 +283,6 @@ void main() {
   testWidgets('shows the login error from the server', (tester) async {
     final session = sessionWith((request) async {
       if (request.url.path == '/countries') return json(['TG']);
-      if (request.url.path == '/auth/google/config') {
-        return json({'webClientId': null});
-      }
       return json({
         'message': ['Identifiant ou mot de passe incorrect'],
       }, 401);
@@ -304,23 +298,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Identifiant ou mot de passe incorrect'), findsOneWidget);
-  });
-
-  testWidgets('shows "Continuer avec Google" once the API has a client', (
-    tester,
-  ) async {
-    await startWith(tester, sessionWith(welcomeBackend()));
-    expect(find.text('Continuer avec Google'), findsNothing);
-
-    await tester.pumpWidget(const SizedBox());
-    await startWith(
-      tester,
-      sessionWith(
-        welcomeBackend(googleClientId: 'web.apps.googleusercontent.com'),
-      ),
-    );
-    expect(find.text('Continuer avec Google'), findsOneWidget);
-    expect(find.text('ou'), findsOneWidget);
   });
 
   testWidgets('offers to confirm the e-mail typed at sign-up', (tester) async {

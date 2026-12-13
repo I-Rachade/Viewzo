@@ -101,8 +101,7 @@ export class UsersService {
   async register(input: {
     contact: Contact;
     country: string;
-    // Null for a Google sign-up: it sets one later with "mot de passe oublié".
-    passwordHash: string | null;
+    passwordHash: string;
     role: ProfileType;
     firstName?: string;
     pendingEmail?: string;

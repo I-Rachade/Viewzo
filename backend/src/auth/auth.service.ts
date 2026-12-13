@@ -20,7 +20,6 @@ import {
   UsersService,
 } from '../users/users.service';
 import { EmailOtpService } from './email-otp.service';
-import { GoogleIdentityService } from './google-identity.service';
 import { Identifier, parseIdentifier } from './identifier';
 import { OTP_PROVIDER } from './otp-provider';
 import type { OtpProvider } from './otp-provider';
@@ -36,8 +35,6 @@ interface RegisterTicket {
   purpose: 'register';
   kind: Identifier['kind'];
   value: string;
-  // Proven by Google instead of a code: the account may have no password.
-  via?: 'google';
 }
 
 const EMAIL_TAKEN =
@@ -58,7 +55,6 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly sessions: SessionsService,
     private readonly countries: CountriesService,
-    private readonly google: GoogleIdentityService,
   ) {}
 
   /**
@@ -75,36 +71,6 @@ export class AuthService {
     // Said now rather than after the whole form.
     await this.countries.assertAllowed(country, SIGNUP_CLOSED);
     return { phone: e164, exists: false, hasPassword: false };
-  }
-
-  /**
-   * Signs in with Google when the address belongs to an account. Otherwise
-   * hands back a ticket for the sign-up's last step (profile and country).
-   */
-  async googleSignIn(idToken: string, client: ClientInfo) {
-    const { email, firstName } = await this.google.verify(idToken);
-    const user = await this.users.findByContact({
-      kind: 'email',
-      value: email,
-    });
-    if (user) return { ...(await this.session(user, client)), isNew: false };
-    const ticket: RegisterTicket = {
-      purpose: 'register',
-      kind: 'email',
-      value: email,
-      via: 'google',
-    };
-    return {
-      signup: {
-        ticket: await this.jwt.signAsync(ticket, { expiresIn: '15m' }),
-        email,
-        firstName: firstName ?? null,
-      },
-    };
-  }
-
-  googleConfig() {
-    return { webClientId: this.google.webClientId() };
   }
 
   // Code-only login kept for accounts from before passwords. An account with
@@ -175,7 +141,7 @@ export class AuthService {
   async completeRegistration(
     input: {
       ticket: string;
-      password?: string;
+      password: string;
       role: ProfileType;
       country?: string;
       firstName?: string;
@@ -191,9 +157,6 @@ export class AuthService {
     if (!country || !isSupportedCountry(country)) {
       throw new BadRequestException('Choisis ton pays');
     }
-    if (!input.password && ticket.via !== 'google') {
-      throw new BadRequestException('Choisis un mot de passe');
-    }
     // A phone sign-up may give an e-mail; it is proven later in the profile.
     const pendingEmail =
       ticket.kind === 'phone' && input.email
@@ -208,7 +171,7 @@ export class AuthService {
     const user = await this.users.register({
       contact: { kind: ticket.kind, value: ticket.value },
       country,
-      passwordHash: input.password ? await hashPassword(input.password) : null,
+      passwordHash: await hashPassword(input.password),
       role: input.role,
       firstName: input.firstName,
       pendingEmail,

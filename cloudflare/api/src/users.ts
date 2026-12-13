@@ -147,8 +147,7 @@ export async function register(
   input: {
     contact: { kind: "email" | "phone"; value: string };
     country: string;
-    // Null for a Google sign-up: it sets one later with "mot de passe oublié".
-    passwordHash: string | null;
+    passwordHash: string;
     role: ProfileType;
     firstName?: string;
     // Typed at a phone sign-up, proven later in the profile.

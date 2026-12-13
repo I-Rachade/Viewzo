@@ -12,9 +12,6 @@ export interface Env {
   // didit in production; anything else keeps codes here and logs them.
   OTP_PROVIDER?: string;
   DIDIT_API_KEY?: string;
-  // Google sign-in: every client id allowed to ask for an ID token (web,
-  // Android, iOS), comma separated, the web one first. Empty hides it.
-  GOOGLE_CLIENT_IDS?: string;
   // "didit" in production; otherwise checks go to the team with sample data.
   IDENTITY_PROVIDER?: string;
   // cloudflare in production; empty logs the mails.

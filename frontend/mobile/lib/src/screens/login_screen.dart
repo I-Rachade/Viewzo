@@ -7,7 +7,6 @@ import '../ui/widgets.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
 import 'welcome_screen.dart';
-import 'welcome_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -47,18 +46,15 @@ class _LoginScreenState extends State<LoginScreen>
     }
   });
 
-  /// Back to the number-first screen, or a new Google address finishing its
-  /// sign-up there.
-  void _welcome([GoogleSignup? google]) {
+  /// Back to the number-first screen.
+  void _welcome() {
     final navigator = Navigator.of(context);
-    if (google == null && navigator.canPop()) {
+    if (navigator.canPop()) {
       navigator.pop();
       return;
     }
     navigator.pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => WelcomeScreen(session: widget.session, google: google),
-      ),
+      MaterialPageRoute(builder: (_) => WelcomeScreen(session: widget.session)),
     );
   }
 
@@ -129,12 +125,6 @@ class _LoginScreenState extends State<LoginScreen>
                 ),
               ),
             ),
-          ),
-          GoogleButton(
-            api: widget.session.api,
-            onSignedIn: (user) => openHome(context, widget.session, user),
-            onSignup: _welcome,
-            onError: (message) => setState(() => error = message),
           ),
           errorText(),
           const SizedBox(height: 12),

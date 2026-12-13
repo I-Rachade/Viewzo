@@ -92,14 +92,6 @@ class PhoneCheck {
   final bool hasPassword;
 }
 
-/// A Google address without an account: the sign-up's last step comes next.
-class GoogleSignup {
-  GoogleSignup(this.ticket, this.email, this.firstName);
-  final String ticket;
-  final String email;
-  final String? firstName;
-}
-
 class ApiException implements Exception {
   ApiException(this.message, {this.code, this.statusCode});
   final String message;
@@ -191,28 +183,6 @@ class ApiClient {
     );
   }
 
-  /// The Google client the app asks for an ID token; null while Google
-  /// sign-in is not set up.
-  Future<String?> googleClientId() async {
-    final res = await _client.get(Uri.parse('$baseUrl/auth/google/config'));
-    return _decode(res)['webClientId'] as String?;
-  }
-
-  /// Signs in with a Google ID token: the user, or a [GoogleSignup] for a
-  /// new address.
-  Future<Object> google(String idToken) async {
-    final body = await _post('/auth/google', {'idToken': idToken});
-    final signup = body['signup'];
-    if (signup is Map<String, dynamic>) {
-      return GoogleSignup(
-        signup['ticket'] as String,
-        signup['email'] as String,
-        signup['firstName'] as String?,
-      );
-    }
-    return _signIn(body);
-  }
-
   /// [identifier] is an e-mail address or a phone number.
   Future<String> registerStart(String identifier) async {
     final body = await _post('/auth/register/start', {
@@ -230,12 +200,11 @@ class ApiClient {
     return body['ticket'] as String;
   }
 
-  /// [country] (ISO2) is only needed for e-mail and Google sign-ups,
-  /// [password] is left out after Google, [email] is the one typed at a
-  /// phone sign-up (confirmed later).
+  /// [country] (ISO2) is only needed for e-mail sign-ups, [email] is the one
+  /// typed at a phone sign-up (confirmed later).
   Future<UserView> registerComplete({
     required String ticket,
-    String? password,
+    required String password,
     required ProfileType role,
     String? country,
     String? firstName,
@@ -244,7 +213,7 @@ class ApiClient {
     return _signIn(
       await _post('/auth/register/complete', {
         'ticket': ticket,
-        'password': ?password,
+        'password': password,
         'role': role.code,
         'firstName': ?firstName,
         'country': ?country,

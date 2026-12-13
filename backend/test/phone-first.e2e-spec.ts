@@ -3,7 +3,6 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
-import { GoogleIdentityService } from '../src/auth/google-identity.service';
 import { Mail, MAIL_SENDER, MailSender } from '../src/mail/mail-sender';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { setupApp } from '../src/setup-app';
@@ -19,18 +18,7 @@ class Capture implements SmsSender, MailSender {
   }
 }
 
-// Each token is "google:<email>:<first name>".
-class FakeGoogle {
-  webClientId() {
-    return 'web-client.apps.googleusercontent.com';
-  }
-  verify(idToken: string) {
-    const [, email, firstName] = idToken.split(':');
-    return Promise.resolve({ email, firstName });
-  }
-}
-
-describe('Phone-first sign-in and Google (e2e)', () => {
+describe('Phone-first sign-in (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   const codes = new Capture();
@@ -41,8 +29,6 @@ describe('Phone-first sign-in and Google (e2e)', () => {
       .useValue(codes)
       .overrideProvider(MAIL_SENDER)
       .useValue(codes)
-      .overrideProvider(GoogleIdentityService)
-      .useValue(new FakeGoogle())
       .compile();
     app = moduleRef.createNestApplication();
     setupApp(app);
@@ -68,7 +54,7 @@ describe('Phone-first sign-in and Google (e2e)', () => {
     });
   }
 
-  async function phoneTicket(phone: string) {
+  async function ticketFor(phone: string) {
     await skipCooldown();
     await http()
       .post('/auth/register/start')
@@ -89,7 +75,7 @@ describe('Phone-first sign-in and Google (e2e)', () => {
       .expect(200);
     expect(before.body).toEqual({ phone, exists: false, hasPassword: false });
 
-    const ticket = await phoneTicket(phone);
+    const ticket = await ticketFor(phone);
     const res = await http()
       .post('/auth/register/complete')
       .send({
@@ -148,7 +134,7 @@ describe('Phone-first sign-in and Google (e2e)', () => {
   });
 
   it('refuses an e-mail that already belongs to an account, and a missing password', async () => {
-    const ticket = await phoneTicket('+22890000102');
+    const ticket = await ticketFor('+22890000102');
     await http()
       .post('/auth/register/complete')
       .send({ ticket, role: 'CREATOR', email: 'kofi@example.com' })
@@ -172,57 +158,8 @@ describe('Phone-first sign-in and Google (e2e)', () => {
       .expect(400);
   });
 
-  it('signs in with Google, or hands a sign-up ticket for a new address', async () => {
-    const config = await http().get('/auth/google/config').expect(200);
-    expect(config.body).toEqual({
-      webClientId: 'web-client.apps.googleusercontent.com',
-    });
-
-    const known = await http()
-      .post('/auth/google')
-      .send({ idToken: 'google:kofi@example.com:Kofi' })
-      .expect(200);
-    expect(known.body).toMatchObject({
-      isNew: false,
-      user: { phone: '+22890000101' },
-    });
-
-    const fresh = await http()
-      .post('/auth/google')
-      .send({ idToken: 'google:ama@example.com:Ama' })
-      .expect(200);
-    const signup = (
-      fresh.body as {
-        signup: { ticket: string; email: string; firstName: string };
-      }
-    ).signup;
-    expect(signup).toMatchObject({
-      email: 'ama@example.com',
-      firstName: 'Ama',
-    });
-
-    const created = await http()
-      .post('/auth/register/complete')
-      .send({
-        ticket: signup.ticket,
-        role: 'CREATOR',
-        country: 'TG',
-        firstName: 'Ama',
-      })
-      .expect(201);
-    expect(created.body).toMatchObject({
-      isNew: true,
-      user: {
-        email: 'ama@example.com',
-        hasPassword: false,
-        // Creators still add their number before anything else.
-        phoneRequired: true,
-      },
-    });
-  });
-
   it('lets the real owner of an e-mail take it from an account that only typed it', async () => {
-    const ticket = await phoneTicket('+22890000103');
+    const ticket = await ticketFor('+22890000103');
     const squatter = await http()
       .post('/auth/register/complete')
       .send({
@@ -236,16 +173,15 @@ describe('Phone-first sign-in and Google (e2e)', () => {
       user: { pendingEmail: 'yao@example.com' },
     });
 
-    const google = await http()
-      .post('/auth/google')
-      .send({ idToken: 'google:yao@example.com:Yao' })
-      .expect(200);
-    const { ticket: googleTicket } = (
-      google.body as { signup: { ticket: string } }
-    ).signup;
+    const owner = await ticketFor('yao@example.com');
     await http()
       .post('/auth/register/complete')
-      .send({ ticket: googleTicket, role: 'ADVERTISER', country: 'TG' })
+      .send({
+        ticket: owner,
+        password: 'motdepasse1',
+        role: 'ADVERTISER',
+        country: 'TG',
+      })
       .expect(201);
 
     const token = {

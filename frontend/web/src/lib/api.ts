@@ -184,13 +184,6 @@ interface Session {
   user: UserView;
 }
 
-// A Google address without an account: the sign-up's last step comes next.
-export interface GoogleSignup {
-  ticket: string;
-  email: string;
-  firstName: string | null;
-}
-
 // identifier = an email address or a phone number.
 export const authApi = {
   phoneCheck: (identifier: string) =>
@@ -198,10 +191,6 @@ export const authApi = {
       "/auth/phone/check",
       post({ identifier }),
     ),
-  googleConfig: () =>
-    call<{ webClientId: string | null }>("/auth/google/config"),
-  google: (idToken: string) =>
-    call<Session | { signup: GoogleSignup }>("/auth/google", post({ idToken })),
   registerStart: (identifier: string) =>
     call<{ sentTo: string }>("/auth/register/start", post({ identifier })),
   registerVerify: (identifier: string, code: string) =>
@@ -211,8 +200,7 @@ export const authApi = {
     ),
   registerComplete: (body: {
     ticket: string;
-    // Left out after Google.
-    password?: string;
+    password: string;
     role: "CREATOR" | "ADVERTISER";
     country?: string;
     firstName?: string;

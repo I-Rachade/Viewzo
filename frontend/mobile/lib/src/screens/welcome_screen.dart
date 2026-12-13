@@ -3,14 +3,13 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../api_client.dart';
 import '../session.dart';
-import '../ui/country_select.dart';
 import '../ui/widgets.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
 import 'login_screen.dart';
 import 'welcome_widgets.dart';
 
-enum _Step { phone, login, details, code, password, google }
+enum _Step { phone, login, details, code, password }
 
 const _titles = {
   _Step.phone: 'Bienvenue',
@@ -18,18 +17,14 @@ const _titles = {
   _Step.details: 'Créer ton compte',
   _Step.code: 'Vérification',
   _Step.password: 'Ton mot de passe',
-  _Step.google: 'Créer ton compte',
 };
 
 /// The way in: the phone number first. A known number logs in with its
 /// password; a new one gives its profile, first name and e-mail, proves the
-/// number with an SMS code and sets a password. Google is the other way in.
+/// number with an SMS code and sets a password.
 class WelcomeScreen extends StatefulWidget {
-  const WelcomeScreen({super.key, required this.session, this.google});
+  const WelcomeScreen({super.key, required this.session});
   final Session session;
-
-  /// A Google sign-up started on the login screen continues here.
-  final GoogleSignup? google;
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
@@ -48,16 +43,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   String _phone = '';
   ProfileType? _role;
   String? _ticket;
-  GoogleSignup? _google;
 
   ApiClient get _api => widget.session.api;
-
-  @override
-  void initState() {
-    super.initState();
-    final google = widget.google;
-    if (google != null) _startGoogle(google);
-  }
 
   void _goTo(_Step step) => setState(() {
     _step = step;
@@ -77,13 +64,6 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       default:
         _goTo(_Step.phone);
     }
-  }
-
-  void _startGoogle(GoogleSignup signup) {
-    _google = signup;
-    if (_firstName.text.isEmpty) _firstName.text = signup.firstName ?? '';
-    _step = _Step.google;
-    error = null;
   }
 
   Future<void> _checkPhone() => run(() async {
@@ -154,20 +134,6 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     }
   });
 
-  Future<void> _createWithGoogle() => run(() async {
-    final user = await _api.registerComplete(
-      ticket: _google!.ticket,
-      role: _role!,
-      firstName: _firstName.text.trim(),
-      country: _country,
-    );
-    if (!mounted) return;
-    await openHome(context, widget.session, user);
-  });
-
-  Future<void> _signedIn(UserView user) =>
-      openHome(context, widget.session, user);
-
   void _open(Widget screen) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
   }
@@ -224,7 +190,6 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     _Step.details => _detailsStep(),
                     _Step.code => _codeStep(),
                     _Step.password => _passwordStep(),
-                    _Step.google => _googleStep(),
                   },
                 ),
               ),
@@ -270,12 +235,6 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       'Continuer',
       enabled: _number.text.trim().isNotEmpty,
       onTap: _checkPhone,
-    ),
-    GoogleButton(
-      api: _api,
-      onSignedIn: _signedIn,
-      onSignup: (signup) => setState(() => _startGoogle(signup)),
-      onError: (message) => setState(() => error = message),
     ),
     const SizedBox(height: 12),
     ShadButton.outline(
@@ -394,29 +353,4 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       onTap: _create,
     ),
   ];
-
-  List<Widget> _googleStep() {
-    final theme = ShadTheme.of(context);
-    return [
-      Recap(text: _google!.email, onChange: () => _goTo(_Step.phone)),
-      const SizedBox(height: 20),
-      RolePicker(value: _role, onChanged: (r) => setState(() => _role = r)),
-      const SizedBox(height: 16),
-      _firstNameField(),
-      const SizedBox(height: 8),
-      Text('Pays', style: theme.textTheme.small),
-      const SizedBox(height: 8),
-      CountrySelect(
-        api: _api,
-        value: _country,
-        onChanged: (c) => setState(() => _country = c),
-      ),
-      const SizedBox(height: 28),
-      _primary(
-        'Créer mon compte',
-        enabled: _role != null && _firstName.text.trim().isNotEmpty,
-        onTap: _createWithGoogle,
-      ),
-    ];
-  }
 }

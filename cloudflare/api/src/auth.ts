@@ -5,7 +5,6 @@ import { isSupportedCountry } from "libphonenumber-js";
 import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
-import { googleClientIds, verifyGoogleToken } from "./google";
 import { sendCode, verifyCode, requestPhoneCode, verifyPhoneCode } from "./otp";
 import { hashPassword, verifyPassword } from "./password";
 import { clientIp, limit } from "./ratelimit";
@@ -125,8 +124,6 @@ interface RegisterTicket {
   purpose: "register";
   kind: "email" | "phone";
   value: string;
-  // Proven by Google instead of a code: the account may have no password.
-  via?: "google";
 }
 
 const EMAIL_TAKEN = "Cette adresse e-mail est déjà utilisée par un autre compte";
@@ -161,22 +158,6 @@ auth.post("/phone/check", limit("CHECK_LIMIT"), async (c) => {
   return c.json({ phone: e164, exists: false, hasPassword: false });
 });
 
-// --- Google. -------------------------------------------------------------------
-
-// Which Google client the web page should ask; null hides the button.
-auth.get("/google/config", (c) => c.json({ webClientId: googleClientIds(c.env)[0] ?? null }));
-
-// Signs in the account with this Google address, or hands back a ticket for
-// the sign-up's last step (profile and country, no password needed).
-auth.post("/google", limit("CHECK_LIMIT"), async (c) => {
-  const dto = await body<{ idToken: string }>(c, { idToken: { rules: [isString, length(20, 4096)] } });
-  const { email, firstName } = await verifyGoogleToken(c.env, dto.idToken);
-  const user = await findByContact(prismaFor(c.env), { kind: "email", value: email });
-  if (user) return sendSession(c, { ...(await session(c, user)), isNew: false });
-  const ticket = await signJwt(c.env, { purpose: "register", kind: "email", value: email, via: "google" }, TICKET_SECONDS);
-  return c.json({ signup: { ticket, email, firstName: firstName ?? null } });
-});
-
 // --- Sign-up: code to the email or phone, then the password. ---------------
 
 auth.post("/register/start", limit("SEND_CODE_LIMIT"), async (c) => {
@@ -205,15 +186,14 @@ auth.post("/register/verify", limit("CHECK_LIMIT"), async (c) => {
 auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
   const dto = await body<{
     ticket: string;
-    password?: string;
+    password: string;
     role: "CREATOR" | "ADVERTISER";
     firstName?: string;
     country?: string;
     email?: string;
   }>(c, {
     ticket: { rules: [isString] },
-    // Left out only after a Google check.
-    password: { optional: true, rules: password },
+    password: { rules: password },
     role: { rules: [oneOf(["CREATOR", "ADVERTISER"])] },
     firstName: { optional: true, rules: [isString, length(1, 40)] },
     country: { optional: true, rules: [matches(/^[A-Z]{2}$/)] },
@@ -223,7 +203,6 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
   const ticket = await readTicket(c.env, dto.ticket);
   const country = ticket.kind === "phone" ? parsePhone(ticket.value, c.env.DEFAULT_REGION).country : dto.country;
   if (!country || !isSupportedCountry(country)) fail(400, "Choisis ton pays");
-  if (!dto.password && ticket.via !== "google") fail(400, "Choisis un mot de passe");
   const db = prismaFor(c.env);
   let pendingEmail: string | undefined;
   if (ticket.kind === "phone" && dto.email) {
@@ -235,7 +214,7 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
   const user = await register(db, {
     contact: { kind: ticket.kind, value: ticket.value },
     country,
-    passwordHash: dto.password ? await hashPassword(dto.password) : null,
+    passwordHash: await hashPassword(dto.password),
     role: dto.role,
     firstName: dto.firstName,
     pendingEmail,

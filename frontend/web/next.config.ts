@@ -2,25 +2,20 @@ import type { NextConfig } from "next";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
-// Google sign-in (Google Identity Services): its script, its button frame
-// and its own calls.
-const GOOGLE = "https://accounts.google.com/gsi/";
-
 // Sent with every page: no framing (clickjacking), no MIME guessing, and
-// scripts, data and images only from Viewzo, its API and Google sign-in.
+// scripts, data and images only from Viewzo and its API.
 const SECURITY_HEADERS = [
   {
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
       // Next.js inlines its bootstrap scripts and styles; dev reloads need eval.
-      `script-src 'self' 'unsafe-inline' ${GOOGLE}client${
+      `script-src 'self' 'unsafe-inline'${
         process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'"
       }`,
-      `style-src 'self' 'unsafe-inline' ${GOOGLE}style`,
-      `frame-src ${GOOGLE}`,
+      "style-src 'self' 'unsafe-inline'",
       `img-src 'self' data: blob: ${API_URL} https:`,
-      `connect-src 'self' ${API_URL} ${GOOGLE}`,
+      `connect-src 'self' ${API_URL}`,
       "font-src 'self' data:",
       "frame-ancestors 'none'",
       "base-uri 'self'",

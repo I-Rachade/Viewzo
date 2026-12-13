@@ -2,13 +2,11 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, Suspense, useEffect, useState } from "react";
-import { authApi, GoogleSignup, setToken } from "@/lib/api";
-import { CountrySelect } from "../country-select";
+import { FormEvent, Suspense, useState } from "react";
+import { authApi, setToken } from "@/lib/api";
 import { LoadingCard } from "../loading-card";
 import { AuthScreen } from "../_auth/auth-screen";
 import { CodeField } from "../_auth/code-field";
-import { GOOGLE_SIGNUP_KEY, GoogleButton } from "../_auth/google-button";
 import {
   NewPasswordFields,
   PasswordInput,
@@ -22,8 +20,8 @@ import { useResend } from "../_auth/use-resend";
 
 // The way in: the phone number first. A known number logs in with its
 // password; a new one gives its profile, first name and e-mail, proves the
-// number with an SMS code and sets a password. Google is the other way in.
-type Step = "phone" | "login" | "details" | "code" | "password" | "google";
+// number with an SMS code and sets a password.
+type Step = "phone" | "login" | "details" | "code" | "password";
 
 const TITLES: Record<Step, string> = {
   phone: "Bienvenue",
@@ -31,7 +29,6 @@ const TITLES: Record<Step, string> = {
   details: "Créer ton compte",
   code: "Vérification",
   password: "Ton mot de passe",
-  google: "Créer ton compte",
 };
 
 export default function WelcomePage() {
@@ -60,27 +57,8 @@ function Welcome() {
   const [sentTo, setSentTo] = useState("");
   const [code, setCode] = useState("");
   const [ticket, setTicket] = useState("");
-  const [google, setGoogle] = useState<GoogleSignup | null>(null);
   const { busy, error, run } = useAction();
   const resend = useResend();
-
-  // A Google sign-up started on the login page continues here.
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem(GOOGLE_SIGNUP_KEY);
-      if (!saved) return;
-      sessionStorage.removeItem(GOOGLE_SIGNUP_KEY);
-      startGoogle(JSON.parse(saved) as GoogleSignup);
-    } catch {
-      // Nothing saved or storage blocked: start with the number.
-    }
-  }, []);
-
-  function startGoogle(signup: GoogleSignup) {
-    setGoogle(signup);
-    setFirstName((name) => name || signup.firstName || "");
-    setStep("google");
-  }
 
   function go(next: Step) {
     setPassword("");
@@ -163,20 +141,6 @@ function Welcome() {
     );
   }
 
-  function submitGoogle(e: FormEvent) {
-    e.preventDefault();
-    run(async () => {
-      const res = await authApi.registerComplete({
-        ticket: google!.ticket,
-        role: role!,
-        firstName,
-        country,
-      });
-      setToken(res.accessToken);
-      router.push(res.user.phoneRequired ? "/telephone" : "/dashboard");
-    });
-  }
-
   const detailsReady = !!role && !!firstName.trim() && !!email.trim();
 
   return (
@@ -190,7 +154,6 @@ function Welcome() {
             onChange={setNumber}
           />
           <button disabled={busy || !number.trim()}>Continuer</button>
-          <GoogleButton onSignup={startGoogle} />
           <Link className="button secondary" href="/login?mode=email">
             Se connecter avec l&apos;e-mail
           </Link>
@@ -273,30 +236,6 @@ function Welcome() {
             onConfirm={setConfirm}
           />
           <button disabled={busy || !passwordsReady(password, confirm)}>
-            Créer mon compte
-          </button>
-        </form>
-      )}
-
-      {step === "google" && google && (
-        <form className="stack" onSubmit={submitGoogle}>
-          <Recap text={google.email} onChange={() => go("phone")} />
-          <RolePicker value={role} onChange={setRole} />
-          <label>
-            Ton prénom
-            <input
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              autoComplete="given-name"
-              maxLength={40}
-              required
-            />
-          </label>
-          <label>
-            Pays
-            <CountrySelect value={country} onChange={setCountry} required />
-          </label>
-          <button disabled={busy || !role || !firstName.trim()}>
             Créer mon compte
           </button>
         </form>
