@@ -19,6 +19,10 @@ name: Cloudflare production
 #  retire    phase 6: a last pg_dump of the server, checked and archived in
 #            R2 (viewzo-backups/final/), then every service of the server is
 #            stopped (volumes kept). The machine itself is powered off apart.
+#  deploy    after the cutover, the usual way to put main live: applies the
+#            new D1 migrations, deploys the API Worker and the web Worker of
+#            viewzo.app, then checks both addresses. No outage; the server
+#            and the DNS records are not touched.
 #
 # The repository is public and so are these logs: secrets, rows, amounts and
 # the server's address are never printed, and nothing is kept as artifact.
@@ -26,9 +30,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "prepare, cutover or rollback"
+        description: "deploy (main to viewzo.app), or a migration step: prepare, cutover, rollback, retire"
         type: choice
-        options: [prepare, cutover, rollback, retire]
+        options: [deploy, prepare, cutover, rollback, retire]
         required: true
   # Only so that GitHub knows the workflow and lets it be started by hand
   # (the default branch of this repository is not main); does nothing.
@@ -56,8 +60,59 @@ env:
   D1_ENV: production
 
 jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            cloudflare/api/package-lock.json
+            frontend/web/package-lock.json
+      - run: npm ci
+
+      - name: Production D1
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo") | .uuid')
+          test -n "$id" || { echo "::error::no production D1: the cutover has not run"; exit 1; }
+          sed -i "s/PROD_D1_DATABASE_ID/$id/g" wrangler.jsonc
+          echo "Commit: $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the web app against api.viewzo.app
+        working-directory: cloudflare/web
+        env:
+          NEXT_PUBLIC_API_URL: https://api.viewzo.app
+        run: ./build.sh > /tmp/web-build.log 2>&1 || { tail -40 /tmp/web-build.log; exit 1; }
+
+      - name: New D1 migrations
+        run: npx wrangler d1 migrations apply viewzo --remote --env production
+
+      - name: api.viewzo.app
+        run: npx wrangler deploy --env production > /dev/null
+
+      - name: viewzo.app
+        working-directory: cloudflare/web/.build
+        run: npx wrangler deploy --env production > /dev/null
+
+      - name: Check the addresses
+        run: |
+          for i in $(seq 1 12); do
+            a=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://api.viewzo.app/health || true)
+            w=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://viewzo.app/login || true)
+            if [ "$a" = 200 ] && [ "$w" = 200 ]; then break; fi
+            sleep 10
+          done
+          echo "api.viewzo.app/health $a, viewzo.app/login $w" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$a" = 200 ] && [ "$w" = 200 ]
+
   phase5:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'deploy'
     runs-on: ubuntu-latest
     environment: production
     services:
