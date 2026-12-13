@@ -75,6 +75,10 @@ jobs:
       PGDATABASE: viewzo
       ACTION: ${{ inputs.action }}
     steps:
+      # The server's address stays out of these public logs.
+      - name: Hide the server address
+        working-directory: .
+        run: echo "::add-mask::$HOST"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -239,10 +243,20 @@ jobs:
       - name: Check the addresses (end of the outage)
         if: env.ACTION == 'cutover'
         run: |
+          # The runner's resolver may still hold "no such name" from the
+          # moment the records were deleted: ask Cloudflare's resolver over
+          # HTTPS and connect to the address it gives.
+          code() {
+            local ip
+            ip=$(curl -s -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$1&type=A" \
+              | jq -r '[.Answer[]? | select(.type == 1) | .data][0] // empty' || true)
+            [ -n "$ip" ] || { echo 000; return; }
+            curl -s -o /dev/null -w '%{http_code}' --max-time 15 --resolve "$1:443:$ip" "https://$1$2" || true
+          }
           ok=""
           for i in $(seq 1 18); do
-            a=$(curl -s -o /dev/null -w '%{http_code}' https://api.viewzo.app/health)
-            w=$(curl -s -o /dev/null -w '%{http_code}' https://viewzo.app/login)
+            a=$(code api.viewzo.app /health)
+            w=$(code viewzo.app /login)
             if [ "$a" = 200 ] && [ "$w" = 200 ]; then ok=1; break; fi
             sleep 10
           done
