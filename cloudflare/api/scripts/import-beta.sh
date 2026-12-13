@@ -60,7 +60,8 @@ psql -v ON_ERROR_STOP=1 -At -c "SELECT coalesce(json_agg(t), '[]'::json) FROM (
   echo 'DROP TRIGGER IF EXISTS "Transaction_no_overdraft";'
   echo 'DROP TRIGGER IF EXISTS "Payment_final_status";'
   echo 'PRAGMA defer_foreign_keys = on;'
-  for t in $tables; do echo "DELETE FROM \"$t\";"; done
+  # Children first: ON DELETE RESTRICT is checked at once, even deferred.
+  for t in $(node scripts/delete-order.mjs); do echo "DELETE FROM \"$t\";"; done
   cat "$out/import.sql"
   cat migrations/0002_wallet_guards.sql
 } > "$out/load.sql"
@@ -76,6 +77,8 @@ quiet() {
 }
 d1local() { quiet npx wrangler d1 execute viewzo-beta --env beta --local --persist-to "$out/state" "$@"; }
 d1local --file migrations/0001_init.sql
+d1local --file "$out/load.sql"
+# Twice: the second run empties a filled database, as on the beta.
 d1local --file "$out/load.sql"
 step "local D1 import"
 node scripts/verify-beta.mjs "$out" --local
