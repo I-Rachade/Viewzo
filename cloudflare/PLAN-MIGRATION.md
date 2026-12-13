@@ -133,3 +133,13 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 - **Dans la bêta** : pas de vrais paiements (`PAYMENT_MODE=local`), pas d'e-mails ni de SMS (codes et mails seulement journalisés), donc les vrais utilisateurs ne reçoivent rien. Les photos d'identité et autres fichiers restent sur le serveur ; ils seront copiés vers R2 à la bascule.
 - **Relancer** le workflow remplace simplement le contenu de la bêta par une copie plus récente.
 
+
+## 11. Phase 5 : la bascule
+
+Go de Rachade le 13 décembre (« passe à la phase 5 », coupure « maintenant »). Workflow « Cloudflare production » (`.github/workflows/cloudflare-production.yml`), lancé à la main, une action à la fois :
+
+1. **prepare** (aucune coupure) : D1 `viewzo` et R2 `viewzo-files` en juridiction UE. Les réglages du conteneur API du serveur deviennent des secrets du Worker `viewzo-api`. Ils passent par l'accès SSH déjà utilisé pour les déploiements, et personne ne les voit. Les fichiers envoyés sont copiés dans R2 sous les mêmes clés. Le Worker est déployé sur son adresse workers.dev, sans tâches planifiées, et doit répondre 200 (sinon un réglage de production manque, voir `src/config-check.ts`).
+2. **cutover** (environ 10 minutes sans API) : construction du site d'abord, puis arrêt de l'API du serveur, dernier `pg_dump`, import et contrôles (comme la phase 4), fichiers ajoutés entre-temps. Ensuite api.viewzo.app passe sur le Worker avec ses tâches, et viewzo.app et www sur le Worker web. Les enregistrements DNS d'avant sont gardés dans R2 (privé). Si quelque chose échoue avant le changement d'adresses, l'API du serveur redémarre seule.
+3. **rollback** : les trois adresses reviennent au serveur et son API redémarre. Ce qui a été écrit sur Cloudflare entre-temps n'y est pas recopié.
+
+Après la bascule, le fichier `deploy/SERVER_RETIRED` empêche le workflow Deploy de relancer l'API du serveur. Sinon, elle tournerait à côté du Worker, avec ses tâches et les vraies clés. Le serveur garde PostgreSQL et ses sauvegardes, en secours, 2 à 4 semaines (phase 6).

@@ -15,7 +15,8 @@ const expected = JSON.parse(readFileSync(join(dir, "import.sql.counts.json"), "u
 const money = JSON.parse(readFileSync(join(dir, "money.json"), "utf8")) ?? [];
 
 function d1(sql) {
-  const args = ["wrangler", "d1", "execute", "viewzo-beta", "--env", "beta", where, "--json", "--command", sql];
+  const name = process.env.D1_NAME ?? "viewzo-beta";
+  const args = ["wrangler", "d1", "execute", name, "--env", process.env.D1_ENV ?? "beta", where, "--json", "--command", sql];
   if (where === "--local") args.push("--persist-to", join(dir, "state"));
   const out = execFileSync("npx", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return JSON.parse(out)[0].results;
@@ -64,5 +65,5 @@ if (key(d1Money) !== key(money)) {
 const triggers = d1(`SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`).map((r) => r.name);
 for (const name of ["Payment_final_status", "Transaction_no_overdraft"]) assert.ok(triggers.includes(name), `trigger ${name}`);
 
-const where_ = where === "--local" ? "local D1" : "beta D1 (viewzo-beta)";
+const where_ = where === "--local" ? "local D1" : `D1 ${process.env.D1_NAME ?? "viewzo-beta"}`;
 console.log(`${where_}: ${total} rows in ${tables.length} tables match PostgreSQL; money per type and status matches; wallet guards in place`);

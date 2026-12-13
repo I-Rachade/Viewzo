@@ -78,6 +78,74 @@
         "bindings": [{ "name": "LIVE_READER", "class_name": "LiveReader" }]
       },
       "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveReader"] }]
+    },
+    // Phase 5, before the switch: the production Worker on its workers.dev
+    // address only, without jobs, so it can be checked while the server still
+    // serves viewzo.app. Same Worker (same name, secrets, database) as
+    // "production" below.
+    "prodprep": {
+      "name": "viewzo-api",
+      "observability": { "enabled": true },
+      // The other settings (WEB_ORIGIN, payment keys...) are secrets copied
+      // from the server by .github/workflows/cloudflare-production.yml.
+      "vars": { "ENVIRONMENT": "production" },
+      "ratelimits": [
+        { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
+        { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
+        { "name": "REFRESH_LIMIT", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
+        { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 120, "period": 60 } }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "viewzo",
+          // Replaced by the production workflow (wrangler d1 create --jurisdiction eu).
+          "database_id": "PROD_D1_DATABASE_ID",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "viewzo-files", "jurisdiction": "eu" }
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "LIVE_READER", "class_name": "LiveReader" }]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveReader"] }],
+      "workers_dev": true,
+      "triggers": { "crons": [] }
+    },
+    // Phase 5, the switch: api.viewzo.app and the jobs move to the Worker.
+    "production": {
+      "name": "viewzo-api",
+      "observability": { "enabled": true },
+      // The other settings (WEB_ORIGIN, payment keys...) are secrets copied
+      // from the server by .github/workflows/cloudflare-production.yml.
+      "vars": { "ENVIRONMENT": "production" },
+      "ratelimits": [
+        { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
+        { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
+        { "name": "REFRESH_LIMIT", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
+        { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 120, "period": 60 } }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "viewzo",
+          // Replaced by the production workflow (wrangler d1 create --jurisdiction eu).
+          "database_id": "PROD_D1_DATABASE_ID",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "viewzo-files", "jurisdiction": "eu" }
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "LIVE_READER", "class_name": "LiveReader" }]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveReader"] }],
+      "workers_dev": true,
+      "routes": [{ "pattern": "api.viewzo.app", "custom_domain": true }],
+      "triggers": { "crons": ["*/10 * * * *", "* * * * *"] }
     }
   }
 }
