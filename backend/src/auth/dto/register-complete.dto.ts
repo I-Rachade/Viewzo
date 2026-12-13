@@ -1,5 +1,6 @@
 import { ProfileType } from '@prisma/client';
 import {
+  IsEmail,
   IsIn,
   IsOptional,
   IsString,
@@ -13,8 +14,10 @@ export class RegisterCompleteDto {
   @IsString()
   ticket!: string;
 
+  // Left out only after a Google check, which needs no password.
+  @IsOptional()
   @IsPassword()
-  password!: string;
+  password?: string;
 
   // The starting role; the other one can be added later in the profile.
   @IsIn([ProfileType.CREATOR, ProfileType.ADVERTISER])
@@ -30,4 +33,10 @@ export class RegisterCompleteDto {
   @IsOptional()
   @Matches(/^[A-Z]{2}$/)
   country?: string;
+
+  // Typed at a phone sign-up; kept to confirm later in the profile.
+  @IsOptional()
+  @IsEmail({}, { message: 'Adresse e-mail invalide' })
+  @MaxLength(254)
+  email?: string;
 }

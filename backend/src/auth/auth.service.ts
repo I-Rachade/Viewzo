@@ -20,6 +20,7 @@ import {
   UsersService,
 } from '../users/users.service';
 import { EmailOtpService } from './email-otp.service';
+import { GoogleIdentityService } from './google-identity.service';
 import { Identifier, parseIdentifier } from './identifier';
 import { OTP_PROVIDER } from './otp-provider';
 import type { OtpProvider } from './otp-provider';
@@ -35,7 +36,12 @@ interface RegisterTicket {
   purpose: 'register';
   kind: Identifier['kind'];
   value: string;
+  // Proven by Google instead of a code: the account may have no password.
+  via?: 'google';
 }
+
+const EMAIL_TAKEN =
+  'Cette adresse e-mail est déjà utilisée par un autre compte';
 
 @Injectable()
 export class AuthService {
@@ -52,7 +58,54 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly sessions: SessionsService,
     private readonly countries: CountriesService,
+    private readonly google: GoogleIdentityService,
   ) {}
+
+  /**
+   * The sign-in screen starts with a phone number: a known one asks for the
+   * password, a new one starts the sign-up. Throttled per address, as it
+   * tells whether a number has an account.
+   */
+  async checkPhone(raw: string) {
+    const { e164, country } = this.parsePhone(raw);
+    const user = await this.users.findByContact({ kind: 'phone', value: e164 });
+    if (user) {
+      return { phone: e164, exists: true, hasPassword: !!user.passwordHash };
+    }
+    // Said now rather than after the whole form.
+    await this.countries.assertAllowed(country, SIGNUP_CLOSED);
+    return { phone: e164, exists: false, hasPassword: false };
+  }
+
+  /**
+   * Signs in with Google when the address belongs to an account. Otherwise
+   * hands back a ticket for the sign-up's last step (profile and country).
+   */
+  async googleSignIn(idToken: string, client: ClientInfo) {
+    const { email, firstName } = await this.google.verify(idToken);
+    const user = await this.users.findByContact({
+      kind: 'email',
+      value: email,
+    });
+    if (user) return { ...(await this.session(user, client)), isNew: false };
+    const ticket: RegisterTicket = {
+      purpose: 'register',
+      kind: 'email',
+      value: email,
+      via: 'google',
+    };
+    return {
+      signup: {
+        ticket: await this.jwt.signAsync(ticket, { expiresIn: '15m' }),
+        email,
+        firstName: firstName ?? null,
+      },
+    };
+  }
+
+  googleConfig() {
+    return { webClientId: this.google.webClientId() };
+  }
 
   // Code-only login kept for accounts from before passwords. An account with
   // a password signs in with it: a code alone (a stolen SMS, a swapped SIM)
@@ -122,10 +175,11 @@ export class AuthService {
   async completeRegistration(
     input: {
       ticket: string;
-      password: string;
+      password?: string;
       role: ProfileType;
       country?: string;
       firstName?: string;
+      email?: string;
     },
     client: ClientInfo,
   ) {
@@ -137,12 +191,27 @@ export class AuthService {
     if (!country || !isSupportedCountry(country)) {
       throw new BadRequestException('Choisis ton pays');
     }
+    if (!input.password && ticket.via !== 'google') {
+      throw new BadRequestException('Choisis un mot de passe');
+    }
+    // A phone sign-up may give an e-mail; it is proven later in the profile.
+    const pendingEmail =
+      ticket.kind === 'phone' && input.email
+        ? input.email.trim().toLowerCase()
+        : undefined;
+    if (
+      pendingEmail &&
+      (await this.users.findByContact({ kind: 'email', value: pendingEmail }))
+    ) {
+      throw new ConflictException(EMAIL_TAKEN);
+    }
     const user = await this.users.register({
       contact: { kind: ticket.kind, value: ticket.value },
       country,
-      passwordHash: await hashPassword(input.password),
+      passwordHash: input.password ? await hashPassword(input.password) : null,
       role: input.role,
       firstName: input.firstName,
+      pendingEmail,
     });
     return { ...(await this.session(user, client)), isNew: true };
   }

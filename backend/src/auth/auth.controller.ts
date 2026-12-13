@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   Post,
   Req,
@@ -13,6 +14,7 @@ import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { clientIp } from './client-ip';
 import {
+  GoogleDto,
   IdentifierCodeDto,
   IdentifierDto,
   LoginDto,
@@ -38,6 +40,33 @@ function client(req: Request) {
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
+
+  // First screen: does this phone number already have an account?
+  @Post('phone/check')
+  @Throttle(CHECK)
+  @HttpCode(200)
+  checkPhone(@Body() dto: IdentifierDto) {
+    return this.auth.checkPhone(dto.identifier);
+  }
+
+  // Which Google client the web page should ask; null hides the button.
+  @Get('google/config')
+  googleConfig() {
+    return this.auth.googleConfig();
+  }
+
+  @Post('google')
+  @Throttle(CHECK)
+  @HttpCode(200)
+  async google(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: GoogleDto,
+  ) {
+    const result = await this.auth.googleSignIn(dto.idToken, client(req));
+    // A new address gets a sign-up ticket, not a session yet.
+    return 'signup' in result ? result : sendSession(req, res, result);
+  }
 
   // Sign-up: code to the email or phone, then the password.
   @Post('register/start')

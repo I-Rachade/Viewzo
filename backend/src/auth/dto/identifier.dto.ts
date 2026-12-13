@@ -23,3 +23,10 @@ export class ResetPasswordDto extends IdentifierCodeDto {
   @IsPassword()
   password!: string;
 }
+
+export class GoogleDto {
+  // The ID token Google gave the web page or the app.
+  @IsString()
+  @Length(20, 4096)
+  idToken!: string;
+}
