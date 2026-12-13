@@ -35,6 +35,19 @@ if (wrong.length) {
 }
 const total = Object.values(expected).reduce((a, b) => a + b, 0);
 
+// Foreign keys: the local D1 does not enforce them while importing, the
+// remote one does at the end of the import. Only table names are printed.
+const broken = {};
+for (const r of d1(`PRAGMA foreign_key_check`)) {
+  const k = `${r.table} -> ${r.parent}`;
+  broken[k] = (broken[k] ?? 0) + 1;
+}
+if (Object.keys(broken).length) {
+  console.error("Rows pointing to missing rows:");
+  for (const [k, n] of Object.entries(broken)) console.error(`  ${k}: ${n}`);
+  process.exit(1);
+}
+
 // 2. Same money, per transaction type and status.
 const d1Money = d1(
   `SELECT "type", "status", COUNT(*) AS n, COALESCE(SUM("amount"), 0) AS total FROM "Transaction" GROUP BY 1, 2 ORDER BY 1, 2`,
