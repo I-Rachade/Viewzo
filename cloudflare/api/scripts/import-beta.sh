@@ -62,7 +62,16 @@ psql -v ON_ERROR_STOP=1 -At -c "SELECT coalesce(json_agg(t), '[]'::json) FROM (
   echo 'PRAGMA defer_foreign_keys = on;'
   # Children first: ON DELETE RESTRICT is checked at once, even deferred.
   for t in $(node scripts/delete-order.mjs); do echo "DELETE FROM \"$t\";"; done
-  cat "$out/import.sql"
+  # Parents first, so no row ever points to a missing one (the remote import
+  # does not keep deferred foreign keys over the whole file).
+  node --input-type=module -e '
+    import { convert } from "./scripts/pg-to-d1.mjs";
+    import { parseSchema } from "./scripts/schema-lib.mjs";
+    import { deleteOrder } from "./scripts/delete-order.mjs";
+    const models = parseSchema().models;
+    const ordered = new Map(deleteOrder().reverse().map((t) => [t, models.get(t)]));
+    if (ordered.size !== models.size) throw new Error("tables of 0001_init.sql differ from the schema");
+    process.stdout.write(convert(process.argv[1], ordered).sql);' "$out/export"
   cat migrations/0002_wallet_guards.sql
 } > "$out/load.sql"
 
