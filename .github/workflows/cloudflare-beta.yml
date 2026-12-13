@@ -6,8 +6,9 @@ name: Cloudflare beta
 # the web app built with OpenNext to beta.viewzo.app. No real data, and
 # nothing of viewzo.app or api.viewzo.app is touched.
 #
-# Runs only once the repository secrets CLOUDFLARE_API_TOKEN,
-# CLOUDFLARE_ACCOUNT_ID and VIEWZO_BETA_PROBE_TOKEN exist; before that, every
+# Runs only once the repository secrets CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID exist (VIEWZO_BETA_PROBE_TOKEN is optional: without
+# it a random probe token is made once and kept); before that, every
 # run stops at the first step with a notice. Optional secrets for the tests:
 # EULER_API_KEY, ZEDEKA_API_URL, ZEDEKA_WEBHOOK_SECRET, FLUTTERWAVE_WEBHOOK_HASH.
 on:
@@ -40,8 +41,8 @@ jobs:
         id: ready
         working-directory: .
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$PROBE_TOKEN" ]; then
-            echo "::notice::Beta not deployed: set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and VIEWZO_BETA_PROBE_TOKEN in the repository secrets."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Beta not deployed: set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the repository secrets."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -99,8 +100,10 @@ jobs:
           if ! grep -qx JWT_SECRET <<< "$existing"; then jwt=$(openssl rand -hex 32); fi
           otp=""
           if ! grep -qx OTP_SECRET <<< "$existing"; then otp=$(openssl rand -hex 32); fi
+          probe="$PROBE_TOKEN"
+          if [ -z "$probe" ] && ! grep -qx PROBE_TOKEN <<< "$existing"; then probe=$(openssl rand -hex 32); fi
           jq -n \
-            --arg jwt "$jwt" --arg otp "$otp" --arg probe "$PROBE_TOKEN" --arg euler "$EULER_API_KEY" \
+            --arg jwt "$jwt" --arg otp "$otp" --arg probe "$probe" --arg euler "$EULER_API_KEY" \
             --arg zurl "$ZEDEKA_API_URL" --arg zsec "$ZEDEKA_WEBHOOK_SECRET" --arg fw "$FLUTTERWAVE_WEBHOOK_HASH" \
             '{JWT_SECRET: $jwt, OTP_SECRET: $otp, PROBE_TOKEN: $probe, EULER_API_KEY: $euler, ZEDEKA_API_URL: $zurl,
               ZEDEKA_WEBHOOK_SECRET: $zsec, FLUTTERWAVE_WEBHOOK_HASH: $fw}
