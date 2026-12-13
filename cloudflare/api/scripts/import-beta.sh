@@ -25,7 +25,11 @@ rm -rf "$out" && mkdir -p "$out/export"
 step() { echo "$1: $(( $(date +%s) - t0 )) s" | tee -a "$out/timings.txt"; t0=$(date +%s); }
 t0=$(date +%s)
 
-pg_restore --no-owner --no-acl --exit-on-error -d "$PGDATABASE" "$dump" 2>&1 | { grep -viE "insert|values|copy" || true; } | cut -c1-200
+# The backups are made by a newer pg_dump than this PostgreSQL 16: its
+# "SET transaction_timeout" is dropped. Errors are shown without their
+# context lines, which can hold row data.
+pg_restore --no-owner --no-acl -f - "$dump" | grep -v '^SET transaction_timeout' \
+  | psql -q -v ON_ERROR_STOP=1 2>&1 > /dev/null | { grep -viE "insert|values|copy|context|line [0-9]" || true; } | cut -c1-200
 step "restore into PostgreSQL"
 
 tables=$(node --input-type=module -e '
