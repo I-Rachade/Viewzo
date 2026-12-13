@@ -3,6 +3,10 @@
 // statements never hit an ON DELETE RESTRICT, which D1 checks at once even
 // with deferred foreign keys. Fails on a cycle of required references.
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export function deleteOrder() {
 
 const sql = readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8");
 const parents = new Map();
@@ -21,4 +25,9 @@ while (left.size) {
     left.delete(t);
   }
 }
-console.log(order.join(" "));
+return order;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  console.log(deleteOrder().join(" "));
+}
