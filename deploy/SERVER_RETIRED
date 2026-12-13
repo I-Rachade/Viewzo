@@ -1,0 +1,5 @@
+viewzo.app, www.viewzo.app and api.viewzo.app run on Cloudflare Workers since
+2026-12-13 (phase 5 of cloudflare/PLAN-MIGRATION.md). While this file exists,
+the Deploy workflow does not touch the server: its API stays stopped, and only
+PostgreSQL and its backups remain there as a fallback (phase 6).
+Way back: workflow "Cloudflare production", action rollback, then delete this file.
