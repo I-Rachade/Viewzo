@@ -16,6 +16,15 @@ on:
     branches: [main]
     paths: [cloudflare/**, frontend/web/**, .github/workflows/cloudflare-beta.yml]
   workflow_dispatch:
+    inputs:
+      import_production:
+        description: "Phase 4: replace the beta data with the newest production backup (R2 viewzo-backups)"
+        type: boolean
+        default: false
+      backup:
+        description: "Backup to import (for example viewzo-2026-12-13T030000Z.dump). Empty: the newest of the last 14 days."
+        required: false
+        default: ""
 
 concurrency:
   group: cloudflare-beta
@@ -166,3 +175,72 @@ jobs:
             sleep 10
           done
           echo "::warning::beta.viewzo.app does not answer yet (DNS of the custom domain can take a few minutes)."
+
+  # Phase 4 (section 10 of the plan): a real copy of production in the beta,
+  # from the newest daily backup in R2. Only when started by hand with
+  # import_production. The repository is public and so are these logs: the
+  # scripts print counts and timings, never rows or amounts.
+  import:
+    needs: deploy
+    if: github.event_name == 'workflow_dispatch' && inputs.import_production
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: viewzo
+          POSTGRES_PASSWORD: import
+          POSTGRES_DB: viewzo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U viewzo -d viewzo"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PGHOST: localhost
+      PGUSER: viewzo
+      PGPASSWORD: import
+      PGDATABASE: viewzo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+
+      - name: Beta D1 id
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
+          test -n "$id" || { echo "::error::viewzo-beta not found: run the Cloudflare beta workflow first"; exit 1; }
+          sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
+
+      - name: Newest backup of production
+        env:
+          BACKUP: ${{ inputs.backup }}
+        run: |
+          if [ -n "$BACKUP" ]; then
+            names="$BACKUP"
+          else
+            names=$(for d in $(seq 0 13); do echo "viewzo-$(date -u -d "-$d day" +%Y-%m-%d)T030000Z.dump"; done)
+          fi
+          for name in $names; do
+            if npx wrangler r2 object get "viewzo-backups/postgres/$name" --remote --file /tmp/backup.dump > /dev/null 2>&1; then
+              echo "Backup: $name ($(stat -c %s /tmp/backup.dump) bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::No backup found in viewzo-backups/postgres for: $names"
+          exit 1
+
+      - name: Import into the beta and check
+        run: |
+          start=$(date +%s)
+          bash scripts/import-beta.sh /tmp/backup.dump --remote | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Total: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f /tmp/backup.dump
+
+      - name: Beta still answers
+        run: curl -fsS https://api-beta.viewzo.app/health
