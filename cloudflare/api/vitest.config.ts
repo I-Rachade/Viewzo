@@ -22,6 +22,8 @@ export default defineConfig(async () => {
             ZEDEKA_API_URL: "https://zedeka.test",
             ZEDEKA_API_KEY: "zdk_test",
             LIVE_READER_JURISDICTION: "none",
+            // Google sign-in, checked against keys made by the test.
+            GOOGLE_CLIENT_IDS: "web-client.test,android-client.test",
           },
         },
       }),
