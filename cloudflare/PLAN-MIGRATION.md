@@ -37,7 +37,7 @@ Tout est vérifié par le CI de GitHub (workflow « Cloudflare probe »), dans l
 | 1 | **Bêta isolée** : D1 `viewzo-beta`, R2 `viewzo-beta-files`, Worker sur une adresse de test (par ex. `api-beta.viewzo.app`). Test du vrai live TikTok et mesure de latence. Aucune donnée réelle. | ton accord, un jeton API Cloudflare (Workers, D1, R2, Durable Objects) mis par toi dans les secrets GitHub, Workers Paid, `EULER_API_KEY` | supprimer le Worker et la base bêta |
 | 2 | **Portage de l'API**, module par module, de NestJS vers Hono (environ 17 000 lignes). Ordre : connexion complète (codes Didit, e-mail, rafraîchissement, staff) → utilisateurs et pays → portefeuille et paiements → créateurs, comptes, identité (photos dans R2) → campagnes, preuves, litiges → notifications, journal d'audit → live → connexions aux réseaux. Les 48 transactions interactives sont réécrites en lots D1 + gardes dans la base, chacune avec un test de concurrence. Mêmes réponses JSON que l'API actuelle : l'appli mobile et le site ne changent pas. | rien de nouveau (CI) | le serveur actuel reste en production |
 | 3 | **Site web** sur Workers avec OpenNext, sur `beta.viewzo.app` (voir section 9). viewzo.app reste sur le serveur jusqu'à la bascule. | les mêmes secrets que l'étape 1 | supprimer le Worker `viewzo-web-beta` |
-| 4 | **Répétition avec une copie réelle** : export de la production, import dans la bêta, contrôle, mesure de la durée. | ton accord pour lire la production (lecture seule) | rien n'est modifié en production |
+| 4 | **Répétition avec une copie réelle** : export de la production, import dans la bêta, contrôle, mesure de la durée (voir section 10). | ton accord pour lire la production (lecture seule) ✅ donné le 13 décembre | rien n'est modifié en production |
 | 5 | **Bascule** : site en lecture seule quelques minutes, dernier export, import dans D1, gardes de l'argent posées après l'import, puis `api.viewzo.app` pointé vers le Worker (Cloudflare est déjà devant le serveur, c'est un changement de route). Tests rapides. | ton accord, un créneau calme | remettre la route vers le serveur ; il garde ses données jusqu'à l'import |
 | 6 | **Après** : le serveur reste allumé 2 à 4 semaines en secours, puis arrêt. Sauvegardes : D1 Time Travel (30 jours) + export régulier vers R2. | ton accord pour l'arrêt | rallumer le serveur |
 
@@ -122,3 +122,14 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 - **Essai en local** : site sur workerd et API Cloudflare (`wrangler dev`, D1 locale). Accueil, connexion par e-mail et mot de passe, tableau de bord, Marché et back-office s'affichent ; les en-têtes de sécurité (CSP, X-Frame-Options) sont bien envoyés.
 - **CI** : le job `web` de `cloudflare-probe.yml` construit le site et vérifie que les pages principales répondent. `cloudflare-beta.yml` le déploie sur `beta.viewzo.app` une fois les secrets Cloudflare en place.
 - **Pourquoi OpenNext plutôt que vinext** : Cloudflare conseille vinext pour les nouveaux projets, mais vinext réécrit Next.js sur Vite et ne couvre pas tout. OpenNext fait tourner le vrai Next.js du site, sans réécriture.
+
+## 10. Phase 4 : une copie réelle dans la bêta
+
+- **Source** : la sauvegarde quotidienne de la production, déjà dans le bucket R2 `viewzo-backups` (faite chaque nuit à 3 h UTC par `deploy/backup` sur le serveur). Le serveur et sa base ne sont ni contactés ni modifiés.
+- **Lancement** : à la main, workflow « Cloudflare beta import » (`.github/workflows/cloudflare-beta-import.yml`). Il prend la sauvegarde la plus récente des 14 derniers jours, ou celle qu'on lui donne.
+- **Étapes** (`cloudflare/api/scripts/import-beta.sh`) : restauration dans un PostgreSQL jetable du runner, export de chaque table, conversion pour D1, essai sur une D1 locale, puis la D1 `viewzo-beta` est vidée et remplie, les gardes de l'argent remises après l'import.
+- **Contrôles** (`scripts/verify-beta.mjs`) : même nombre de lignes dans chaque table, même argent par type et statut de transaction, gardes en place. La durée de chaque étape et la taille de la base vont dans le résumé du workflow.
+- **Confidentialité** : le dépôt est public, donc ses journaux CI aussi. Les scripts n'affichent ni lignes ni montants, et rien n'est gardé comme artefact.
+- **Dans la bêta** : pas de vrais paiements (`PAYMENT_MODE=local`), pas d'e-mails ni de SMS (codes et mails seulement journalisés), donc les vrais utilisateurs ne reçoivent rien. Les photos d'identité et autres fichiers restent sur le serveur ; ils seront copiés vers R2 à la bascule.
+- **Relancer** le workflow remplace simplement le contenu de la bêta par une copie plus récente.
+
