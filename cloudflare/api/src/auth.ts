@@ -126,6 +126,8 @@ interface RegisterTicket {
   value: string;
 }
 
+const EMAIL_TAKEN = "Cette adresse e-mail est déjà utilisée par un autre compte";
+
 async function readTicket(env: Env, token: string): Promise<RegisterTicket> {
   try {
     const ticket = (await verify(token, env.JWT_SECRET, "HS256")) as unknown as RegisterTicket;
@@ -141,6 +143,20 @@ async function readTicket(env: Env, token: string): Promise<RegisterTicket> {
 let decoyHash: Promise<string> | undefined;
 
 export const auth = new Hono<App>();
+
+// --- First screen: the phone number decides between login and sign-up. ----
+
+// Tells whether a number has an account, so the limit is the strict one.
+auth.post("/phone/check", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string }>(c, { identifier });
+  const db = prismaFor(c.env);
+  const { e164, country } = parsePhone(dto.identifier, c.env.DEFAULT_REGION);
+  const user = await findByContact(db, { kind: "phone", value: e164 });
+  if (user) return c.json({ phone: e164, exists: true, hasPassword: !!user.passwordHash });
+  // Said now rather than after the whole form.
+  await assertCountriesAllowed(db, country, SIGNUP_CLOSED);
+  return c.json({ phone: e164, exists: false, hasPassword: false });
+});
 
 // --- Sign-up: code to the email or phone, then the password. ---------------
 
@@ -168,22 +184,40 @@ auth.post("/register/verify", limit("CHECK_LIMIT"), async (c) => {
 });
 
 auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
-  const dto = await body<{ ticket: string; password: string; role: "CREATOR" | "ADVERTISER"; firstName?: string; country?: string }>(c, {
+  const dto = await body<{
+    ticket: string;
+    password: string;
+    role: "CREATOR" | "ADVERTISER";
+    firstName?: string;
+    country?: string;
+    email?: string;
+  }>(c, {
     ticket: { rules: [isString] },
     password: { rules: password },
     role: { rules: [oneOf(["CREATOR", "ADVERTISER"])] },
     firstName: { optional: true, rules: [isString, length(1, 40)] },
     country: { optional: true, rules: [matches(/^[A-Z]{2}$/)] },
+    // Typed at a phone sign-up; confirmed later in the profile.
+    email: { optional: true, rules: [isString, length(3, 254)] },
   });
   const ticket = await readTicket(c.env, dto.ticket);
   const country = ticket.kind === "phone" ? parsePhone(ticket.value, c.env.DEFAULT_REGION).country : dto.country;
   if (!country || !isSupportedCountry(country)) fail(400, "Choisis ton pays");
-  const user = await register(prismaFor(c.env), {
+  const db = prismaFor(c.env);
+  let pendingEmail: string | undefined;
+  if (ticket.kind === "phone" && dto.email) {
+    const id = parseIdentifier(dto.email, c.env.DEFAULT_REGION);
+    if (id.kind !== "email") fail(400, "Adresse e-mail invalide");
+    if (await findByContact(db, id)) fail(409, EMAIL_TAKEN);
+    pendingEmail = id.value;
+  }
+  const user = await register(db, {
     contact: { kind: ticket.kind, value: ticket.value },
     country,
     passwordHash: await hashPassword(dto.password),
     role: dto.role,
     firstName: dto.firstName,
+    pendingEmail,
   });
   return sendSession(c, { ...(await session(c, user)), isNew: true }, 201);
 });

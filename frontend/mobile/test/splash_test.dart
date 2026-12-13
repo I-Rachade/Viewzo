@@ -34,7 +34,7 @@ void main() {
     await tester.tap(find.text('Commencer à gagner'));
     await tester.pumpAndSettle();
     expect(find.text('Commencer à gagner'), findsNothing);
-    expect(find.byKey(const Key('identifier')), findsOneWidget);
+    expect(find.byKey(const Key('phone')), findsOneWidget);
   });
 
   testWidgets('goes straight on when already signed in', (tester) async {

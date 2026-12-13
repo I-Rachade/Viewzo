@@ -1,5 +1,6 @@
 import { ProfileType } from '@prisma/client';
 import {
+  IsEmail,
   IsIn,
   IsOptional,
   IsString,
@@ -30,4 +31,10 @@ export class RegisterCompleteDto {
   @IsOptional()
   @Matches(/^[A-Z]{2}$/)
   country?: string;
+
+  // Typed at a phone sign-up; kept to confirm later in the profile.
+  @IsOptional()
+  @IsEmail({}, { message: 'Adresse e-mail invalide' })
+  @MaxLength(254)
+  email?: string;
 }

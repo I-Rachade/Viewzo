@@ -37,6 +37,9 @@ interface RegisterTicket {
   value: string;
 }
 
+const EMAIL_TAKEN =
+  'Cette adresse e-mail est déjà utilisée par un autre compte';
+
 @Injectable()
 export class AuthService {
   // Compared against when the account does not exist, so a wrong identifier
@@ -53,6 +56,22 @@ export class AuthService {
     private readonly sessions: SessionsService,
     private readonly countries: CountriesService,
   ) {}
+
+  /**
+   * The sign-in screen starts with a phone number: a known one asks for the
+   * password, a new one starts the sign-up. Throttled per address, as it
+   * tells whether a number has an account.
+   */
+  async checkPhone(raw: string) {
+    const { e164, country } = this.parsePhone(raw);
+    const user = await this.users.findByContact({ kind: 'phone', value: e164 });
+    if (user) {
+      return { phone: e164, exists: true, hasPassword: !!user.passwordHash };
+    }
+    // Said now rather than after the whole form.
+    await this.countries.assertAllowed(country, SIGNUP_CLOSED);
+    return { phone: e164, exists: false, hasPassword: false };
+  }
 
   // Code-only login kept for accounts from before passwords. An account with
   // a password signs in with it: a code alone (a stolen SMS, a swapped SIM)
@@ -126,6 +145,7 @@ export class AuthService {
       role: ProfileType;
       country?: string;
       firstName?: string;
+      email?: string;
     },
     client: ClientInfo,
   ) {
@@ -137,12 +157,24 @@ export class AuthService {
     if (!country || !isSupportedCountry(country)) {
       throw new BadRequestException('Choisis ton pays');
     }
+    // A phone sign-up may give an e-mail; it is proven later in the profile.
+    const pendingEmail =
+      ticket.kind === 'phone' && input.email
+        ? input.email.trim().toLowerCase()
+        : undefined;
+    if (
+      pendingEmail &&
+      (await this.users.findByContact({ kind: 'email', value: pendingEmail }))
+    ) {
+      throw new ConflictException(EMAIL_TAKEN);
+    }
     const user = await this.users.register({
       contact: { kind: ticket.kind, value: ticket.value },
       country,
       passwordHash: await hashPassword(input.password),
       role: input.role,
       firstName: input.firstName,
+      pendingEmail,
     });
     return { ...(await this.session(user, client)), isNew: true };
   }

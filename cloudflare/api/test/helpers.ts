@@ -18,6 +18,7 @@ export async function makeUser(opts: { level?: number; balance?: number; staffRo
   const user = await db.user.create({
     data: {
       email,
+      emailVerifiedAt: new Date(),
       country: "TG",
       priorityRank: counter.lastRank,
       passwordHash: await hashPassword("secret-password"),

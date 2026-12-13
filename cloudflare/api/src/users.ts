@@ -61,7 +61,9 @@ export function toView(env: Env, user: UserWithProfiles) {
   return {
     id: user.id,
     phone: user.phone,
-    email: user.email,
+    email: user.emailVerifiedAt ? user.email : null,
+    // Typed at sign-up, not proven yet: the profile offers to confirm it.
+    pendingEmail: user.emailVerifiedAt ? null : user.email,
     firstName: user.firstName,
     hasPassword: user.passwordHash !== null,
     phoneRequired: phoneRequired(user),
@@ -94,10 +96,23 @@ export async function assertCountriesAllowed(
   }
 }
 
-export function findByContact(db: Db, contact: { kind: "email" | "phone"; value: string }) {
-  return db.user.findUnique({
+// An e-mail only counts once proven: one typed at a phone sign-up opens
+// nothing and blocks nobody until its code is checked.
+export async function findByContact(db: Db, contact: { kind: "email" | "phone"; value: string }) {
+  const user = await db.user.findUnique({
     where: contact.kind === "email" ? { email: contact.value } : { phone: contact.value },
     include: { profiles: true },
+  });
+  if (contact.kind === "email" && user && !user.emailVerifiedAt) return null;
+  return user;
+}
+
+// Takes an unproven e-mail off whichever account typed it, so that the one
+// proving it (or typing it last) can use it.
+function releaseUnverifiedEmail(db: Db, email: string, exceptUserId?: string) {
+  return db.user.updateMany({
+    where: { email, emailVerifiedAt: null, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) },
+    data: { email: null },
   });
 }
 
@@ -135,14 +150,18 @@ export async function register(
     passwordHash: string;
     role: ProfileType;
     firstName?: string;
+    // Typed at a phone sign-up, proven later in the profile.
+    pendingEmail?: string;
   },
 ) {
   const now = new Date();
+  const email = input.contact.kind === "email" ? input.contact.value : input.pendingEmail;
+  if (email) await releaseUnverifiedEmail(db, email);
   try {
     return await createRanked(db, input.country, {
       ...(input.contact.kind === "email"
         ? { email: input.contact.value, emailVerifiedAt: now }
-        : { phone: input.contact.value, phoneVerifiedAt: now }),
+        : { phone: input.contact.value, phoneVerifiedAt: now, email: input.pendingEmail }),
       passwordHash: input.passwordHash,
       firstName: cleanFirstName(input.firstName),
       profiles: { create: { type: input.role } },
@@ -171,6 +190,7 @@ export async function findOrCreateByPhone(db: Db, phone: string, country: string
 
 export async function setContact(db: Db, userId: string, contact: { kind: "email" | "phone"; value: string }) {
   const now = new Date();
+  if (contact.kind === "email") await releaseUnverifiedEmail(db, contact.value, userId);
   try {
     return await db.user.update({
       where: { id: userId },

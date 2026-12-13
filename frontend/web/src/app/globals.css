@@ -1734,3 +1734,126 @@ ul.files {
   display: grid;
   gap: 12px;
 }
+
+/* Way in: phone first, recap of what was given, profile cards, Google. */
+.signup-recap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-tint);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.signup-recap svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.signup-recap span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.signup-recap .link {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.role-pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.role-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border);
+  background: var(--field);
+  color: var(--text);
+  text-align: left;
+}
+
+.role-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+.role-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+.role-card.selected .role-icon {
+  background: var(--surface);
+}
+
+.role-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.role-text small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.phone-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phone-label {
+  font-weight: 600;
+}
+
+.phone-row {
+  display: flex;
+  gap: 8px;
+}
+
+.phone-input {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--field);
+}
+
+.phone-input:focus-within {
+  border-color: var(--accent);
+}
+
+.phone-code {
+  padding-left: 14px;
+  font-weight: 600;
+}
+
+.auth .phone-input input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  outline: none;
+}

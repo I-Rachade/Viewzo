@@ -37,6 +37,7 @@ class UserView {
   UserView({
     required this.phone,
     required this.email,
+    this.pendingEmail,
     this.firstName,
     required this.hasPassword,
     this.phoneRequired = false,
@@ -49,6 +50,7 @@ class UserView {
   factory UserView.fromJson(Map<String, dynamic> json) => UserView(
     phone: json['phone'] as String?,
     email: json['email'] as String?,
+    pendingEmail: json['pendingEmail'] as String?,
     firstName: json['firstName'] as String?,
     hasPassword: json['hasPassword'] as bool? ?? false,
     phoneRequired: json['phoneRequired'] as bool? ?? false,
@@ -67,6 +69,9 @@ class UserView {
   final String? phone;
   final String? email;
 
+  /// Typed at a phone sign-up, not confirmed yet.
+  final String? pendingEmail;
+
   /// Null until given at sign-up, on the web or by the verified ID.
   final String? firstName;
   final bool hasPassword;
@@ -77,6 +82,14 @@ class UserView {
   final int priorityRank;
   final bool isFounder;
   final List<UserProfile> profiles;
+}
+
+/// What the first screen learns about a phone number.
+class PhoneCheck {
+  PhoneCheck(this.phone, {required this.exists, required this.hasPassword});
+  final String phone;
+  final bool exists;
+  final bool hasPassword;
 }
 
 class ApiException implements Exception {
@@ -160,6 +173,16 @@ class ApiClient {
   /// Random id kept on this phone; the team sees when accounts share one.
   String? deviceId;
 
+  /// Whether [identifier] (a phone number) already has an account.
+  Future<PhoneCheck> phoneCheck(String identifier) async {
+    final body = await _post('/auth/phone/check', {'identifier': identifier});
+    return PhoneCheck(
+      body['phone'] as String,
+      exists: body['exists'] as bool,
+      hasPassword: body['hasPassword'] as bool,
+    );
+  }
+
   /// [identifier] is an e-mail address or a phone number.
   Future<String> registerStart(String identifier) async {
     final body = await _post('/auth/register/start', {
@@ -177,13 +200,15 @@ class ApiClient {
     return body['ticket'] as String;
   }
 
-  /// [country] (ISO2) is only needed for e-mail sign-ups.
+  /// [country] (ISO2) is only needed for e-mail sign-ups, [email] is the one
+  /// typed at a phone sign-up (confirmed later).
   Future<UserView> registerComplete({
     required String ticket,
     required String password,
     required ProfileType role,
     String? country,
     String? firstName,
+    String? email,
   }) async {
     return _signIn(
       await _post('/auth/register/complete', {
@@ -192,6 +217,7 @@ class ApiClient {
         'role': role.code,
         'firstName': ?firstName,
         'country': ?country,
+        'email': ?email,
       }),
     );
   }

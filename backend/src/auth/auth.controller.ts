@@ -39,6 +39,14 @@ function client(req: Request) {
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  // First screen: does this phone number already have an account?
+  @Post('phone/check')
+  @Throttle(CHECK)
+  @HttpCode(200)
+  checkPhone(@Body() dto: IdentifierDto) {
+    return this.auth.checkPhone(dto.identifier);
+  }
+
   // Sign-up: code to the email or phone, then the password.
   @Post('register/start')
   @Throttle(SEND_CODE)

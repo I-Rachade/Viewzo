@@ -16,7 +16,7 @@ import 'creator_lives_screen.dart';
 import 'live_screen.dart';
 import 'market_screen.dart';
 import 'my_shop_screen.dart';
-import 'login_screen.dart';
+import 'welcome_screen.dart';
 import 'notifications_screen.dart';
 import 'phone_required_screen.dart';
 import 'skills_screen.dart';
@@ -137,7 +137,12 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _addContact(IdentifierKind kind) async {
     final user = await showShadDialog<UserView>(
       context: context,
-      builder: (_) => _AddContactDialog(api: widget.session.api, kind: kind),
+      builder: (_) => _AddContactDialog(
+        api: widget.session.api,
+        kind: kind,
+        // The e-mail typed at sign-up only needs its code.
+        initial: kind == IdentifierKind.email ? _user?.pendingEmail : null,
+      ),
     );
     if (user != null) setState(() => _user = user);
   }
@@ -160,7 +165,7 @@ class _HomeScreenState extends State<HomeScreen>
     await widget.session.clear();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => LoginScreen(session: widget.session)),
+      MaterialPageRoute(builder: (_) => WelcomeScreen(session: widget.session)),
     );
   }
 
@@ -1047,19 +1052,24 @@ class _ProfileTab extends StatelessWidget {
       IconData icon,
       String? value,
       String addLabel,
-      IdentifierKind kind,
-    ) => _Row(
+      IdentifierKind kind, {
+      String? pending,
+    }) => _Row(
       icon: icon,
       iconColor: value == null ? colors.mutedForeground : null,
       iconBackground: value == null ? colors.muted : null,
-      title: value ?? 'Non renseigné',
+      title: value ?? pending ?? 'Non renseigné',
+      subtitle: value == null && pending != null ? 'À confirmer' : null,
       trailing: value == null
           ? ShadButton.link(
               size: ShadButtonSize.sm,
               padding: EdgeInsets.zero,
               onPressed: () => onAddContact(kind),
               child: Flexible(
-                child: Text(addLabel, overflow: TextOverflow.ellipsis),
+                child: Text(
+                  pending != null ? 'Confirmer' : addLabel,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             )
           : null,
@@ -1081,6 +1091,7 @@ class _ProfileTab extends StatelessWidget {
                   user.email,
                   'Ajouter un e-mail',
                   IdentifierKind.email,
+                  pending: user.pendingEmail,
                 ),
                 contact(
                   LucideIcons.phone,
@@ -1205,9 +1216,14 @@ class _ProfileTab extends StatelessWidget {
 /// Asks for the missing e-mail or number, sends it a code and confirms it.
 /// Pops with the refreshed user once verified.
 class _AddContactDialog extends StatefulWidget {
-  const _AddContactDialog({required this.api, required this.kind});
+  const _AddContactDialog({
+    required this.api,
+    required this.kind,
+    this.initial,
+  });
   final ApiClient api;
   final IdentifierKind kind;
+  final String? initial;
 
   @override
   State<_AddContactDialog> createState() => _AddContactDialogState();
@@ -1215,7 +1231,7 @@ class _AddContactDialog extends StatefulWidget {
 
 class _AddContactDialogState extends State<_AddContactDialog>
     with CodeFormState<_AddContactDialog> {
-  final _identifier = TextEditingController();
+  late final _identifier = TextEditingController(text: widget.initial);
   final _code = TextEditingController();
 
   bool get _email => widget.kind == IdentifierKind.email;

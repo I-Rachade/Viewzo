@@ -70,13 +70,30 @@ export class UsersService {
     }
   }
 
-  findByContact(contact: Contact) {
-    return this.prisma.user.findUnique({
+  // An e-mail only counts once proven: one typed at a phone sign-up opens
+  // nothing and blocks nobody until its code is checked.
+  async findByContact(contact: Contact) {
+    const user = await this.prisma.user.findUnique({
       where:
         contact.kind === 'email'
           ? { email: contact.value }
           : { phone: contact.value },
       include: { profiles: true },
+    });
+    if (contact.kind === 'email' && user && !user.emailVerifiedAt) return null;
+    return user;
+  }
+
+  // Takes an unproven e-mail off whichever account typed it, so that the one
+  // proving it (or typing it last) can use it.
+  private releaseUnverifiedEmail(email: string, exceptUserId?: string) {
+    return this.prisma.user.updateMany({
+      where: {
+        email,
+        emailVerifiedAt: null,
+        ...(exceptUserId ? { id: { not: exceptUserId } } : {}),
+      },
+      data: { email: null },
     });
   }
 
@@ -87,14 +104,21 @@ export class UsersService {
     passwordHash: string;
     role: ProfileType;
     firstName?: string;
+    pendingEmail?: string;
   }) {
-    const { contact, country, passwordHash, role } = input;
+    const { contact, country, passwordHash, role, pendingEmail } = input;
     const now = new Date();
+    const email = contact.kind === 'email' ? contact.value : pendingEmail;
+    if (email) await this.releaseUnverifiedEmail(email);
     try {
       return await this.createRanked(country, {
         ...(contact.kind === 'email'
           ? { email: contact.value, emailVerifiedAt: now }
-          : { phone: contact.value, phoneVerifiedAt: now }),
+          : {
+              phone: contact.value,
+              phoneVerifiedAt: now,
+              email: pendingEmail,
+            }),
         passwordHash,
         firstName: cleanFirstName(input.firstName),
         profiles: { create: { type: role } },
@@ -108,6 +132,9 @@ export class UsersService {
   // Adds or replaces the email or phone of an existing account.
   async setContact(userId: string, contact: Contact) {
     const now = new Date();
+    if (contact.kind === 'email') {
+      await this.releaseUnverifiedEmail(contact.value, userId);
+    }
     try {
       return await this.prisma.user.update({
         where: { id: userId },
@@ -181,7 +208,9 @@ export class UsersService {
     return {
       id: user.id,
       phone: user.phone,
-      email: user.email,
+      email: user.emailVerifiedAt ? user.email : null,
+      // Typed at sign-up, not proven yet: the profile offers to confirm it.
+      pendingEmail: user.emailVerifiedAt ? null : user.email,
       firstName: user.firstName,
       hasPassword: user.passwordHash !== null,
       // Creators without a verified phone can only look around until they add one.

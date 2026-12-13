@@ -13,6 +13,8 @@ export interface UserView {
   // At least one of phone and email is set.
   phone: string | null;
   email: string | null;
+  // Typed at a phone sign-up, not confirmed yet.
+  pendingEmail?: string | null;
   // Null until given at sign-up, on the dashboard or by the verified ID.
   firstName: string | null;
   hasPassword: boolean;
@@ -184,6 +186,11 @@ interface Session {
 
 // identifier = an email address or a phone number.
 export const authApi = {
+  phoneCheck: (identifier: string) =>
+    call<{ phone: string; exists: boolean; hasPassword: boolean }>(
+      "/auth/phone/check",
+      post({ identifier }),
+    ),
   registerStart: (identifier: string) =>
     call<{ sentTo: string }>("/auth/register/start", post({ identifier })),
   registerVerify: (identifier: string, code: string) =>
@@ -197,6 +204,8 @@ export const authApi = {
     role: "CREATOR" | "ADVERTISER";
     country?: string;
     firstName?: string;
+    // Typed at a phone sign-up, confirmed later.
+    email?: string;
   }) => call<Session>("/auth/register/complete", post(body)),
   login: (identifier: string, password: string) =>
     call<Session>("/auth/login", post({ identifier, password })),

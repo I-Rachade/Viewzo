@@ -1,0 +1,73 @@
+"use client";
+
+import {
+  getCountryCallingCode,
+  parsePhoneNumberFromString,
+  type CountryCode,
+} from "libphonenumber-js/min";
+import { useId } from "react";
+import { CountrySelect } from "../country-select";
+
+function callingCode(country: string) {
+  try {
+    return getCountryCallingCode(country as CountryCode);
+  } catch {
+    return "";
+  }
+}
+
+/** "+22890123456" → "+228 90 12 34 56". */
+export function showNumber(e164: string) {
+  return parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;
+}
+
+/** The number as the API reads it: typed with +/00 as is, else with the country's code. */
+export function fullNumber(country: string, value: string) {
+  const typed = value.trim();
+  if (typed.startsWith("+") || typed.startsWith("00")) return typed;
+  const code = callingCode(country);
+  return code ? `+${code} ${typed}` : typed;
+}
+
+// Country (flag) and number, the country's code shown in front of it.
+export function PhoneField({
+  label = "Ton numéro de téléphone",
+  country,
+  onCountry,
+  value,
+  onChange,
+}: {
+  label?: string;
+  country: string;
+  onCountry: (code: string) => void;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const code = callingCode(country);
+  const labelId = useId();
+  return (
+    <div className="phone-field">
+      <span className="phone-label" id={labelId}>
+        {label}
+      </span>
+      <div className="phone-row">
+        <CountrySelect value={country} onChange={onCountry} required />
+        <div className="phone-input">
+          {code && !value.trim().startsWith("+") && (
+            <span className="phone-code">+{code}</span>
+          )}
+          <input
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel-national"
+            aria-labelledby={labelId}
+            placeholder={country === "TG" ? "90 12 34 56" : "Ton numéro"}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            required
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

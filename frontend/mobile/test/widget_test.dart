@@ -53,53 +53,53 @@ bool enabled(WidgetTester tester, String text) =>
       _ => throw StateError('No button for $text'),
     };
 
-/// Goes from the login screen to the password step of the e-mail sign-up.
-Future<void> reachPasswordStep(WidgetTester tester) async {
-  await tester.tap(find.text('Pas encore de compte ? Créer un compte'));
-  await tester.pumpAndSettle();
-  expect(find.text('Étape 1 sur 4'), findsOneWidget);
-  await tester.tap(find.text("Je veux gagner de l'argent avec mes réseaux"));
-  await tester.pumpAndSettle();
-
-  expect(find.text('Étape 2 sur 4'), findsOneWidget);
-  // Closed, the country field shows only the flag; open, flag and name.
-  expect(find.text('🇹🇬'), findsOneWidget);
-  await tester.tap(find.text('🇹🇬'));
-  await tester.pumpAndSettle();
-  expect(find.text('Togo'), findsOneWidget);
-  await tester.tap(find.text('Bénin'));
-  await tester.pumpAndSettle();
-  expect(find.text('🇧🇯'), findsOneWidget);
-  expect(find.text('Bénin'), findsNothing);
+Future<void> enter(WidgetTester tester, String key, String text) async {
   await tester.enterText(
-    find.byKey(const Key('identifier')),
-    'ama@exemple.com',
+    find.descendant(
+      of: find.byKey(Key(key)),
+      matching: find.byType(EditableText),
+    ),
+    text,
   );
   await tester.pump();
-  await tester.tap(find.text('Recevoir un code'));
-  await tester.pumpAndSettle();
-
-  expect(find.text('Étape 3 sur 4'), findsOneWidget);
-  expect(find.text('Code envoyé à a***@exemple.com'), findsOneWidget);
-  await tester.enterText(find.byKey(const Key('code')), '123456');
-  await tester.tap(find.text('Valider'));
-  await tester.pumpAndSettle();
-  expect(find.text('Étape 4 sur 4'), findsOneWidget);
 }
 
-MockClientHandler registerBackend({
+/// The phone-first backend: [known] numbers have an account.
+MockClientHandler welcomeBackend({
+  Set<String> known = const {},
+  bool hasPassword = true,
   void Function(Map<String, dynamic> body)? onComplete,
   void Function()? onStart,
+  void Function(Map<String, dynamic> body)? onLogin,
 }) => (request) async {
-  if (request.url.path == '/countries') return json(['TG', 'BJ']);
+  switch (request.url.path) {
+    case '/countries':
+      return json(['TG', 'BJ']);
+  }
   final body = jsonDecode(request.body) as Map<String, dynamic>;
   switch (request.url.path) {
+    case '/auth/phone/check':
+      expect(body['identifier'], '+228 90 12 34 56');
+      final phone = '+22890123456';
+      final exists = known.contains(phone);
+      return json({
+        'phone': phone,
+        'exists': exists,
+        'hasPassword': exists && hasPassword,
+      });
+    case '/auth/login':
+      onLogin?.call(body);
+      return json({
+        'accessToken': 'token',
+        'refreshToken': 'refresh',
+        'user': userJson(),
+      });
     case '/auth/register/start':
       onStart?.call();
-      expect(body['identifier'], 'ama@exemple.com');
-      return json({'sentTo': 'a***@exemple.com'});
+      expect(body['identifier'], '+22890123456');
+      return json({'sentTo': '+22890123456'});
     case '/auth/register/verify':
-      expect(body['code'], '123456');
+      expect(body, {'identifier': '+22890123456', 'code': '123456'});
       return json({'ticket': 'ticket-1'});
     case '/auth/register/complete':
       onComplete?.call(body);
@@ -107,174 +107,106 @@ MockClientHandler registerBackend({
         'accessToken': 'token',
         'refreshToken': 'refresh',
         'isNew': true,
-        'user': userJson(),
+        'user': userJson(email: null, phone: '+22890123456'),
       }, 201);
   }
   return json({}, 404);
 };
 
+Future<void> startWith(WidgetTester tester, Session session) async {
+  await tester.pumpWidget(
+    ViewzoApp(session: session, loggedIn: false, showSplash: false),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> typeNumber(WidgetTester tester) async {
+  expect(find.text('Bienvenue'), findsOneWidget);
+  expect(find.text('+228'), findsOneWidget);
+  await enter(tester, 'phone', '90 12 34 56');
+  await tester.tap(find.text('Continuer'));
+  await tester.pumpAndSettle();
+}
+
+/// From the first screen to the code step of a new number.
+Future<void> reachCodeStep(WidgetTester tester) async {
+  await typeNumber(tester);
+  expect(find.text('Créer ton compte'), findsOneWidget);
+  expect(find.text('+228 90123456'), findsOneWidget);
+  expect(enabled(tester, 'Recevoir le code par SMS'), isFalse);
+  await tester.tap(find.text('Annonceur'));
+  await enter(tester, 'firstName', ' Kofi ');
+  await enter(tester, 'email', 'kofi@exemple.com');
+  expect(enabled(tester, 'Recevoir le code par SMS'), isTrue);
+  await tester.tap(find.text('Recevoir le code par SMS'));
+  await tester.pumpAndSettle();
+  expect(find.text('Vérification'), findsOneWidget);
+}
+
+Future<void> reachPasswordStep(WidgetTester tester) async {
+  await reachCodeStep(tester);
+  await tester.enterText(find.byKey(const Key('code')), '123456');
+  await tester.tap(find.text('Valider'));
+  await tester.pumpAndSettle();
+  expect(find.text('Ton mot de passe'), findsOneWidget);
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('logs in with an e-mail and a password', (tester) async {
-    final session = sessionWith((request) async {
-      expect(request.url.path, '/auth/login');
-      final body = jsonDecode(request.body);
-      expect(body['identifier'], 'ama@exemple.com');
-      expect(body['password'], 'secret123');
-      return json({
-        'accessToken': 'token',
-        'refreshToken': 'refresh',
-        'user': userJson(),
+  testWidgets('a known number logs in with its password', (tester) async {
+    Map<String, dynamic>? login;
+    final session = sessionWith(
+      welcomeBackend(known: {'+22890123456'}, onLogin: (b) => login = b),
+    );
+    await startWith(tester, session);
+    await typeNumber(tester);
+
+    expect(find.text('Connexion'), findsOneWidget);
+    expect(find.text('+228 90123456'), findsOneWidget);
+    await enter(tester, 'password', 'secret123');
+    await tester.tap(find.text('Se connecter'));
+    await tester.pumpAndSettle();
+
+    expect(login, {'identifier': '+22890123456', 'password': 'secret123'});
+    expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
+    expect(session.api.token, 'token');
+  });
+
+  testWidgets(
+    'a new number signs up: profile, first name, e-mail, SMS code, password',
+    (tester) async {
+      Map<String, dynamic>? completed;
+      final session = sessionWith(
+        welcomeBackend(onComplete: (body) => completed = body),
+      );
+      await startWith(tester, session);
+      await reachPasswordStep(tester);
+
+      expect(enabled(tester, 'Créer mon compte'), isFalse);
+      await enter(tester, 'password', 'secret123');
+      await enter(tester, 'confirm', 'secret123');
+      expect(enabled(tester, 'Créer mon compte'), isTrue);
+      await tester.tap(find.text('Créer mon compte'));
+      await tester.pumpAndSettle();
+
+      expect(completed, {
+        'ticket': 'ticket-1',
+        'password': 'secret123',
+        'role': 'ADVERTISER',
+        'firstName': 'Kofi',
+        'email': 'kofi@exemple.com',
       });
-    });
-
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
-    );
-    expect(find.text('E-mail'), findsOneWidget);
-    expect(find.text('Téléphone'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const Key('identifier')),
-      'ama@exemple.com',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('password')),
-        matching: find.byType(EditableText),
-      ),
-      'secret123',
-    );
-    await tester.tap(find.text('Se connecter'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
-    expect(find.text('Badge Fondateur'), findsOneWidget);
-    await tester.tap(find.text('Profil'));
-    await tester.pumpAndSettle();
-    expect(find.text('ama@exemple.com'), findsOneWidget);
-    expect(find.text('Ajouter un numéro'), findsOneWidget);
-    expect(session.api.token, 'token');
-    final store = session.store as MemoryStore;
-    expect(store.values['viewzo.access'], 'token');
-    expect(store.values['viewzo.refresh'], 'refresh');
-  });
-
-  testWidgets('shows the login error from the server', (tester) async {
-    final session = sessionWith(
-      (_) async => json({
-        'message': ['Identifiant ou mot de passe incorrect'],
-      }, 401),
-    );
-
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
-    );
-    await tester.enterText(
-      find.byKey(const Key('identifier')),
-      'ama@exemple.com',
-    );
-    await tester.tap(find.text('Se connecter'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Identifiant ou mot de passe incorrect'), findsOneWidget);
-  });
-
-  testWidgets('opens the define-password screen for accounts without one', (
-    tester,
-  ) async {
-    final session = sessionWith(
-      (_) async => json({
-        'code': 'PASSWORD_NOT_SET',
-        'message': 'Aucun mot de passe sur ce compte',
-      }, 403),
-    );
-
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
-    );
-    await tester.tap(find.text('Téléphone'));
-    await tester.pump();
-    await tester.enterText(find.byKey(const Key('identifier')), '+22890123456');
-    await tester.tap(find.text('Se connecter'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Définis ton mot de passe'), findsOneWidget);
-    expect(find.text('+22890123456'), findsOneWidget);
-    expect(find.text('Numéro de téléphone'), findsOneWidget);
-    expect(find.text('Recevoir un code'), findsOneWidget);
-  });
-
-  testWidgets('signs up by e-mail through the 4 steps', (tester) async {
-    Map<String, dynamic>? completed;
-    final session = sessionWith(
-      registerBackend(onComplete: (body) => completed = body),
-    );
-
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
-    );
-    await reachPasswordStep(tester);
-    expect(enabled(tester, 'Créer mon compte'), isFalse);
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('firstName')),
-        matching: find.byType(EditableText),
-      ),
-      ' Kofi ',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('password')),
-        matching: find.byType(EditableText),
-      ),
-      'secret123',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('confirm')),
-        matching: find.byType(EditableText),
-      ),
-      'secret123',
-    );
-    await tester.pump();
-    expect(enabled(tester, 'Créer mon compte'), isTrue);
-    await tester.tap(find.text('Créer mon compte'));
-    await tester.pumpAndSettle();
-
-    expect(completed, {
-      'ticket': 'ticket-1',
-      'password': 'secret123',
-      'firstName': 'Kofi',
-      'role': 'CREATOR',
-      'country': 'BJ',
-    });
-    expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
-    expect(session.api.token, 'token');
-  });
+      expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
+      expect(session.api.token, 'token');
+    },
+  );
 
   testWidgets('tells when the two passwords differ', (tester) async {
-    final session = sessionWith(registerBackend());
-
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
-    );
+    await startWith(tester, sessionWith(welcomeBackend()));
     await reachPasswordStep(tester);
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('password')),
-        matching: find.byType(EditableText),
-      ),
-      'secret123',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('confirm')),
-        matching: find.byType(EditableText),
-      ),
-      'secret124',
-    );
-    await tester.pump();
+    await enter(tester, 'password', 'secret123');
+    await enter(tester, 'confirm', 'secret124');
 
     expect(find.text('Les mots de passe ne correspondent pas'), findsOneWidget);
     expect(enabled(tester, 'Créer mon compte'), isFalse);
@@ -282,22 +214,11 @@ void main() {
 
   testWidgets('locks "Renvoyer le code" for 2 minutes', (tester) async {
     var starts = 0;
-    final session = sessionWith(registerBackend(onStart: () => starts++));
-
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
+    await startWith(
+      tester,
+      sessionWith(welcomeBackend(onStart: () => starts++)),
     );
-    await tester.tap(find.text('Pas encore de compte ? Créer un compte'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Je veux faire connaître ma marque'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('identifier')),
-      'ama@exemple.com',
-    );
-    await tester.pump();
-    await tester.tap(find.text('Recevoir un code'));
-    await tester.pumpAndSettle();
+    await reachCodeStep(tester);
 
     final resend = find.textContaining('Renvoyer le code dans');
     expect(resend, findsOneWidget);
@@ -310,37 +231,105 @@ void main() {
     await tester.pump();
     expect(starts, 1);
 
-    // Back on the identifier step, the same address stays locked.
-    await tester.tap(find.text("Changer d'adresse e-mail"));
+    // Back on the details, the same number stays locked.
+    await tester.tap(find.text('Modifier'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Nouveau code dans'), findsOneWidget);
+    expect(enabled(tester, 'Recevoir le code par SMS'), isFalse);
     expect(find.text("J'ai déjà un code"), findsOneWidget);
   });
 
-  testWidgets('says when the account already exists', (tester) async {
+  testWidgets('opens the define-password screen for a number without one', (
+    tester,
+  ) async {
     final session = sessionWith(
-      (_) async => json({'message': 'Un compte existe déjà'}, 409),
+      welcomeBackend(known: {'+22890123456'}, hasPassword: false),
     );
+    await startWith(tester, session);
+    await typeNumber(tester);
 
-    await tester.pumpWidget(
-      ViewzoApp(session: session, loggedIn: false, showSplash: false),
-    );
-    await tester.tap(find.text('Pas encore de compte ? Créer un compte'));
+    expect(find.text('Définis ton mot de passe'), findsOneWidget);
+    expect(find.text('+22890123456'), findsOneWidget);
+  });
+
+  testWidgets('logs in with an e-mail and a password', (tester) async {
+    Map<String, dynamic>? login;
+    final session = sessionWith(welcomeBackend(onLogin: (b) => login = b));
+    await startWith(tester, session);
+    await tester.tap(find.text("Se connecter avec l'e-mail"));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Je veux faire connaître ma marque'));
+
+    expect(find.text('E-mail'), findsOneWidget);
+    expect(find.text('Téléphone'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('identifier')),
+      'ama@exemple.com',
+    );
+    await enter(tester, 'password', 'secret123');
+    await tester.tap(find.text('Se connecter'));
+    await tester.pumpAndSettle();
+
+    expect(login, {'identifier': 'ama@exemple.com', 'password': 'secret123'});
+    expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
+    expect(find.text('Badge Fondateur'), findsOneWidget);
+    await tester.tap(find.text('Profil'));
+    await tester.pumpAndSettle();
+    expect(find.text('ama@exemple.com'), findsOneWidget);
+    expect(find.text('Ajouter un numéro'), findsOneWidget);
+    final store = session.store as MemoryStore;
+    expect(store.values['viewzo.access'], 'token');
+    expect(store.values['viewzo.refresh'], 'refresh');
+  });
+
+  testWidgets('shows the login error from the server', (tester) async {
+    final session = sessionWith((request) async {
+      if (request.url.path == '/countries') return json(['TG']);
+      return json({
+        'message': ['Identifiant ou mot de passe incorrect'],
+      }, 401);
+    });
+    await startWith(tester, session);
+    await tester.tap(find.text("Se connecter avec l'e-mail"));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('identifier')),
       'ama@exemple.com',
     );
-    await tester.pump();
-    await tester.tap(find.text('Recevoir un code'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Un compte existe déjà'), findsOneWidget);
     await tester.tap(find.text('Se connecter'));
     await tester.pumpAndSettle();
-    expect(find.text('Connexion'), findsOneWidget);
+
+    expect(find.text('Identifiant ou mot de passe incorrect'), findsOneWidget);
+  });
+
+  testWidgets('offers to confirm the e-mail typed at sign-up', (tester) async {
+    final session = sessionWith((request) async {
+      switch (request.url.path) {
+        case '/auth/contact/request':
+          expect(jsonDecode(request.body)['identifier'], 'kofi@exemple.com');
+          return json({'sentTo': 'kofi@exemple.com'});
+      }
+      return json({}, 404);
+    });
+    session.api.token = 'token';
+    await tester.pumpWidget(
+      VzApp(
+        home: HomeScreen(
+          session: session,
+          initialUser: UserView.fromJson({
+            ...userJson(email: null, phone: '+22890123456'),
+            'pendingEmail': 'kofi@exemple.com',
+          }),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Profil'));
+    await tester.pumpAndSettle();
+    expect(find.text('kofi@exemple.com'), findsOneWidget);
+    expect(find.text('À confirmer'), findsOneWidget);
+    await tester.tap(find.text('Confirmer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recevoir un code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Code envoyé à kofi@exemple.com'), findsOneWidget);
   });
 
   testWidgets('adds a phone number from the home screen', (tester) async {
