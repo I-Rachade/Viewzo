@@ -126,7 +126,7 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 ## 10. Phase 4 : une copie réelle dans la bêta
 
 - **Source** : la sauvegarde quotidienne de la production, déjà dans le bucket R2 `viewzo-backups` (faite chaque nuit à 3 h UTC par `deploy/backup` sur le serveur). Le serveur et sa base ne sont ni contactés ni modifiés.
-- **Lancement** : à la main, workflow « Cloudflare beta import » (`.github/workflows/cloudflare-beta-import.yml`). Il prend la sauvegarde la plus récente des 14 derniers jours, ou celle qu'on lui donne.
+- **Lancement** : à la main, workflow « Cloudflare beta » (`.github/workflows/cloudflare-beta.yml`) lancé avec la case `import_production`. Il prend la sauvegarde la plus récente des 14 derniers jours, ou celle qu'on lui donne.
 - **Étapes** (`cloudflare/api/scripts/import-beta.sh`) : restauration dans un PostgreSQL jetable du runner, export de chaque table, conversion pour D1, essai sur une D1 locale, puis la D1 `viewzo-beta` est vidée et remplie, les gardes de l'argent remises après l'import.
 - **Contrôles** (`scripts/verify-beta.mjs`) : même nombre de lignes dans chaque table, même argent par type et statut de transaction, gardes en place. La durée de chaque étape et la taille de la base vont dans le résumé du workflow.
 - **Confidentialité** : le dépôt est public, donc ses journaux CI aussi. Les scripts n'affichent ni lignes ni montants, et rien n'est gardé comme artefact.
