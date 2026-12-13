@@ -212,6 +212,19 @@ jobs:
           SINCE: 3 days ago
         run: bash scripts/copy-uploads.sh
 
+      # Custom domains refuse a hostname that still has its own DNS record
+      # (they are kept in /tmp/dns.json and in R2 for the way back).
+      - name: Free the three addresses
+        id: dns
+        if: env.ACTION == 'cutover'
+        run: |
+          cf=https://api.cloudflare.com/client/v4
+          for h in viewzo.app www.viewzo.app api.viewzo.app; do
+            for id in $(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$cf/zones/$ZONE/dns_records?name=$h" | jq -r '.result[].id'); do
+              curl -fsS -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$cf/zones/$ZONE/dns_records/$id" > /dev/null
+            done
+          done
+
       - name: api.viewzo.app and the jobs on the Worker
         id: api
         if: env.ACTION == 'cutover'
@@ -237,11 +250,28 @@ jobs:
           echo "Outage: $(( $(date +%s) - OUTAGE_START )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           test -n "$ok"
 
-      - name: Failed before the addresses moved, the server's API starts again
-        if: failure() && env.ACTION == 'cutover' && steps.stop.outcome == 'success' && steps.api.outcome != 'success'
+      # Any failure after the API stopped: everything goes back to the server.
+      - name: Failed, back to the server
+        if: failure() && env.ACTION == 'cutover' && steps.stop.outcome == 'success'
         run: |
+          set +e
+          cf=https://api.cloudflare.com/client/v4
+          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
+          # The Worker loses its addresses and its jobs again.
+          for h in viewzo.app www.viewzo.app api.viewzo.app; do
+            for id in $(curl -fsS "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains?hostname=$h" | jq -r '.result[].id'); do
+              curl -fsS -X DELETE "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains/$id" > /dev/null
+            done
+          done
+          npx wrangler deploy --env prodprep > /dev/null
+          # The DNS records of before, where they are missing.
+          jq -c '.[]' /tmp/dns.json | while read -r rec; do
+            name=$(jq -r .name <<< "$rec")
+            n=$(curl -fsS "${auth[@]}" "$cf/zones/$ZONE/dns_records?name=$name" | jq '.result | length')
+            [ "$n" = 0 ] && curl -fsS -X POST "${auth[@]}" "$cf/zones/$ZONE/dns_records" --data "$rec" > /dev/null
+          done
           ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose start api'
-          echo "::error::Switch stopped before the addresses moved: the server's API runs again, nothing changed for users."
+          echo "::error::Switch failed: addresses, jobs and API are back on the server." | tee -a "$GITHUB_STEP_SUMMARY"
 
       # --------------------------------------------------------------- rollback
       - name: Addresses back to the server
@@ -257,8 +287,11 @@ jobs:
               curl -fsS -X DELETE "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains/$id" > /dev/null
             done
           done
+          npx wrangler deploy --env prodprep > /dev/null
           jq -c '.[]' /tmp/dns.json | while read -r rec; do
-            curl -fsS -X POST "${auth[@]}" "$cf/zones/$zone/dns_records" --data "$rec" > /dev/null
+            name=$(jq -r .name <<< "$rec")
+            n=$(curl -fsS "${auth[@]}" "$cf/zones/$zone/dns_records?name=$name" | jq '.result | length')
+            [ "$n" = 0 ] && curl -fsS -X POST "${auth[@]}" "$cf/zones/$zone/dns_records" --data "$rec" > /dev/null
           done
           rm -f /tmp/dns.json
           echo "viewzo.app, www and api point to the server again" | tee -a "$GITHUB_STEP_SUMMARY"
