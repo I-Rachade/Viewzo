@@ -38,7 +38,7 @@ Tout est vérifié par le CI de GitHub (workflow « Cloudflare probe »), dans l
 | 2 | **Portage de l'API**, module par module, de NestJS vers Hono (environ 17 000 lignes). Ordre : connexion complète (codes Didit, e-mail, rafraîchissement, staff) → utilisateurs et pays → portefeuille et paiements → créateurs, comptes, identité (photos dans R2) → campagnes, preuves, litiges → notifications, journal d'audit → live → connexions aux réseaux. Les 48 transactions interactives sont réécrites en lots D1 + gardes dans la base, chacune avec un test de concurrence. Mêmes réponses JSON que l'API actuelle : l'appli mobile et le site ne changent pas. | rien de nouveau (CI) | le serveur actuel reste en production |
 | 3 | **Site web** sur Workers avec OpenNext, sur `beta.viewzo.app` (voir section 9). viewzo.app reste sur le serveur jusqu'à la bascule. | les mêmes secrets que l'étape 1 | supprimer le Worker `viewzo-web-beta` |
 | 4 | **Répétition avec une copie réelle** : export de la production, import dans la bêta, contrôle, mesure de la durée (voir section 10). | ton accord pour lire la production (lecture seule) ✅ donné le 13 décembre | rien n'est modifié en production |
-| 5 | **Bascule** : site en lecture seule quelques minutes, dernier export, import dans D1, gardes de l'argent posées après l'import, puis `api.viewzo.app` pointé vers le Worker (Cloudflare est déjà devant le serveur, c'est un changement de route). Tests rapides. | ton accord, un créneau calme | remettre la route vers le serveur ; il garde ses données jusqu'à l'import |
+| 5 ✅ | **Bascule** (faite le 13 décembre, coupure de 68 s) : site en lecture seule quelques minutes, dernier export, import dans D1, gardes de l'argent posées après l'import, puis `api.viewzo.app` pointé vers le Worker (Cloudflare est déjà devant le serveur, c'est un changement de route). Tests rapides. | ton accord, un créneau calme | remettre la route vers le serveur ; il garde ses données jusqu'à l'import |
 | 6 | **Après** : le serveur reste allumé 2 à 4 semaines en secours, puis arrêt. Sauvegardes : D1 Time Travel (30 jours) + export régulier vers R2. | ton accord pour l'arrêt | rallumer le serveur |
 
 ## 4. Ce qui reste sur le serveur actuel
@@ -143,3 +143,6 @@ Go de Rachade le 13 décembre (« passe à la phase 5 », coupure « maintenant 
 3. **rollback** : les trois adresses reviennent au serveur et son API redémarre. Ce qui a été écrit sur Cloudflare entre-temps n'y est pas recopié.
 
 Après la bascule, le fichier `deploy/SERVER_RETIRED` empêche le workflow Deploy de relancer l'API du serveur. Sinon, elle tournerait à côté du Worker, avec ses tâches et les vraies clés. Le serveur garde PostgreSQL et ses sauvegardes, en secours, 2 à 4 semaines (phase 6).
+
+**Fait le 13 décembre 2026** : 3ᵉ essai réussi, coupure de 68 secondes. 109 lignes dans 40 tables, l'argent identique et les gardes en place. api.viewzo.app/health et viewzo.app/login répondent 200 depuis les Workers. Les deux premiers essais sont revenus seuls au serveur : le premier à cause d'un enregistrement DNS restant, le deuxième à cause du cache DNS du runner (coupures d'environ 7 et 3 minutes). `deploy/SERVER_RETIRED` est en place.
+
