@@ -132,7 +132,7 @@ jobs:
           umask 077
           ssh "deploy@$HOST" 'cd /opt/viewzo && docker inspect "$(docker compose ps -a -q api)" --format "{{json .Config.Env}}"' > /tmp/server-env.json
           jq --argjson keys "$keys" '
-            map(capture("^(?<k>[^=]+)=(?<v>.*)$")) | map(select(.k as $k | $keys | index($k)) | select(.v != ""))
+            map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | map(select(.key as $k | $keys | index($k)) | select(.value != ""))
             | from_entries' /tmp/server-env.json > /tmp/secrets.json
           rm -f /tmp/server-env.json
           echo "Settings copied: $(jq -r 'keys | join(", ")' /tmp/secrets.json)" | tee -a "$GITHUB_STEP_SUMMARY"
