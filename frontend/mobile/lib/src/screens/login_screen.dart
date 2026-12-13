@@ -6,11 +6,17 @@ import '../session.dart';
 import '../ui/widgets.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
-import 'register_screen.dart';
+import 'welcome_screen.dart';
+import 'welcome_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.session});
+  const LoginScreen({
+    super.key,
+    required this.session,
+    this.initialKind = IdentifierKind.phone,
+  });
   final Session session;
+  final IdentifierKind initialKind;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -20,7 +26,7 @@ class _LoginScreenState extends State<LoginScreen>
     with CodeFormState<LoginScreen> {
   final _identifier = TextEditingController();
   final _password = TextEditingController();
-  var _kind = IdentifierKind.email;
+  late var _kind = widget.initialKind;
 
   Future<void> _login() => run(() async {
     final identifier = _identifier.text.trim();
@@ -40,6 +46,21 @@ class _LoginScreenState extends State<LoginScreen>
       );
     }
   });
+
+  /// Back to the number-first screen, or a new Google address finishing its
+  /// sign-up there.
+  void _welcome([GoogleSignup? google]) {
+    final navigator = Navigator.of(context);
+    if (google == null && navigator.canPop()) {
+      navigator.pop();
+      return;
+    }
+    navigator.pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => WelcomeScreen(session: widget.session, google: google),
+      ),
+    );
+  }
 
   void _open(Widget screen) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
@@ -109,6 +130,12 @@ class _LoginScreenState extends State<LoginScreen>
               ),
             ),
           ),
+          GoogleButton(
+            api: widget.session.api,
+            onSignedIn: (user) => openHome(context, widget.session, user),
+            onSignup: _welcome,
+            onError: (message) => setState(() => error = message),
+          ),
           errorText(),
           const SizedBox(height: 12),
           ShadButton.ghost(
@@ -128,10 +155,10 @@ class _LoginScreenState extends State<LoginScreen>
           ),
           ShadButton.link(
             width: double.infinity,
-            onPressed: () => _open(RegisterScreen(session: widget.session)),
+            onPressed: _welcome,
             child: const Flexible(
               child: Text(
-                'Pas encore de compte ? Créer un compte',
+                'Pas encore de compte ? Commencer avec ton numéro',
                 overflow: TextOverflow.ellipsis,
               ),
             ),

@@ -3,7 +3,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'src/api_client.dart';
 import 'src/screens/home_screen.dart';
-import 'src/screens/login_screen.dart';
+import 'src/screens/welcome_screen.dart';
 import 'src/screens/splash_screen.dart';
 import 'src/session.dart';
 import 'src/ui/theme.dart';
@@ -30,7 +30,7 @@ class ViewzoApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final start = loggedIn
         ? HomeScreen(session: session)
-        : LoginScreen(session: session);
+        : WelcomeScreen(session: session);
     return VzApp(
       home: showSplash
           ? SplashScreen(next: start, waitForStart: !loggedIn)
