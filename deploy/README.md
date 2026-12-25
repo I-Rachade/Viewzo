@@ -1,5 +1,7 @@
 # Deployment auf einem VPS
 
+> **Nicht mehr in Betrieb.** Der Server ist seit dem 13.12.2026 abgeschaltet, viewzo.app läuft auf Cloudflare (siehe [`../README.md`](../README.md#deployment)). Der Workflow „Deploy“ startet nur noch von Hand. Die Anleitung bleibt für den Fall einer Rückkehr.
+
 Die Web-App und die API laufen mit Docker Compose auf einem eigenen Server. Cloudflare steht davor (Domain, DNS, CDN, Angriffsschutz), Datenbank-Backups landen täglich in Cloudflare R2. Die Mobile-Apps laufen nicht auf dem Server, sie gehen in den App Store und Play Store und sprechen nur mit der API.
 
 ```

@@ -117,7 +117,7 @@ Le plan détaillé (décembre 2026, avec le Marché, les lives, les réservation
 ## 9. Phase 3 : le site web sur Workers
 
 - **Sans toucher au site actuel.** `cloudflare/web/build.sh` copie `frontend/web` dans `cloudflare/web/.build`, y ajoute la configuration Cloudflare et construit avec OpenNext. `frontend/web` ne change pas : une fusion ne redéploie donc pas viewzo.app.
-- **Next.js 16.4.6 pour la copie Cloudflare.** OpenNext 1.21 demande au moins 16.4.5 ; le site est en 16.4.2. Le site actuel passera à la même version au moment de la bascule.
+- **Next.js 16.4.6 pour la copie Cloudflare.** OpenNext 1.21 demande au moins 16.4.5 ; le site est en 16.4.2. Depuis l'étape « protéger », `frontend/web` a la même version.
 - **Cache Components coupés.** Avec eux, chaque page reste bloquée dans workerd (OpenNext ne les gère pas encore). Le site n'utilise pas `"use cache"` : les pages perdent seulement leur coque statique et sont rendues à chaque visite. À réactiver quand OpenNext les prendra en charge.
 - **Essai en local** : site sur workerd et API Cloudflare (`wrangler dev`, D1 locale). Accueil, connexion par e-mail et mot de passe, tableau de bord, Marché et back-office s'affichent ; les en-têtes de sécurité (CSP, X-Frame-Options) sont bien envoyés.
 - **CI** : le job `web` de `cloudflare-probe.yml` construit le site et vérifie que les pages principales répondent. `cloudflare-beta.yml` le déploie sur `beta.viewzo.app` une fois les secrets Cloudflare en place.

@@ -3,7 +3,7 @@
 //   node scripts/pg-to-d1.mjs <export-dir> <out.sql>
 //
 // <export-dir> holds one <Model>.json per table, each a JSON array of rows as
-// produced by `SELECT json_agg(t) FROM "<Model>" t` (see rehearse-migration.sh).
+// produced by `SELECT json_agg(t) FROM "<Model>" t` (see import-beta.sh).
 // Values are written the way Prisma writes them on D1, so the Worker reads
 // migrated rows exactly like rows it created itself:
 // - DateTime: ISO text in UTC with "+00:00" (2026-10-19T15:53:12.120+00:00),

@@ -4,6 +4,10 @@ export interface Env {
   // "none" only in local tests: workerd has no jurisdictions.
   LIVE_READER_JURISDICTION?: string;
   FILES: R2Bucket;
+  // Daily copies of the database and the files (src/backup.ts).
+  BACKUPS: R2Bucket;
+  // Who hears about failures besides the super admins (src/alerts.ts), comma-separated.
+  ALERT_EMAIL?: string;
   // "production" turns on the config check (src/config-check.ts);
   // "development" allows the refresh cookie over plain http.
   ENVIRONMENT?: string;

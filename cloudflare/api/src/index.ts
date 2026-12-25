@@ -13,6 +13,7 @@ import { proofFiles, proofs } from "./proofs";
 import { disputes, staffDisputes, staffPosts } from "./posts";
 import { report } from "./report";
 import { connectionCallbacks, connections } from "./connections";
+import { report as reportProblem, routeOf } from "./alerts";
 import { scheduled } from "./jobs";
 import { me } from "./me";
 import { modules, staffModules } from "./modules";
@@ -115,8 +116,13 @@ app.notFound((c) =>
 );
 
 app.onError((err, c) => {
-  if (err instanceof HTTPException) return err.getResponse();
-  console.error(err);
+  const known = err instanceof HTTPException;
+  if (!known) console.error(err);
+  // Also a 503 of ours: a payment, code or mail provider that does not answer.
+  if (!known || err.status >= 500) {
+    c.executionCtx.waitUntil(reportProblem(c.env, `${c.req.method} ${routeOf(new URL(c.req.url).pathname)}`, err));
+  }
+  if (known) return err.getResponse();
   return c.json({ statusCode: 500, message: "Internal server error" }, 500);
 });
 

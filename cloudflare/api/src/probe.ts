@@ -11,6 +11,7 @@ import { hashPassword } from "./password";
  *   GET  /_probe                       page to open on a phone in Lomé (latency)
  *   GET  /_probe/db                    one D1 read, where it was served from
  *   GET  /_probe/scrypt                one password hash (CPU time in the logs)
+ *   GET  /_probe/fail                  fails on purpose: the alert must arrive
  *   GET  /_probe/egress                the IP address outgoing calls come from
  *   GET  /_probe/providers             can the Worker reach each provider's API
  *   POST /_probe/live/:user            connect to a real TikTok live
@@ -50,6 +51,10 @@ probe.get("/db", async (c) => {
     d1Primary: meta.served_by_primary ?? null,
     users: result?.n ?? 0,
   });
+});
+
+probe.get("/fail", () => {
+  throw new Error("Erreur provoquée pour tester l’alerte");
 });
 
 probe.get("/scrypt", async (c) => {

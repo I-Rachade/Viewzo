@@ -1,5 +1,7 @@
 # Viewzo Backend
 
+> **Eingefroren.** viewzo.app läuft seit dem 13.12.2026 mit der API in [`cloudflare/api`](../cloudflare/api/README.md). Neuerungen kommen nur dorthin; hier wird nichts mehr geändert.
+
 REST-API mit NestJS, Prisma und PostgreSQL. Redis steht in `docker-compose.yml` bereit (für spätere Jobs wie View-Abfragen und Timer), wird aber noch nicht genutzt.
 
 ## Starten
