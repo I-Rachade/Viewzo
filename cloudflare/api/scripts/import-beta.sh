@@ -6,7 +6,7 @@
 #  1. the dump (a daily backup of production, see deploy/backup) is restored
 #     into a throwaway PostgreSQL (PGHOST/PGUSER/PGPASSWORD/PGDATABASE),
 #  2. every table is exported as JSON and turned into SQL for D1
-#     (scripts/pg-to-d1.mjs, as in the rehearsal),
+#     (scripts/pg-to-d1.mjs),
 #  3. a local D1 gets the schema, the rows and the wallet guards, and
 #     scripts/verify-beta.mjs compares it with PostgreSQL,
 #  4. with --remote only: the beta D1 (viewzo-beta) is emptied, filled with the

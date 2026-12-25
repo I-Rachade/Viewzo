@@ -1,6 +1,5 @@
 // Reads backend/prisma/schema.prisma (PostgreSQL) without any dependency, so
-// the same description drives the SQLite schema for D1 (full-schema.mjs) and
-// the data export from PostgreSQL to D1 (pg-to-d1.mjs).
+// that rows of the old database can be exported to D1 (pg-to-d1.mjs).
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

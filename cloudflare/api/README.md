@@ -1,53 +1,38 @@
-# Probe: Viewzo-API auf Cloudflare Workers mit D1
+# Viewzo-API auf Cloudflare Workers
 
-Schritt 0 des Plans „Viewzo komplett auf Cloudflare“. Hier wird geprüft, ob die schwierigen Teile der API ohne eigenen Server laufen: Login, Geldbuchungen ohne PostgreSQL-Transaktionen und das Mitlesen von TikTok-Lives. Die echte API in `backend/` bleibt unverändert, viewzo.app ist nicht betroffen.
+Die API von viewzo.app (seit dem 13.12.2026): Hono, Prisma und D1 (SQLite), Dateien in R2, TikTok-Lives in einem Durable Object, Hintergrundjobs per Cron. **Neuerungen kommen nur hierher.** Das alte Backend in `backend/` ist eingefroren.
 
-| Datei | Inhalt |
+| Ordner | Inhalt |
 | --- | --- |
-| `prisma/schema.prisma` | Tabellen User, Session, UserProfile, Transaction, Payment als SQLite für D1 |
-| `migrations/0001_init.sql` | daraus erzeugtes SQL (`npm run db:sql`) |
-| `migrations/0002_wallet_guards.sql` | Sperren in der Datenbank, die `pg_advisory_xact_lock` ersetzen |
-| `src/auth.ts` | `POST /auth/login` (E-Mail oder Telefon + Passwort), Sessions, Bearer-Token |
-| `src/wallet.ts` | `GET /wallet`, `POST /wallet/withdrawals`, `POST /staff/wallet/withdrawals/:id/approve` |
-| `src/live.ts` | Durable Object `LiveReader`: eine Instanz pro laufendem TikTok-Live |
-| `src/files.ts` | Beweis-Screenshots in R2 statt auf der Server-Festplatte, signierte Links |
-| `src/jobs.ts` | Hintergrundjobs per Cron Trigger statt `setInterval` |
-| `scripts/full-schema.mjs` | ganzes Backend-Schema (32 Tabellen) als SQLite für D1 (`npm run schema:full`) |
-| `scripts/rehearse-migration.sh` | Probelauf: PostgreSQL-Daten nach D1 übertragen und prüfen (CI) |
+| `src/index.ts` | alle Routen |
+| `src/jobs.ts` | Jobs alle 10 Minuten (Views, Kampagnen abschließen, Sicherung …) und jede Minute (Live-Erinnerungen) |
+| `src/backup.ts`, `src/alerts.ts` | tägliche Sicherung und Meldungen ans Team, siehe [`../SAUVEGARDES.md`](../SAUVEGARDES.md) |
+| `prisma/schema.prisma` | die Tabellen |
+| `migrations/` | die SQL-Änderungen, in der Reihenfolge ihrer Nummern |
+| `test/` | Tests im Workers-Runtime mit lokaler D1 und R2 |
 
-Den Migrationsplan (auf Französisch) enthält `../PLAN-MIGRATION.md`.
-
-## Ergebnisse
-
-- **Prisma 7 läuft im Workers-Runtime mit D1** (`@prisma/adapter-d1`, ohne Rust-Engine). Gebündelt etwa 1,3 MB komprimiert, passt in Workers Paid (Grenze 10 MB).
-- **Login** mit denselben Regeln wie `backend/src/auth`: scrypt-Passwörter (dieselben Hashes, also keine neuen Passwörter nötig), Sperre nach 5 Fehlversuchen auch bei gleichzeitigen Versuchen, Sessions in der Datenbank, Telefonnummer auch im lokalen Format.
-- **Geld ohne interaktive Transaktionen.** Eine Abhebung schreibt Zahlung und Buchung in einem D1-Batch (ganz oder gar nicht). Den Kontostand prüft ein Trigger in der Datenbank, mit derselben Formel wie `WalletService.balance()`. 20 gleichzeitige Abhebungen von je 1000 bei 5000 Guthaben: genau 5 gehen durch, Saldo 0. Zur Kontrolle: der alte Weg (erst lesen, dann schreiben) ohne Sperre zahlt in demselben Test alle 20 aus.
-- **Freigaben** sind Compare-and-set (`WHERE status = 'REQUESTED'`): drei gleichzeitige Klicks, eine Freigabe. Eine abgeschlossene Zahlung kann auch per SQL nicht wieder geöffnet werden.
-- **TikTok-Live.** `tiktok-live-connector` lädt im Worker nicht (sein HTTP-Client braucht Node-Interna). Die Protokoll-Bibliothek darunter (`tiktok-live-proto`) läuft aber, ebenso gzip und WebSockets. Der `LiveReader` dekodiert TikTok-Frames und speichert Kommentare ohne Dubletten. Was fehlt, ist der Verbindungsaufbau zu TikTok (Raum finden, URL über die Euler-Sign-API signieren); das braucht einen echten Live und den `EULER_API_KEY` und ist der nächste Test.
+Wie der Umzug vom Server ablief, steht auf Französisch in [`../PLAN-MIGRATION.md`](../PLAN-MIGRATION.md).
 
 ## Lokal ausführen
 
 ```bash
 cd cloudflare/api
 npm install          # erzeugt auch den Prisma-Client
-npm test             # Tests im Workers-Runtime mit lokaler D1
-npm run dev          # lokale API auf http://localhost:8787
-```
-
-Für `npm run dev` vorher die Tabellen anlegen und ein Secret setzen:
-
-```bash
+npm test
 npx wrangler d1 migrations apply viewzo-probe --local
 echo 'JWT_SECRET=lokal-mindestens-32-zeichen-langes-geheimnis' > .dev.vars
+npm run dev          # http://localhost:8787
 ```
 
-## Beta-Adresse (erst nach Freigabe)
+## Datenbank ändern
 
-Braucht ein Cloudflare-API-Token mit Rechten für Workers, D1 und Durable Objects:
+1. Tabelle oder Spalte in `prisma/schema.prisma` ändern.
+2. `npm run db:new -- kurzer_name` schreibt die nächste Migration, zum Beispiel `migrations/0004_kurzer_name.sql`.
+3. Das SQL lesen. Prisma kennt die Trigger aus `0002_wallet_guards.sql` nicht: Baut eine Migration `Transaction` oder `Payment` neu auf (`DROP TABLE`), müssen die Trigger darin neu angelegt werden. Alte Zeilen brauchen für neue Pflichtspalten einen Wert.
+4. `npx prisma generate`, dann `npm test`.
 
-```bash
-npx wrangler d1 create viewzo-beta        # ID in wrangler.jsonc unter env.beta eintragen
-npx wrangler d1 migrations apply viewzo-beta --remote --env beta
-npx wrangler secret put JWT_SECRET --env beta
-npm run deploy:beta
-```
+Das CI prüft, dass Schema und Migrationen übereinstimmen (`npm run db:check`), dass keine Migration aus `main` nachträglich geändert wurde und dass eine Sicherung sich in eine leere Datenbank zurückspielen lässt (`npm run restore:rehearse`).
+
+## Online stellen
+
+Ein Merge auf `main` geht auf die Beta (beta.viewzo.app). Auf viewzo.app kommt er erst mit dem Workflow „Cloudflare production“, Aktion `deploy`.

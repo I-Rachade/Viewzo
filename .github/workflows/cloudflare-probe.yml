@@ -6,9 +6,9 @@ name: Cloudflare probe
 on:
   push:
     branches: [main]
-    paths: [cloudflare/**, backend/prisma/**, frontend/web/**, .github/workflows/cloudflare-probe.yml]
+    paths: [cloudflare/**, frontend/web/**, .github/workflows/cloudflare-probe.yml]
   pull_request:
-    paths: [cloudflare/**, backend/prisma/**, frontend/web/**, .github/workflows/cloudflare-probe.yml]
+    paths: [cloudflare/**, frontend/web/**, .github/workflows/cloudflare-probe.yml]
 
 defaults:
   run:
@@ -69,43 +69,28 @@ jobs:
           curl -sI http://127.0.0.1:8787/ | grep -qi '^content-security-policy:'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/nope)" = 404
 
-  # The whole backend schema on D1, and existing PostgreSQL data moved into
-  # it, with a throwaway PostgreSQL inside the CI runner.
-  migration-rehearsal:
+  # The database: the migrations give exactly the schema the Worker is built
+  # with, migrations already on main are never rewritten (they are applied in
+  # production), and a daily copy goes back into an empty database.
+  database:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: viewzo
-          POSTGRES_PASSWORD: rehearsal
-          POSTGRES_DB: viewzo
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U viewzo -d viewzo"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      PGHOST: localhost
-      PGUSER: viewzo
-      PGPASSWORD: rehearsal
-      PGDATABASE: viewzo
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: cloudflare/api/package-lock.json
       - run: npm ci
-      - name: Full backend schema as SQLite for D1
+      - run: npm run db:check
+      - name: Migrations on main are unchanged
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          npm run schema:full
-          npx wrangler d1 execute viewzo-probe --local --persist-to build/schema-check --file build/full/init.sql > /dev/null
-          tables=$(grep -c '^CREATE TABLE' build/full/init.sql)
-          echo "Full schema on local D1: $tables tables" | tee -a "$GITHUB_STEP_SUMMARY"
-          # The Worker uses this schema: a backend change has to come with
-          # `npm run schema:full` in cloudflare/api.
-          git diff --exit-code -- prisma/schema.prisma migrations/0001_init.sql \
-            || { echo "::error::cloudflare/api schema is out of date: run npm run schema:full"; exit 1; }
-      - name: Move PostgreSQL rows into D1 and check them
-        run: npm run rehearse | tee -a "$GITHUB_STEP_SUMMARY"
+          changed=$(git diff --name-status --no-renames "$BASE...HEAD" -- migrations | grep -v '^A' || true)
+          test -z "$changed" || { echo "::error::Write a new migration instead of changing: $changed"; exit 1; }
+      - name: Back up and restore, on this runner
+        run: npm run restore:rehearse | tee -a "$GITHUB_STEP_SUMMARY"
