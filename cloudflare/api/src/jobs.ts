@@ -1,3 +1,5 @@
+import { forgetOldAlerts, report, tellTeam } from "./alerts";
+import { backupDatabase, backupFiles } from "./backup";
 import type { Env } from "./env";
 import { purgeOrphanFiles } from "./campaign-files";
 import { closeDue as closeDueLives, stopOverrun } from "./live-offers";
@@ -35,8 +37,9 @@ export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
  * Every 10 minutes, as posts.scheduler.ts: proof reminders, view counts,
  * closing campaigns and live offers that are over (live-offers.service.ts
  * every 5 minutes), Zedeka deliveries whose webhook was missed
- * (market-delivery.service.ts every 5 minutes), orphan campaign files. One failing step
- * does not stop the others.
+ * (market-delivery.service.ts every 5 minutes), orphan campaign files, and the
+ * daily backup (src/backup.ts). One failing step does not stop the others; the
+ * team is told (src/alerts.ts).
  */
 export async function runAllJobs(env: Env, now = new Date()) {
   const steps: [string, () => Promise<unknown>][] = [
@@ -48,6 +51,10 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["closedLives", () => closeDueLives(env, now, stopOverrun(env, liveRunner(env), now))],
     ["deliveries", () => syncOpenDeliveries(env)],
     ["orphanFiles", () => purgeOrphanFiles(env, now)],
+    ["backupDatabase", () => backupDatabase(env, now)],
+    ["backupFiles", () => backupFiles(env, now)],
+    ["oldAlerts", () => forgetOldAlerts(env, now)],
+    ["alerts", () => tellTeam(env, now)],
   ];
   const out: Record<string, unknown> = {};
   for (const [name, step] of steps) {
@@ -56,6 +63,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     } catch (e) {
       console.error(`job ${name} failed`, e);
       out[name] = "failed";
+      await report(env, `tâche ${name}`, e, now);
     }
   }
   return out;
@@ -68,7 +76,14 @@ export async function scheduled(controller: ScheduledController, env: Env, ctx: 
   const now = new Date(controller.scheduledTime);
   const run =
     controller.cron === EVERY_MINUTE
-      ? sendLiveReminders(env, now.getTime()).then((sent) => ({ liveReminders: sent }))
+      ? sendLiveReminders(env, now.getTime()).then(
+          (sent) => ({ liveReminders: sent as number | string }),
+          async (e) => {
+            console.error("job liveReminders failed", e);
+            await report(env, "tâche liveReminders", e, now);
+            return { liveReminders: "failed" };
+          },
+        )
       : runAllJobs(env, now);
   ctx.waitUntil(run.then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))));
 }

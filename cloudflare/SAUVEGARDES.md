@@ -1,0 +1,58 @@
+# Sauvegardes, restauration et alertes
+
+## Ce qui est copié
+
+Chaque jour après 2 h UTC, l'API (`api/src/backup.ts`) écrit dans un second stockage privé en Europe, `viewzo-copies` (bêta : `viewzo-beta-copies`). Rien ne passe par GitHub.
+
+| Quoi | Où | Gardé |
+| --- | --- | --- |
+| Toute la base, en un seul instant | `db/AAAA-MM-JJ.sql.gz`, avec le nombre de lignes par table dans `db/AAAA-MM-JJ.json` | 35 jours. Pendant 30 jours, personne ne peut l'effacer ni la modifier |
+| Tous les fichiers (captures, vidéos de campagne, photos des boutiques) | `files/…` | tant que le fichier existe, puis 30 jours après sa suppression |
+
+Une copie manquée est refaite toute seule 10 minutes plus tard. En plus, Cloudflare permet de ramener la base à n'importe quelle minute des 30 derniers jours (« Time Travel »).
+
+**Limite** : les copies sont dans le même compte Cloudflare que le site. Elles protègent d'une erreur, d'un bug ou d'une suppression, pas de la perte du compte lui-même. Active la double authentification sur ce compte.
+
+## Vérifier qu'une copie se restaure
+
+GitHub, Actions, « Cloudflare production », action `restore-test`. La copie la plus récente est mise dans une base vide, comparée table par table, puis cette base de test est effacée. viewzo.app n'est pas touché. À faire une fois par mois et avant un gros changement.
+
+## Restaurer
+
+À faire avec un accès au compte Cloudflare (`npx wrangler login`), depuis un dossier vide. Remplace la date et l'heure.
+
+**Une erreur récente dans la base** (mauvaise suppression, mise à jour ratée). C'est le chemin le plus sûr et le plus rapide. Tout ce qui a été écrit après cette heure est perdu, paiements compris :
+
+```bash
+npx wrangler d1 time-travel restore viewzo --timestamp=2026-12-24T18:00:00Z
+```
+
+La commande affiche un repère (« bookmark ») de l'état d'avant, qui permet de revenir en arrière. Avant chaque mise en ligne, le workflow note aussi ce repère dans son résumé.
+
+**La base est perdue ou Time Travel ne suffit pas** : la copie du jour va dans une base neuve, qui remplace ensuite l'ancienne.
+
+```bash
+npx wrangler r2 object get viewzo-copies/db/2026-12-24.json --remote --jurisdiction eu --pipe      # donne le nom exact (key)
+npx wrangler r2 object get viewzo-copies/db/2026-12-24.sql.gz --remote --jurisdiction eu --file copie.sql.gz
+gunzip copie.sql.gz
+npx wrangler d1 create viewzo-2 --jurisdiction eu
+npx wrangler d1 execute viewzo-2 --remote --file copie.sql
+```
+
+Mets ensuite `viewzo-2` à la place de `viewzo` dans `.github/workflows/cloudflare-production.yml` (étape « Production D1 » et étapes suivantes) et dans `api/wrangler.jsonc` (`env.production`), puis lance l'action `deploy`. Efface `copie.sql` de ton ordinateur : ce fichier contient des données personnelles.
+
+**Un fichier effacé par erreur** (moins de 30 jours) :
+
+```bash
+npx wrangler r2 object get viewzo-copies/files/CHEMIN --remote --jurisdiction eu --file fichier
+npx wrangler r2 object put viewzo-files/CHEMIN --remote --jurisdiction eu --file fichier --content-type image/jpeg
+```
+
+## Alertes
+
+Quand l'API renvoie une erreur 500 ou quand une tâche automatique échoue (clôture des campagnes, vues, livraisons, sauvegarde…), `api/src/alerts.ts` prévient les super-admins : dans la cloche du site et de l'application, et par e-mail si leur adresse est vérifiée. Un même problème est signalé au plus une fois par heure, et le message ne contient ni numéro ni e-mail.
+
+- **Autre destinataire** : crée le secret GitHub `ALERT_EMAIL` (plusieurs adresses séparées par des virgules), puis lance `deploy`. C'est aussi la seule adresse prévenue si la base elle-même ne répond plus.
+- **Première sauvegarde** : elle envoie un message « Première sauvegarde réussie ». S'il n'arrive pas dans les 24 heures, les alertes ne marchent pas.
+- **Essai sur la bêta** : ouvre `https://api-beta.viewzo.app/_probe/fail` avec le jeton de la bêta. La bêta n'envoie pas d'e-mail : l'alerte apparaît dans la cloche.
+- **Limite** : si Cloudflare arrête de lancer les tâches automatiques, aucune alerte ne part. L'action `restore-test` le montre : elle échoue quand il n'y a pas de copie d'aujourd'hui ou d'hier.

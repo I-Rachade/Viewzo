@@ -23,6 +23,12 @@ name: Cloudflare production
 #            new D1 migrations, deploys the API Worker and the web Worker of
 #            viewzo.app, then checks both addresses. No outage; the server
 #            and the DNS records are not touched.
+#  restore-test  puts the newest daily copy of the database into an empty
+#            throwaway one and compares them (cloudflare/SAUVEGARDES.md).
+#            viewzo.app is not touched.
+#
+# prepare, cutover and retire are refused while deploy/SERVER_RETIRED exists:
+# they would put the old data of the server over the live one.
 #
 # The repository is public and so are these logs: secrets, rows, amounts and
 # the server's address are never printed, and nothing is kept as artifact.
@@ -30,9 +36,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "deploy (main to viewzo.app), or a migration step: prepare, cutover, rollback, retire"
+        description: "deploy (main to viewzo.app), restore-test (check the daily copy), or an old migration step"
         type: choice
-        options: [deploy, prepare, cutover, rollback, retire]
+        options: [deploy, restore-test, prepare, cutover, rollback, retire]
         required: true
   # Only so that GitHub knows the workflow and lets it be started by hand
   # (the default branch of this repository is not main); does nothing.
@@ -90,11 +96,31 @@ jobs:
           NEXT_PUBLIC_API_URL: https://api.viewzo.app
         run: ./build.sh > /tmp/web-build.log 2>&1 || { tail -40 /tmp/web-build.log; exit 1; }
 
+      - name: R2 bucket of the daily copies
+        run: bash scripts/backup-bucket.sh viewzo-copies
+
+      # The way back if a migration damages data: every state of the last 30
+      # days can be restored (cloudflare/SAUVEGARDES.md).
+      - name: State of the database before the migrations
+        run: |
+          bookmark=$(npx wrangler d1 time-travel info viewzo --env production --json | jq -r .bookmark)
+          test -n "$bookmark" && test "$bookmark" != null
+          echo "D1 bookmark before this deploy: $bookmark" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: New D1 migrations
         run: npx wrangler d1 migrations apply viewzo --remote --env production
 
       - name: api.viewzo.app
         run: npx wrangler deploy --env production > /dev/null
+
+      # Who hears about failures besides the super admins; optional.
+      - name: Address for the alerts
+        env:
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          if [ -n "$ALERT_EMAIL" ]; then
+            printf %s "$ALERT_EMAIL" | npx wrangler secret put ALERT_EMAIL --env production > /dev/null
+          fi
 
       - name: viewzo.app
         working-directory: cloudflare/web/.build
@@ -111,8 +137,21 @@ jobs:
           echo "api.viewzo.app/health $a, viewzo.app/login $w" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$a" = 200 ] && [ "$w" = 200 ]
 
+  restore-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore-test'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+      - run: bash scripts/restore-test.sh viewzo-copies | tee -a "$GITHUB_STEP_SUMMARY"
+
   phase5:
-    if: github.event_name == 'workflow_dispatch' && inputs.action != 'deploy'
+    if: github.event_name == 'workflow_dispatch' && !contains(fromJSON('["deploy", "restore-test"]'), inputs.action)
     runs-on: ubuntu-latest
     environment: production
     services:
@@ -138,6 +177,14 @@ jobs:
         working-directory: .
         run: echo "::add-mask::$HOST"
       - uses: actions/checkout@v4
+      - name: Not over the live data
+        if: env.ACTION != 'rollback'
+        working-directory: .
+        run: |
+          if [ -f deploy/SERVER_RETIRED ]; then
+            echo "::error::viewzo.app already runs on Cloudflare (deploy/SERVER_RETIRED): $ACTION would replace live data with the server's old data."
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22

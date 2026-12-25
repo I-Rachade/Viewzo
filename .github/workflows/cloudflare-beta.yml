@@ -87,6 +87,10 @@ jobs:
             npx wrangler r2 bucket create viewzo-beta-files --jurisdiction eu
           fi
 
+      - name: R2 bucket of the daily copies
+        if: steps.ready.outputs.ok == 'true'
+        run: bash scripts/backup-bucket.sh viewzo-beta-copies
+
       - name: Tables
         if: steps.ready.outputs.ok == 'true'
         run: npx wrangler d1 migrations apply viewzo-beta --remote --env beta
