@@ -1,20 +1,19 @@
 name: Deploy
 
-# Builds the API and web images. On pull requests they are only built, on
-# every push to main they are also pushed to GHCR.
+# The old server, stopped since 2026-12-13: viewzo.app goes live with the
+# workflow "Cloudflare production", action deploy. This one is kept for a
+# return to the server and runs by hand only.
+#
+# Builds the API and web images and pushes them to GHCR.
 # The deploy job only runs once the repository variable DEPLOY_HOST is set,
 # and it uses the "production" environment, so a required reviewer can be
 # added there to approve every deploy by hand.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths: [backend/**, frontend/web/**, deploy/**, .github/workflows/deploy.yml]
   workflow_dispatch:
 
 concurrency:
-  group: deploy-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  group: deploy-main
   cancel-in-progress: false
 
 permissions:

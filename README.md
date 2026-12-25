@@ -2,13 +2,14 @@
 
 Plattform, auf der Annonceure Views kaufen und Creator die Inhalte auf ihren Netzwerken veröffentlichen. Grundlage ist das *Cahier des charges technique — Viewzo*.
 
-Das Repository ist in zwei unabhängige Bereiche getrennt. Jeder hat eigene Abhängigkeiten, eigene Tests und eine eigene CI. Sie sprechen nur über die REST-API miteinander.
+Das Repository ist in unabhängige Bereiche getrennt. Jeder hat eigene Abhängigkeiten, eigene Tests und eine eigene CI. Sie sprechen nur über die REST-API miteinander.
 
 | Ordner | Inhalt | Stack |
 | --- | --- | --- |
-| [`backend/`](backend/README.md) | REST-API, Geschäftslogik, Datenbank | NestJS, Prisma, PostgreSQL |
+| [`cloudflare/api/`](cloudflare/api/README.md) | REST-API, Geschäftslogik, Datenbank (online) | Cloudflare Workers, Hono, Prisma, D1 |
 | [`frontend/web/`](frontend/web/README.md) | Creator-, Annonceur-Bereich und Back-Office | Next.js |
 | [`frontend/mobile/`](frontend/mobile/README.md) | App für Creator, Annonceur und Prestataire | Flutter (Android, iOS) |
+| [`backend/`](backend/README.md) | altes Backend, eingefroren, nicht mehr online | NestJS, Prisma, PostgreSQL |
 
 ## Was schon funktioniert
 
@@ -37,12 +38,12 @@ Das Repository ist in zwei unabhängige Bereiche getrennt. Jeder hat eigene Abh�
 ## Schnellstart
 
 ```bash
-# Backend (Terminal 1)
-cd backend
-docker compose up -d
-npm install && cp .env.example .env
-npm run db:migrate
-npm run start:dev            # http://localhost:3001
+# API (Terminal 1)
+cd cloudflare/api
+npm install
+npx wrangler d1 migrations apply viewzo-probe --local
+echo 'JWT_SECRET=lokal-mindestens-32-zeichen-langes-geheimnis' > .dev.vars
+npm run dev -- --port 3001   # http://localhost:3001
 
 # Web (Terminal 2)
 cd frontend/web
@@ -54,7 +55,7 @@ Mobile-App: siehe [`frontend/mobile/README.md`](frontend/mobile/README.md).
 
 ## Deployment
 
-Web und API laufen per Docker Compose auf einem VPS hinter Cloudflare, mit täglichen Datenbank-Backups nach R2 und Deploy über GitHub Actions. Anleitung: [`deploy/README.md`](deploy/README.md).
+Web und API laufen auf Cloudflare Workers. Ein Merge auf `main` geht auf die Beta (beta.viewzo.app); auf viewzo.app kommt er mit dem Workflow „Cloudflare production“, Aktion `deploy`. Tägliche Sicherungen, Wiederherstellung und Meldungen: [`cloudflare/SAUVEGARDES.md`](cloudflare/SAUVEGARDES.md). Der frühere Server ist seit dem 13.12.2026 abgeschaltet ([`deploy/README.md`](deploy/README.md)).
 
 ## Nächste Schritte
 
