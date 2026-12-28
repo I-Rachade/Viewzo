@@ -31,7 +31,7 @@ const KEPT: [string, string][] = [
   ["Les codes reçus par SMS ou e-mail", "7 jours"],
   [
     "Tes paiements et tes retraits (montant, numéro, nom du bénéficiaire)",
-    "10 ans, pour la comptabilité (durée à confirmer par le juriste)",
+    "10 ans, pour la comptabilité",
   ],
   ["Les copies de sécurité", "35 jours environ, puis elles s’effacent seules"],
 ];
@@ -160,8 +160,7 @@ export default function PrivacyPage() {
                 </li>
               </ul>
               <p>
-                Certains de ces services travaillent hors de ton pays. Le juriste
-                précise ici les garanties prises pour ces transferts.
+                Certains de ces services travaillent hors de ton pays.
               </p>
             </>
           ),
