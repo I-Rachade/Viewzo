@@ -13,6 +13,7 @@ import 'auth_widgets.dart';
 import 'connections_screen.dart';
 import 'identity_screen.dart';
 import 'creator_lives_screen.dart';
+import 'delete_account_screen.dart';
 import 'live_screen.dart';
 import 'market_screen.dart';
 import 'my_shop_screen.dart';
@@ -21,6 +22,7 @@ import 'notifications_screen.dart';
 import 'phone_required_screen.dart';
 import 'skills_screen.dart';
 import 'tasks_screen.dart';
+import 'terms_screen.dart';
 import 'wallet_screen.dart';
 
 /// The signed-in app: four tabs under a bar whose highlight slides.
@@ -208,11 +210,22 @@ class _HomeScreenState extends State<HomeScreen>
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final api = widget.session.api;
+    void delete() =>
+        _open(DeleteAccountScreen(session: widget.session, user: user));
+    if (!user.termsAccepted) {
+      return TermsScreen(
+        api: api,
+        onAccepted: (user) => setState(() => _user = user),
+        onDelete: delete,
+        onLogout: _logout,
+      );
+    }
     if (user.phoneRequired) {
       return PhoneRequiredScreen(
         api: api,
         user: user,
         onVerified: (user) => setState(() => _user = user),
+        onDelete: delete,
         onLogout: _logout,
       );
     }
@@ -278,6 +291,7 @@ class _HomeScreenState extends State<HomeScreen>
                     ? () => _open(MyShopScreen(api: api, country: user.country))
                     : null,
                 onAddContact: _addContact,
+                onDelete: delete,
                 onLogout: _logout,
               ),
             ),
@@ -999,6 +1013,7 @@ class _ProfileTab extends StatelessWidget {
     this.onMarket,
     this.onMyShop,
     required this.onAddContact,
+    required this.onDelete,
     required this.onLogout,
   });
   final UserView user;
@@ -1019,6 +1034,7 @@ class _ProfileTab extends StatelessWidget {
   /// Null while the Marché module is off or the user isn't an advertiser.
   final VoidCallback? onMyShop;
   final ValueChanged<IdentifierKind> onAddContact;
+  final VoidCallback onDelete;
   final VoidCallback onLogout;
 
   @override
@@ -1195,6 +1211,42 @@ class _ProfileTab extends StatelessWidget {
             ),
             const SizedBox(height: 24),
           ],
+          Text('Mes données', style: theme.textTheme.h4),
+          const SizedBox(height: 12),
+          _Group(
+            children: [
+              tile(
+                5,
+                LucideIcons.fileText,
+                'Conditions',
+                'Les règles de Viewzo',
+                () => openSite('/conditions'),
+              ),
+              tile(
+                5,
+                LucideIcons.lock,
+                'Confidentialité',
+                'Ce que Viewzo garde et combien de temps',
+                () => openSite('/confidentialite'),
+              ),
+              tile(
+                5,
+                LucideIcons.download,
+                'Télécharger mes données',
+                'Depuis ton profil sur viewzo.app',
+                () => openSite('/profil'),
+              ),
+              tile(
+                5,
+                LucideIcons.trash2,
+                'Supprimer mon compte',
+                'Retire d’abord ton argent',
+                onDelete,
+                destructive: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
           _Group(
             children: [
               tile(

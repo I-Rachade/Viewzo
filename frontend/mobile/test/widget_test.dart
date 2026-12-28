@@ -17,11 +17,13 @@ Map<String, dynamic> userJson({
   String? email = 'ama@exemple.com',
   String? phone,
   bool phoneRequired = false,
+  bool? termsAccepted,
 }) => {
   'phone': phone,
   'email': email,
   'hasPassword': true,
   'phoneRequired': phoneRequired,
+  'termsAccepted': ?termsAccepted,
   'country': 'TG',
   'priorityRank': 237,
   'isFounder': true,
@@ -137,7 +139,12 @@ Future<void> reachCodeStep(WidgetTester tester) async {
   await tester.tap(find.text('Annonceur'));
   await enter(tester, 'firstName', ' Kofi ');
   await enter(tester, 'email', 'kofi@exemple.com');
+  // Not without the terms and the age.
+  expect(enabled(tester, 'Recevoir le code par SMS'), isFalse);
+  await tester.tap(find.byKey(const Key('terms')));
+  await tester.pumpAndSettle();
   expect(enabled(tester, 'Recevoir le code par SMS'), isTrue);
+  await tester.ensureVisible(find.text('Recevoir le code par SMS'));
   await tester.tap(find.text('Recevoir le code par SMS'));
   await tester.pumpAndSettle();
   expect(find.text('Vérification'), findsOneWidget);
@@ -196,6 +203,7 @@ void main() {
         'role': 'ADVERTISER',
         'firstName': 'Kofi',
         'email': 'kofi@exemple.com',
+        'acceptTerms': true,
       });
       expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
       expect(session.api.token, 'token');

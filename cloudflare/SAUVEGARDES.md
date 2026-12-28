@@ -41,6 +41,12 @@ npx wrangler d1 execute viewzo-2 --remote --file copie.sql
 
 Mets ensuite `viewzo-2` à la place de `viewzo` dans `.github/workflows/cloudflare-production.yml` (étape « Production D1 » et étapes suivantes) et dans `api/wrangler.jsonc` (`env.production`), puis lance l'action `deploy`. Efface `copie.sql` de ton ordinateur : ce fichier contient des données personnelles.
 
+**Comptes supprimés entre-temps** : une ancienne copie fait réapparaître les comptes supprimés après sa date. Il faut les supprimer de nouveau. Note-les avant de remplacer la base, tant que l'ancienne répond (pour Time Travel : avant de lancer la commande) :
+
+```bash
+npx wrangler d1 execute viewzo --remote --command "SELECT id, deletedAt FROM User WHERE deletedAt > '2026-12-24T18:00:00Z'"
+```
+
 **Un fichier effacé par erreur** (moins de 30 jours) :
 
 ```bash
@@ -56,3 +62,15 @@ Quand l'API renvoie une erreur 500 ou quand une tâche automatique échoue (clô
 - **Première sauvegarde** : elle envoie un message « Première sauvegarde réussie ». S'il n'arrive pas dans les 24 heures, les alertes ne marchent pas.
 - **Essai sur la bêta** : ouvre `https://api-beta.viewzo.app/_probe/fail` avec le jeton de la bêta. La bêta n'envoie pas d'e-mail : l'alerte apparaît dans la cloche.
 - **Limite** : si Cloudflare arrête de lancer les tâches automatiques, aucune alerte ne part. L'action `restore-test` le montre : elle échoue quand il n'y a pas de copie d'aujourd'hui ou d'hier.
+
+## Ce qui s'efface tout seul
+
+`api/src/jobs.ts` lance ces étapes. La page viewzo.app/confidentialite annonce les mêmes durées : change les deux ensemble.
+
+| Quoi | Quand | Où le changer |
+| --- | --- | --- |
+| Image d'une capture de vues (les chiffres restent) | 90 jours après la fin de la campagne, jamais pendant une vérification ou un litige | `KEEP_CAPTURES_DAYS` dans `api/src/retention.ts` |
+| Fichiers d'un compte supprimé | tout de suite, et de nouveau toutes les 10 minutes si le stockage n'a pas répondu | `api/src/account-deletion.ts` |
+| Envoi de vidéo jamais terminé | après 1 jour | `api/src/campaign-uploads.ts` |
+| Codes SMS et e-mail | après 7 jours | `api/src/jobs.ts` |
+| Photos d'identité | chez Didit seulement : console Didit, « Application settings », « Data and privacy », « Data retention » | la même durée va dans `DIDIT_KEEPS` (`frontend/web/src/lib/legal.ts`) |

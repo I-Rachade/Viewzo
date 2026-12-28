@@ -140,6 +140,7 @@ a.brand {
 }
 
 .blank {
+  white-space: nowrap;
   padding: 1px 8px;
   border-radius: 6px;
   background: var(--pending-tint);
