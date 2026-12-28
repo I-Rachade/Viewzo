@@ -86,6 +86,19 @@
   font-size: 13px;
 }
 
+.legal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+}
+
+.legal a {
+  color: #a3a1b5;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 /* Four ways in, two by two, even on a phone. */
 .doors {
   width: 100%;

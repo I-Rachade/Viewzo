@@ -109,7 +109,7 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
       "Une de tes publications est encore vérifiée ou peut encore gagner",
       "% de tes publications sont encore vérifiées ou peuvent encore gagner",
     ),
-    "/publications",
+    "/resultats",
   );
   add(disputes || frozen, "Un litige est ouvert : attends la décision de l’équipe");
   add(lives, "Une de tes ventes en live n’est pas terminée", "/live");

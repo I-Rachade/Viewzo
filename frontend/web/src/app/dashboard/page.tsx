@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
@@ -9,7 +10,6 @@ import {
   ProfileType,
   UserView,
 } from "@/lib/api";
-import { ContactSection } from "./contact-section";
 
 const COUNTRY_NAMES = new Intl.DisplayNames(["fr"], { type: "region" });
 
@@ -85,9 +85,20 @@ export default function DashboardPage() {
       )}
       {error && <p className="error">{error}</p>}
 
-      <ContactSection user={user} onUpdated={setUser} />
-
-
+      <h2>Mon compte</h2>
+      {(!user.email || !user.phone) && (
+        <p>
+          {user.email
+            ? "Ajoute ton numéro"
+            : user.pendingEmail
+              ? "Confirme ton e-mail"
+              : "Ajoute un e-mail"}{" "}
+          pour retrouver ton compte si tu perds ton mot de passe.
+        </p>
+      )}
+      <Link className="button secondary" href="/profil">
+        Mon profil et sécurité
+      </Link>
     </div>
   );
 }

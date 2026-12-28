@@ -327,6 +327,37 @@ textarea {
   font-size: 0.9rem;
 }
 
+.terms-check {
+  gap: 6px;
+}
+
+.check input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.upload-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-head span,
+.upload-head .link {
+  flex: none;
+}
+
 .chips {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -983,9 +1014,26 @@ a.nav-item.active {
   text-align: center;
 }
 
-button.nav-item.logout {
+a.nav-item.profile {
   margin-top: auto;
+}
+
+button.nav-item.logout {
+  margin-top: -14px;
   color: var(--muted);
+}
+
+.sidebar-legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+}
+
+.sidebar-legal a {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .shell-main {
@@ -1044,6 +1092,11 @@ button.icon-button {
   font-weight: 700;
   line-height: 18px;
   text-align: center;
+}
+
+a.avatar {
+  color: #fff;
+  text-decoration: none;
 }
 
 .avatar {

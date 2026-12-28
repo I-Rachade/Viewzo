@@ -20,6 +20,12 @@ const PATHS = {
   toggle: "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7Zm8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
   shop: "M4 9h16l-1-5H5L4 9Zm0 0v11h16V9M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M10 20v-5h4v5",
   trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 9a8 8 0 0 1 16 0",
+  computer: "M3 5h18v11H3zM8 20h8M12 16v4",
+  phone: "M7 3h10v18H7zM11 18h2",
+  file: "M6 3h8l4 4v14H6V3Zm3 9h6m-6 4h6",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5",
+  chevron: "M9 6l6 6-6 6",
   photo: "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15 9h.01",
 } as const;
 

@@ -3,13 +3,24 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
+import { isLegalPath, LEGAL_LINKS } from "@/lib/legal";
 import { Logo } from "../logo";
 import { OAUTH_CONNECTIONS } from "./features";
 import { Icon, IconName } from "./icons";
 import { Mode, useSession } from "./session";
+import { TermsGate } from "./terms-gate";
 
 // Pages shown without the menu: the landing page and the sign-in flow.
-const PUBLIC = ["/", "/login", "/inscription", "/mot-de-passe-oublie"];
+const PUBLIC = [
+  "/",
+  "/login",
+  "/inscription",
+  "/mot-de-passe-oublie",
+  "/compte-supprime",
+];
+// Open even before the terms are accepted: refusing them must not lock
+// people out of their data and of the deletion.
+const PROFILE_PAGE = "/profil";
 // Logged in, but in the sign-in look: the phone a creator must add.
 const PHONE_PAGE = "/telephone";
 // The public Marché and the shops: their own full-width frame, logged in or not.
@@ -133,23 +144,29 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, mode, setMode, unread, staff, modules, logout } = useSession();
+  const { user, mode, setMode, unread, staff, modules, logout, updateUser } =
+    useSession();
   const [open, setOpen] = useState(false);
   // Creators signed up by e-mail add a phone before anything else.
-  const blocked = !!user?.phoneRequired && mode === "CREATOR";
+  const blocked =
+    !!user?.phoneRequired && mode === "CREATOR" && pathname !== PROFILE_PAGE;
+  // === false: an API from before the terms does not say.
+  const asksTerms = user?.termsAccepted === false && pathname !== PROFILE_PAGE;
+  // Its own frame, signed in or not.
+  const framed = isMarket(pathname) || isLegalPath(pathname);
 
   useEffect(() => {
     if (
       blocked &&
       !PUBLIC.includes(pathname) &&
-      !isMarket(pathname) &&
+      !framed &&
       pathname !== PHONE_PAGE
     ) {
       router.replace(PHONE_PAGE);
     }
-  }, [blocked, pathname, router]);
+  }, [blocked, framed, pathname, router]);
 
-  if (isMarket(pathname)) return <>{children}</>;
+  if (framed) return <>{children}</>;
   if (PUBLIC.includes(pathname) || pathname === PHONE_PAGE || !user) {
     return <main className="container">{children}</main>;
   }
@@ -299,10 +316,26 @@ export function AppShell({ children }: { children: ReactNode }) {
             {backOffice.map(link)}
           </nav>
         )}
+        <Link
+          href={PROFILE_PAGE}
+          className={`nav-item profile${pathname === PROFILE_PAGE ? " active" : ""}`}
+          aria-current={pathname === PROFILE_PAGE ? "page" : undefined}
+          onClick={() => setOpen(false)}
+        >
+          <Icon name="user" />
+          <span>Mon profil</span>
+        </Link>
         <button className="nav-item logout" onClick={signOut}>
           <Icon name="logout" />
           <span>Se déconnecter</span>
         </button>
+        <p className="sidebar-legal">
+          {LEGAL_LINKS.map((l) => (
+            <Link key={l.href} href={l.href}>
+              {l.label}
+            </Link>
+          ))}
+        </p>
       </aside>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
 
@@ -331,11 +364,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="dot">{unread > 9 ? "9+" : unread}</span>
             )}
           </Link>
-          <span className="avatar" title={user.email ?? user.phone ?? ""}>
+          <Link
+            href={PROFILE_PAGE}
+            className="avatar"
+            aria-label="Mon profil et sécurité"
+          >
             {initials}
-          </span>
+          </Link>
         </header>
-        <main className="container">{children}</main>
+        <main className="container">
+          {asksTerms ? <TermsGate onAccepted={updateUser} /> : children}
+        </main>
       </div>
 
       <nav className="tabbar" aria-label="Menu principal">

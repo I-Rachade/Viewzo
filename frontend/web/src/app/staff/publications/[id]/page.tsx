@@ -210,7 +210,11 @@ export default function PostDossierPage() {
                   ))}
               </div>
             ) : (
-              <p className="hint">Aucune capture envoyée.</p>
+              <p className="hint">
+                {post.proofs.some((p) => p.fileErasedAt)
+                  ? "Captures effacées : la durée de conservation est passée. Les vues et les dates restent."
+                  : "Aucune capture envoyée."}
+              </p>
             )}
             {post.proofs.length > 0 && (
               <div className="table-wrap">
