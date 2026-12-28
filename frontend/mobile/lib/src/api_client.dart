@@ -14,6 +14,12 @@ const apiUrl = String.fromEnvironment(
   defaultValue: 'http://localhost:3001',
 );
 
+/// The site, for the legal pages and the data export.
+const siteUrl = String.fromEnvironment(
+  'SITE_URL',
+  defaultValue: 'https://viewzo.app',
+);
+
 enum ProfileType {
   creator('CREATOR', 'Créateur'),
   advertiser('ADVERTISER', 'Annonceur'),
@@ -41,6 +47,7 @@ class UserView {
     this.firstName,
     required this.hasPassword,
     this.phoneRequired = false,
+    this.termsAccepted = true,
     required this.country,
     required this.priorityRank,
     required this.isFounder,
@@ -54,6 +61,7 @@ class UserView {
     firstName: json['firstName'] as String?,
     hasPassword: json['hasPassword'] as bool? ?? false,
     phoneRequired: json['phoneRequired'] as bool? ?? false,
+    termsAccepted: json['termsAccepted'] as bool? ?? true,
     country: json['country'] as String,
     priorityRank: json['priorityRank'] as int,
     isFounder: json['isFounder'] as bool,
@@ -78,10 +86,32 @@ class UserView {
 
   /// A creator without a verified phone: only the phone screen is open.
   final bool phoneRequired;
+
+  /// False until the current terms are accepted: asked once at the start.
+  final bool termsAccepted;
   final String country;
   final int priorityRank;
   final bool isFounder;
   final List<UserProfile> profiles;
+}
+
+/// What stands between an account and its deletion.
+class AccountDeletion {
+  AccountDeletion({required this.blockers, required this.forfeited});
+
+  factory AccountDeletion.fromJson(Map<String, dynamic> json) =>
+      AccountDeletion(
+        blockers: [
+          for (final b in json['blockers'] as List) b['message'] as String,
+        ],
+        forfeited: json['forfeited'] as int,
+      );
+
+  /// What to finish first, in the person's words.
+  final List<String> blockers;
+
+  /// FCFA below the minimum withdrawal, given up with the account.
+  final int forfeited;
 }
 
 /// What the first screen learns about a phone number.
@@ -201,7 +231,8 @@ class ApiClient {
   }
 
   /// [country] (ISO2) is only needed for e-mail sign-ups, [email] is the one
-  /// typed at a phone sign-up (confirmed later).
+  /// typed at a phone sign-up (confirmed later). The screens before it ask for
+  /// the terms and the age.
   Future<UserView> registerComplete({
     required String ticket,
     required String password,
@@ -218,6 +249,7 @@ class ApiClient {
         'firstName': ?firstName,
         'country': ?country,
         'email': ?email,
+        'acceptTerms': true,
       }),
     );
   }
@@ -284,6 +316,22 @@ class ApiClient {
     final res = await _client.get(Uri.parse('$baseUrl/me'), headers: _headers);
     return UserView.fromJson(_decode(res));
   }
+
+  /// "J'ai 18 ans ou plus et j'accepte les conditions", for older accounts.
+  Future<UserView> acceptTerms() async =>
+      UserView.fromJson(await _post('/me/terms', {}));
+
+  Future<AccountDeletion> accountDeletion() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/deletion'),
+      headers: _headers,
+    );
+    return AccountDeletion.fromJson(_decode(res));
+  }
+
+  /// For good: nothing of the account can be brought back.
+  Future<void> deleteAccount(String password) =>
+      _post('/me/deletion', {'password': password});
 
   Future<UserView> activateProfile(ProfileType type) async {
     return UserView.fromJson(await _post('/me/profiles', {'type': type.code}));

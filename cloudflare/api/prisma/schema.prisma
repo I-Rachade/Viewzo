@@ -57,6 +57,12 @@ model User {
   staffRole        StaffRole?
   // Countries a team member works on; empty means every country.
   staffCountries   String @default("[]") // list as JSON text (was String[])
+  // The terms the person agreed to last, being 18 or older (src/terms.ts).
+  termsVersion     String?
+  termsAcceptedAt  DateTime?
+  // Account deleted by its owner: the row stays, without anything that names
+  // the person, because the wallet history points to it (src/account-deletion.ts).
+  deletedAt        DateTime?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
   profiles         UserProfile[]
@@ -79,8 +85,24 @@ model User {
   liveStanding     LiveCreatorStanding?
   shop             Shop?
   shopImages       ShopImage[]
+  campaignUploads  CampaignUpload[]
+  termsAcceptances TermsAcceptance[]
 
   @@unique([country, priorityRank])
+}
+
+// Every agreement to the terms, with the version of the text that was shown:
+// the proof stays when the text changes.
+model TermsAcceptance {
+  id         String   @id @default(uuid())
+  userId     String
+  version    String
+  acceptedAt DateTime @default(now())
+  ip         String?
+  userAgent  String?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, version])
 }
 
 // A signed-in device. The refresh token is stored hashed and replaced on
@@ -419,6 +441,7 @@ model CampaignFile {
   key        String              @unique
   mimeType   String
   sizeBytes  Int
+  // SHA-256 of the file; for one sent in parts, "etag:" and R2's own checksum.
   sha256     String
   createdAt  DateTime            @default(now())
   owner      User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
@@ -426,6 +449,40 @@ model CampaignFile {
 
   @@index([ownerId, createdAt])
   @@index([campaignId])
+}
+
+// A campaign file being sent in parts (src/campaign-uploads.ts), so a cut only
+// costs the part under way. It becomes a CampaignFile with the same id;
+// uploads left alone for a day are dropped.
+model CampaignUpload {
+  id        String               @id @default(uuid())
+  ownerId   String
+  purpose   CampaignFilePurpose
+  name      String
+  sizeBytes Int
+  key       String               @unique
+  // R2's multipart upload.
+  uploadId  String
+  // Read from the first part.
+  kind      CampaignFileKind?
+  mimeType  String?
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  owner     User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parts     CampaignUploadPart[]
+
+  @@index([ownerId])
+  @@index([updatedAt])
+}
+
+model CampaignUploadPart {
+  uploadId String
+  // From 1.
+  number   Int
+  etag     String
+  upload   CampaignUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@id([uploadId, number])
 }
 
 model Campaign {
@@ -567,6 +624,9 @@ model PostProof {
   mimeType      String?
   sizeBytes     Int?
   sha256        String?
+  // The image was erased at the end of its keeping time (src/retention.ts);
+  // the figures and the hash stay.
+  fileErasedAt  DateTime?
   // When the creator says the screenshot was taken (file date on the phone).
   capturedAt    DateTime?
   declaredViews Int?
@@ -1293,6 +1353,13 @@ model LiveReminder {
 
   @@unique([sessionId, userId])
   @@index([sentAt, sessionId])
+}
+
+// Files of deleted accounts still to remove from FILES: written in the same
+// batch as the deletion, so none is forgotten (src/account-deletion.ts).
+model FileToErase {
+  key       String   @id
+  createdAt DateTime @default(now())
 }
 
 // A kind of failure and how often it happened (src/alerts.ts). The team hears

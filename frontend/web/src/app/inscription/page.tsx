@@ -14,6 +14,7 @@ import {
 } from "../_auth/password-input";
 import { fullNumber, PhoneField, showNumber } from "../_auth/phone-field";
 import { Recap } from "../_auth/recap";
+import { TermsCheck } from "../_auth/terms-check";
 import { Role, RolePicker } from "../_auth/role-picker";
 import { useAction } from "../_auth/use-action";
 import { useResend } from "../_auth/use-resend";
@@ -57,6 +58,7 @@ function Welcome() {
   const [sentTo, setSentTo] = useState("");
   const [code, setCode] = useState("");
   const [ticket, setTicket] = useState("");
+  const [terms, setTerms] = useState(false);
   const { busy, error, run } = useAction();
   const resend = useResend();
 
@@ -128,6 +130,7 @@ function Welcome() {
           role: role!,
           firstName,
           email: email.trim() || undefined,
+          acceptTerms: terms,
         });
         setToken(res.accessToken);
         router.push("/dashboard");
@@ -141,7 +144,8 @@ function Welcome() {
     );
   }
 
-  const detailsReady = !!role && !!firstName.trim() && !!email.trim();
+  const detailsReady =
+    !!role && !!firstName.trim() && !!email.trim() && terms;
 
   return (
     <AuthScreen title={TITLES[step]}>
@@ -205,6 +209,7 @@ function Welcome() {
               required
             />
           </label>
+          <TermsCheck checked={terms} onChange={setTerms} />
           <button disabled={busy || !detailsReady}>
             {ticket ? "Continuer" : "Recevoir le code par SMS"}
           </button>

@@ -117,6 +117,18 @@ async function notifyDecision(env: Env, check: IdentityCheck) {
   await notify(env, check.userId, { type: "IDENTITY_REVIEWED", title: text[0], body: text[1], link: "/identite" });
 }
 
+const ADULT_AGE = 18;
+const MINOR = "Viewzo est réservé aux personnes de 18 ans ou plus";
+
+/** Under 18 by the birth date on the ID ("2009-04-30"); unknown is not a no. */
+export function isMinor(dateOfBirth: string | null, now = new Date()) {
+  const born = dateOfBirth && /^\d{4}-\d{2}-\d{2}/.test(dateOfBirth) ? dateOfBirth.slice(0, 10) : null;
+  if (!born) return false;
+  const [year, rest] = [Number(born.slice(0, 4)), born.slice(4)];
+  // As text, so the 29 February needs no special case.
+  return `${year + ADULT_AGE}${rest}` > now.toISOString().slice(0, 10);
+}
+
 /** Applies the provider's answer to a check just sent. */
 async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision): Promise<IdentityCheck> {
   const db = prismaFor(env);
@@ -155,6 +167,11 @@ async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision)
       }
       break;
     }
+  }
+  // Whatever the provider says of the document itself.
+  if (isMinor(data.dateOfBirth)) {
+    status = "DECLINED";
+    reason = MINOR;
   }
   const now = dbDate(new Date());
   const statements = [
@@ -368,6 +385,7 @@ async function review(env: Env, actor: StaffActor, id: string, decision: "APPROV
   assertNotSelf(actor, check.userId);
   const note = reason?.trim() || null;
   if (decision === "DECLINE" && !note) fail(400, "Indique le motif du refus");
+  if (decision === "APPROVE" && isMinor(check.dateOfBirth)) fail(400, MINOR);
   const status = decision === "APPROVE" ? "APPROVED" : "DECLINED";
   const now = dbDate(new Date());
   // Claim the check so two members can't decide on it twice.

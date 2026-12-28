@@ -2,9 +2,11 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
 import { isSupportedCountry } from "libphonenumber-js";
-import { prismaFor } from "./db";
+import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
+import type { User } from "./generated/prisma/client";
+import { sendMail } from "./mail";
 import { sendCode, verifyCode, requestPhoneCode, verifyPhoneCode } from "./otp";
 import { hashPassword, verifyPassword } from "./password";
 import { clientIp, limit } from "./ratelimit";
@@ -33,7 +35,7 @@ import {
   toView,
   type UserWithProfiles,
 } from "./users";
-import { body, identifier, isString, length, matches, oneOf, password, sixDigits } from "./validate";
+import { body, identifier, isBoolean, isString, length, matches, oneOf, password, sixDigits } from "./validate";
 
 // Same rules as backend/src/auth: 5 wrong passwords lock the account for
 // 15 minutes; registration tickets live 15 minutes.
@@ -53,7 +55,7 @@ type App = { Bindings: Env; Variables: AuthVars };
 /** Kept for the probe's other modules. */
 export const userView = (env: Env, user: UserWithProfiles) => toView(env, user);
 
-function client(c: Context): ClientInfo {
+export function client(c: Context): ClientInfo {
   return { userAgent: c.req.header("user-agent"), ip: clientIp(c.req.raw) };
 }
 
@@ -126,6 +128,7 @@ interface RegisterTicket {
   value: string;
 }
 
+const TERMS_REFUSED = "Pour t’inscrire, tu dois avoir 18 ans ou plus et accepter les conditions";
 const EMAIL_TAKEN = "Cette adresse e-mail est déjà utilisée par un autre compte";
 
 async function readTicket(env: Env, token: string): Promise<RegisterTicket> {
@@ -136,6 +139,55 @@ async function readTicket(env: Env, token: string): Promise<RegisterTicket> {
     // Expired or forged: same answer below.
   }
   fail(401, "Vérification expirée, recommence l’inscription");
+}
+
+/**
+ * The account's password, at login and before a sensitive change: five wrong
+ * ones lock the account for 15 minutes.
+ */
+export async function assertPassword(db: Db, user: User, given: string, wrong = "Mot de passe incorrect", status: 401 | 403 = 403) {
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
+    fail(429, `Trop de tentatives, réessaie dans ${minutes} min ou réinitialise ton mot de passe`);
+  }
+  if (!user.passwordHash) {
+    fail(403, "Définis ton mot de passe pour te connecter", "PASSWORD_NOT_SET");
+  }
+  if (!(await verifyPassword(given, user.passwordHash))) {
+    // One UPDATE ... RETURNING: parallel attempts all count.
+    const { failedLogins } = await db.user.update({
+      where: { id: user.id },
+      data: { failedLogins: { increment: 1 } },
+      select: { failedLogins: true },
+    });
+    if (failedLogins >= MAX_FAILED_LOGINS) {
+      await db.user.update({
+        where: { id: user.id },
+        data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MS) },
+      });
+    }
+    fail(status, wrong);
+  }
+  if (user.failedLogins > 0 || user.lockedUntil) {
+    await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
+  }
+}
+
+/** New password: every open session ends, the caller gets a fresh one. */
+async function setPassword(db: Db, userId: string, next: string) {
+  const updated = await db.user.update({
+    where: { id: userId },
+    data: {
+      passwordHash: await hashPassword(next),
+      // Logs out every other session.
+      tokenVersion: { increment: 1 },
+      failedLogins: 0,
+      lockedUntil: null,
+    },
+    include: { profiles: true },
+  });
+  await revokeAllSessions(db, userId);
+  return updated;
 }
 
 // Compared against when the account does not exist, so a wrong identifier
@@ -191,6 +243,7 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
     firstName?: string;
     country?: string;
     email?: string;
+    acceptTerms?: boolean;
   }>(c, {
     ticket: { rules: [isString] },
     password: { rules: password },
@@ -199,7 +252,11 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
     country: { optional: true, rules: [matches(/^[A-Z]{2}$/)] },
     // Typed at a phone sign-up; confirmed later in the profile.
     email: { optional: true, rules: [isString, length(3, 254)] },
+    // "J'ai 18 ans ou plus et j'accepte les conditions". Optional: apps
+    // installed before it do not send it, their users are asked later.
+    acceptTerms: { optional: true, rules: [isBoolean] },
   });
+  if (dto.acceptTerms === false) fail(400, TERMS_REFUSED);
   const ticket = await readTicket(c.env, dto.ticket);
   const country = ticket.kind === "phone" ? parsePhone(ticket.value, c.env.DEFAULT_REGION).country : dto.country;
   if (!country || !isSupportedCountry(country)) fail(400, "Choisis ton pays");
@@ -218,6 +275,7 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
     role: dto.role,
     firstName: dto.firstName,
     pendingEmail,
+    termsFrom: dto.acceptTerms ? client(c) : undefined,
   });
   return sendSession(c, { ...(await session(c, user)), isNew: true }, 201);
 });
@@ -236,31 +294,7 @@ auth.post("/login", limit("CHECK_LIMIT"), async (c) => {
     await verifyPassword(dto.password, await decoyHash);
     fail(401, WRONG_CREDENTIALS);
   }
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
-    fail(429, `Trop de tentatives, réessaie dans ${minutes} min ou réinitialise ton mot de passe`);
-  }
-  if (!user.passwordHash) {
-    fail(403, "Définis ton mot de passe pour te connecter", "PASSWORD_NOT_SET");
-  }
-  if (!(await verifyPassword(dto.password, user.passwordHash))) {
-    // One UPDATE ... RETURNING: parallel attempts all count.
-    const { failedLogins } = await db.user.update({
-      where: { id: user.id },
-      data: { failedLogins: { increment: 1 } },
-      select: { failedLogins: true },
-    });
-    if (failedLogins >= MAX_FAILED_LOGINS) {
-      await db.user.update({
-        where: { id: user.id },
-        data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MS) },
-      });
-    }
-    fail(401, WRONG_CREDENTIALS);
-  }
-  if (user.failedLogins > 0 || user.lockedUntil) {
-    await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
-  }
+  await assertPassword(db, user, dto.password, WRONG_CREDENTIALS, 401);
   return sendSession(c, await session(c, user));
 });
 
@@ -314,20 +348,32 @@ auth.post("/password/reset", limit("CHECK_LIMIT"), async (c) => {
   const user = await findByContact(db, id);
   if (!user) fail(401, "Code expiré, demande un nouveau code");
   await verifyCode(c.env, id, dto.code);
-  const updated = await db.user.update({
-    where: { id: user.id },
-    data: {
-      passwordHash: await hashPassword(dto.password),
-      // Logs out every other session.
-      tokenVersion: { increment: 1 },
-      failedLogins: 0,
-      lockedUntil: null,
-    },
-    include: { profiles: true },
-  });
-  await revokeAllSessions(db, user.id);
-  return sendSession(c, await session(c, updated));
+  return sendSession(c, await session(c, await setPassword(db, user.id, dto.password)));
 });
+
+// From the profile: the current password, then a new session for this device.
+auth.post("/password/change", limit("CHECK_LIMIT"), requireAuth, async (c) => {
+  const dto = await body<{ current: string; password: string }>(c, {
+    current: { rules: [isString, length(1, 128)] },
+    password: { rules: password },
+  });
+  const db = prismaFor(c.env);
+  const user = await getById(db, c.var.userId);
+  await assertPassword(db, user, dto.current);
+  const issued = await session(c, await setPassword(db, user.id, dto.password));
+  if (user.email && user.emailVerifiedAt) {
+    c.executionCtx.waitUntil(tellOwner(c.env, user.email, "Ton mot de passe Viewzo a changé"));
+  }
+  return sendSession(c, issued);
+});
+
+/** A mail about a change the owner did not make must reach them; it never blocks the change. */
+async function tellOwner(env: Env, to: string, subject: string) {
+  const text =
+    `${subject}.\n\nSi c’est toi, tu n’as rien à faire. Sinon, réinitialise ton mot de passe tout de suite : ` +
+    `ouvre Viewzo, puis « Mot de passe oublié ».`;
+  await sendMail(env, { to, subject, text }).catch((e) => console.error("security mail not sent", e));
+}
 
 // --- Adds the other way to sign in (email or phone) to the account. --------
 
@@ -373,7 +419,20 @@ auth.post("/contact/verify", limit("CHECK_LIMIT"), requireAuth, async (c) => {
   });
   const id = await parseContact(c, dto.identifier);
   await verifyCode(c.env, id, dto.code);
-  return c.json(toView(c.env, await setContact(prismaFor(c.env), c.var.userId, id)));
+  const db = prismaFor(c.env);
+  const before = await getById(db, c.var.userId);
+  const updated = await setContact(db, c.var.userId, id);
+  // To the address the account had until now: the new one could be a thief's.
+  if (before.email && before.emailVerifiedAt) {
+    c.executionCtx.waitUntil(
+      tellOwner(
+        c.env,
+        before.email,
+        id.kind === "email" ? "L’adresse e-mail de ton compte Viewzo a changé" : "Le numéro de ton compte Viewzo a changé",
+      ),
+    );
+  }
+  return c.json(toView(c.env, updated));
 });
 
 // --- Code-only login, for accounts from before passwords. ------------------

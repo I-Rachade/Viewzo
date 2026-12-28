@@ -25,6 +25,8 @@ export interface UserView {
   isFounder: boolean;
   // Team members see the back-office.
   isStaff: boolean;
+  // Agreed to the current terms, being 18 or older.
+  termsAccepted: boolean;
   profiles: { type: ProfileType; level: number }[];
 }
 
@@ -138,6 +140,77 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return (await refresh()) ? attempt() : res;
 }
 
+/** What a sent part answers; status 0 when the line was cut. */
+export interface PutResult {
+  status: number;
+  message?: string;
+}
+
+/**
+ * Sends bytes with progress, which fetch can't tell. Never throws: a cut or a
+ * line that stands still for [stallMs] answers status 0.
+ */
+export async function putBytes(
+  path: string,
+  bytes: Blob,
+  opts: {
+    onProgress: (sent: number) => void;
+    signal: AbortSignal;
+    stallMs?: number;
+  },
+): Promise<PutResult> {
+  if (!accessToken && hasSession()) await refresh().catch(() => false);
+  const attempt = () =>
+    new Promise<PutResult>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      let timer: ReturnType<typeof setTimeout>;
+      const stop = () => xhr.abort();
+      const alive = () => {
+        clearTimeout(timer);
+        timer = setTimeout(stop, opts.stallMs ?? 45_000);
+      };
+      const end = (result: PutResult) => {
+        clearTimeout(timer);
+        opts.signal.removeEventListener("abort", stop);
+        resolve(result);
+      };
+      xhr.open("PUT", `${API_URL}${path}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      for (const [k, v] of Object.entries(CLIENT_HEADER)) {
+        xhr.setRequestHeader(k, v);
+      }
+      if (accessToken) {
+        xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+      }
+      xhr.upload.onprogress = (e) => {
+        alive();
+        opts.onProgress(e.loaded);
+      };
+      xhr.onload = () => {
+        let message: unknown;
+        try {
+          message = JSON.parse(xhr.responseText).message;
+        } catch {
+          // Not our API's answer: the status is enough.
+        }
+        end({
+          status: xhr.status,
+          message: typeof message === "string" ? message : undefined,
+        });
+      };
+      xhr.onerror = () => end({ status: 0 });
+      xhr.onabort = () => end({ status: 0 });
+      opts.signal.addEventListener("abort", stop);
+      if (opts.signal.aborted) return end({ status: 0 });
+      alive();
+      xhr.send(bytes);
+    });
+  const result = await attempt();
+  // The access token lives 15 minutes, a big video can take longer.
+  if (result.status !== 401 || !hasSession()) return result;
+  return (await refresh().catch(() => false)) ? attempt() : result;
+}
+
 async function parse<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -206,6 +279,8 @@ export const authApi = {
     firstName?: string;
     // Typed at a phone sign-up, confirmed later.
     email?: string;
+    // "J'ai 18 ans ou plus et j'accepte les conditions".
+    acceptTerms: boolean;
   }) => call<Session>("/auth/register/complete", post(body)),
   login: (identifier: string, password: string) =>
     call<Session>("/auth/login", post({ identifier, password })),
@@ -213,6 +288,9 @@ export const authApi = {
     call<{ sentTo: string }>("/auth/password/forgot", post({ identifier })),
   resetPassword: (identifier: string, code: string, password: string) =>
     call<Session>("/auth/password/reset", post({ identifier, code, password })),
+  // The answer is a new session: every other device is signed out.
+  changePassword: (current: string, password: string) =>
+    call<Session>("/auth/password/change", post({ current, password })),
   contactRequest: (identifier: string) =>
     call<{ sentTo: string }>("/auth/contact/request", post({ identifier })),
   contactVerify: (identifier: string, code: string) =>
@@ -231,7 +309,37 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ type }),
     }),
+  acceptTerms: () => call<UserView>("/me/terms", { method: "POST" }),
+  devices: () => call<Device[]>("/me/sessions"),
+  endDevice: (id: string) =>
+    call<void>(`/me/sessions/${id}`, { method: "DELETE" }),
+  endOtherDevices: () =>
+    call<void>("/me/sessions/end-others", { method: "POST" }),
+  exportData: async () => {
+    const res = await send("/me/export", {});
+    if (!res.ok) await parse(res);
+    return res.blob();
+  },
+  deletion: () => call<DeletionState>("/me/deletion"),
+  deleteAccount: (password: string) =>
+    call<void>("/me/deletion", post({ password })),
 };
+
+// A signed-in device, as "Appareils connectés" lists it.
+export interface Device {
+  id: string;
+  kind: "APP" | "PHONE" | "COMPUTER";
+  label: string;
+  current: boolean;
+  lastUsedAt: string;
+}
+
+export interface DeletionState {
+  // What the person has to finish before.
+  blockers: { message: string; link: string | null }[];
+  // Money below the minimum withdrawal, lost with the account.
+  forfeited: number;
+}
 
 export type SocialNetwork =
   | "TIKTOK"
@@ -474,12 +582,38 @@ export const campaignsApi = {
     call<CampaignView>(`/campaigns/${id}/resume`, { method: "POST" }),
   get: (id: string) => call<CampaignView>(`/me/campaigns/${id}`),
   list: () => call<CampaignView[]>("/me/campaigns"),
+  // In one request; bigger files go through sendCampaignFile (campaign-upload.ts).
   uploadFile: (file: File, purpose: CampaignFilePurpose = "ASSET") => {
     const form = new FormData();
     form.append("purpose", purpose);
     form.append("file", file);
     return upload<CampaignFile>("/me/campaign-files", form);
   },
+};
+
+// A file sent in parts, so that a cut only costs the part under way.
+export interface CampaignUpload {
+  id: string;
+  sizeBytes: number;
+  partBytes: number;
+  parts: number;
+  // Numbers of the parts that arrived, from 1.
+  received: number[];
+}
+
+export const campaignUploadsApi = {
+  start: (file: File, purpose: CampaignFilePurpose) =>
+    call<CampaignUpload>(
+      "/me/campaign-uploads",
+      post({ name: file.name, sizeBytes: file.size, purpose }),
+    ),
+  get: (id: string) => call<CampaignUpload>(`/me/campaign-uploads/${id}`),
+  complete: (id: string) =>
+    call<CampaignFile>(`/me/campaign-uploads/${id}/complete`, {
+      method: "POST",
+    }),
+  cancel: (id: string) =>
+    call<void>(`/me/campaign-uploads/${id}`, { method: "DELETE" }),
 };
 
 export function formatFcfa(amount: number) {
@@ -922,6 +1056,8 @@ export interface ProofView {
   capturedAt: string | null;
   declaredViews: number | null;
   uploadedAt: string;
+  // The screenshot was erased at the end of its keeping time.
+  fileErasedAt: string | null;
 }
 
 // A post is paid, and billed, from this many validated views.

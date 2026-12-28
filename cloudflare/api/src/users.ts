@@ -4,6 +4,8 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import { Prisma, type ProfileType, type User, type UserProfile } from "./generated/prisma/client";
 import type { Identifier } from "./otp";
+import type { ClientInfo } from "./sessions";
+import { acceptedTerms, TERMS_VERSION } from "./terms";
 
 // Same messages and rules as backend/src/users/users.service.ts.
 export const ALREADY_REGISTERED = "Un compte existe déjà avec cet identifiant, connecte-toi";
@@ -73,6 +75,9 @@ export function toView(env: Env, user: UserWithProfiles) {
     locale: user.locale,
     isStaff: user.role === "STAFF" && user.staffRole !== null,
     staffRole: user.role === "STAFF" ? user.staffRole : null,
+    // False until the person agrees to the current terms, being 18 or older.
+    termsAccepted: user.termsVersion === TERMS_VERSION,
+    termsAcceptedAt: user.termsAcceptedAt,
     createdAt: user.createdAt,
     profiles: user.profiles.map((p) => ({ type: p.type, level: p.level })),
   };
@@ -152,6 +157,9 @@ export async function register(
     firstName?: string;
     // Typed at a phone sign-up, proven later in the profile.
     pendingEmail?: string;
+    // The device that agreed to the terms; missing from older apps, which
+    // are asked after the sign-up.
+    termsFrom?: ClientInfo;
   },
 ) {
   const now = new Date();
@@ -164,6 +172,7 @@ export async function register(
         : { phone: input.contact.value, phoneVerifiedAt: now, email: input.pendingEmail }),
       passwordHash: input.passwordHash,
       firstName: cleanFirstName(input.firstName),
+      ...(input.termsFrom ? acceptedTerms(input.termsFrom, now) : {}),
       profiles: { create: { type: input.role } },
     });
   } catch (e) {

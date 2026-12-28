@@ -7,6 +7,7 @@ import '../ui/widgets.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
 import 'login_screen.dart';
+import 'terms_screen.dart';
 import 'welcome_widgets.dart';
 
 enum _Step { phone, login, details, code, password }
@@ -43,6 +44,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   String _phone = '';
   ProfileType? _role;
   String? _ticket;
+  bool _terms = false;
 
   ApiClient get _api => widget.session.api;
 
@@ -282,7 +284,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     final ready =
         _role != null &&
         _firstName.text.trim().isNotEmpty &&
-        _email.text.trim().contains('@');
+        _email.text.trim().contains('@') &&
+        _terms;
     return [
       Recap(text: showNumber(_phone), onChange: () => _goTo(_Step.phone)),
       const SizedBox(height: 20),
@@ -299,6 +302,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         autofillHints: const [AutofillHints.email],
         onChanged: (_) => setState(() {}),
       ),
+      const SizedBox(height: 20),
+      TermsCheck(value: _terms, onChanged: (v) => setState(() => _terms = v)),
       const SizedBox(height: 24),
       _primary(
         _ticket != null ? 'Continuer' : 'Recevoir le code par SMS',

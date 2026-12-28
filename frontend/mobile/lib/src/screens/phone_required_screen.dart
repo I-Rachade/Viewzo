@@ -16,11 +16,13 @@ class PhoneRequiredScreen extends StatefulWidget {
     required this.api,
     required this.user,
     required this.onVerified,
+    required this.onDelete,
     required this.onLogout,
   });
   final ApiClient api;
   final UserView user;
   final ValueChanged<UserView> onVerified;
+  final VoidCallback onDelete;
   final VoidCallback onLogout;
 
   @override
@@ -164,6 +166,12 @@ class _PhoneRequiredScreenState extends State<PhoneRequiredScreen>
             width: double.infinity,
             onPressed: widget.onLogout,
             child: const Text('Se déconnecter'),
+          ),
+          ShadButton.ghost(
+            width: double.infinity,
+            foregroundColor: theme.colorScheme.destructive,
+            onPressed: widget.onDelete,
+            child: const Text('Supprimer mon compte'),
           ),
         ],
       ),

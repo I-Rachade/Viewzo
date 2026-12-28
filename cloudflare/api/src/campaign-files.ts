@@ -15,7 +15,7 @@ import { check, isEnum, uuidParam } from "./validate";
 
 const LINK_TTL_MS = 6 * 3600 * 1000;
 // Files nobody attached within a day are removed.
-const ORPHAN_AFTER_MS = 24 * 3600 * 1000;
+export const ORPHAN_AFTER_MS = 24 * 3600 * 1000;
 const MAX_PENDING = 40;
 export const MAX_ASSET_FILES = 20;
 export const MAX_BRIEF_FILES = 2;
@@ -127,12 +127,37 @@ export async function purgeOrphanFiles(env: Env, now = new Date()) {
 }
 
 // Multer read the name as Latin-1; the Worker gets it as UTF-8 already.
-function fileName(original: string | undefined, ext: string) {
+export function fileName(original: string | undefined, ext: string) {
   const name = (original ?? "").replace(/[\\/\0\r\n]/g, "").trim().slice(0, 120);
   return name || `fichier.${ext}`;
 }
 
-/** POST /me/campaign-files */
+export async function assertAdvertiser(db: Db, userId: string) {
+  const profile = await db.userProfile.findUnique({ where: { userId_type: { userId, type: "ADVERTISER" } } });
+  if (!profile) fail(403, "Active d'abord le profil Annonceur");
+}
+
+/** The type from the first bytes, when a campaign takes it at that size. */
+export function acceptedType(head: Buffer, size: number, purpose: CampaignFilePurpose) {
+  const type = sniffFile(head);
+  if (!type) fail(400, "Format non pris en charge : image, vidéo, audio ou PDF");
+  if (purpose === "BRIEF" && type.kind !== "AUDIO" && type.kind !== "VIDEO") {
+    fail(400, "Le brief est un audio ou une vidéo");
+  }
+  if (size > MAX_FILE_BYTES[type.kind]) fail(400, `Fichier trop lourd pour une ${SIZE_LABEL[type.kind]}`);
+  return type;
+}
+
+/** Files sent or being sent that no campaign uses yet. */
+export async function assertRoom(db: Db, ownerId: string) {
+  const [files, uploads] = await Promise.all([
+    db.campaignFile.count({ where: { ownerId, campaignId: null } }),
+    db.campaignUpload.count({ where: { ownerId } }),
+  ]);
+  if (files + uploads >= MAX_PENDING) fail(400, "Trop de fichiers en attente : enregistre ta campagne d’abord");
+}
+
+/** POST /me/campaign-files, for files small enough for one request. */
 export const campaignFileUpload = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 campaignFileUpload.post("/", requireAuth, async (c) => {
@@ -146,20 +171,11 @@ campaignFileUpload.post("/", requireAuth, async (c) => {
   const env = c.env;
   const db = prismaFor(env);
   const ownerId = c.var.userId;
-  const profile = await db.userProfile.findUnique({
-    where: { userId_type: { userId: ownerId, type: "ADVERTISER" } },
-  });
-  if (!profile) fail(403, "Active d'abord le profil Annonceur");
+  await assertAdvertiser(db, ownerId);
   if (!(file instanceof File) || file.size === 0) fail(400, "Choisis un fichier");
   const buffer = Buffer.from(await file.arrayBuffer());
-  const type = sniffFile(buffer);
-  if (!type) fail(400, "Format non pris en charge : image, vidéo, audio ou PDF");
-  if (purpose === "BRIEF" && type.kind !== "AUDIO" && type.kind !== "VIDEO") {
-    fail(400, "Le brief est un audio ou une vidéo");
-  }
-  if (file.size > MAX_FILE_BYTES[type.kind]) fail(400, `Fichier trop lourd pour une ${SIZE_LABEL[type.kind]}`);
-  const pending = await db.campaignFile.count({ where: { ownerId, campaignId: null } });
-  if (pending >= MAX_PENDING) fail(400, "Trop de fichiers en attente : enregistre ta campagne d’abord");
+  const type = acceptedType(buffer, file.size, purpose);
+  await assertRoom(db, ownerId);
   const key = `campaigns/${randomUUID()}.${type.ext}`;
   await env.FILES.put(key, buffer, { httpMetadata: { contentType: type.mime } });
   const saved = await db.campaignFile.create({

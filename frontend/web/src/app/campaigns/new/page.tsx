@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChangeEvent, FormEvent, Suspense, useEffect, useState } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   CampaignFile,
@@ -26,6 +33,11 @@ import {
   Unavailable,
   UserView,
 } from "@/lib/api";
+import {
+  sendCampaignFile,
+  UploadCancelled,
+  UploadProgress,
+} from "@/lib/campaign-upload";
 import { CountryMultiSelect } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 
@@ -96,7 +108,12 @@ function CampaignForm() {
   const [contentCase, setContentCase] = useState<ContentCase>("READY");
   const [files, setFiles] = useState<CampaignFile[]>([]);
   const [briefFiles, setBriefFiles] = useState<CampaignFile[]>([]);
-  const [uploading, setUploading] = useState(false);
+  // The file being sent, with its progress.
+  const [sending, setSending] = useState<
+    (UploadProgress & { name: string }) | null
+  >(null);
+  const uploading = sending !== null;
+  const cancelUpload = useRef<AbortController | null>(null);
   const [assetUrls, setAssetUrls] = useState("");
   const [keyMessage, setKeyMessage] = useState("");
   const [callToAction, setCallToAction] = useState("");
@@ -181,20 +198,27 @@ function CampaignForm() {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (!picked.length) return;
-    setUploading(true);
+    const cancel = new AbortController();
+    cancelUpload.current = cancel;
     setError(null);
     try {
       for (const file of picked) {
-        const saved = await campaignsApi.uploadFile(file, purpose);
+        const saved = await sendCampaignFile(
+          file,
+          purpose,
+          (p) => setSending({ ...p, name: file.name }),
+          cancel.signal,
+        );
         (purpose === "BRIEF" ? setBriefFiles : setFiles)((list) => [
           ...list,
           saved,
         ]);
       }
     } catch (err) {
-      setError((err as Error).message);
+      if (!(err instanceof UploadCancelled)) setError((err as Error).message);
     } finally {
-      setUploading(false);
+      cancelUpload.current = null;
+      setSending(null);
     }
   }
 
@@ -537,7 +561,12 @@ function CampaignForm() {
           </label>
         </>
       )}
-      {uploading && <p className="hint">Envoi en cours…</p>}
+      {sending && (
+        <UploadStatus
+          upload={sending}
+          onCancel={() => cancelUpload.current?.abort()}
+        />
+      )}
 
       <h2>Le brief</h2>
       <label>
@@ -759,6 +788,36 @@ function CampaignForm() {
         Annuler
       </Link>
     </form>
+  );
+}
+
+function UploadStatus({
+  upload,
+  onCancel,
+}: {
+  upload: UploadProgress & { name: string };
+  onCancel: () => void;
+}) {
+  return (
+    <div className="summary" role="status">
+      <div className="upload-head">
+        <strong>{upload.name}</strong>
+        <span>{upload.percent} %</span>
+      </div>
+      <div className="bar">
+        <span style={{ width: `${upload.percent}%` }} />
+      </div>
+      <div className="upload-head">
+        <small>
+          {upload.waiting
+            ? "Connexion coupée : l’envoi reprend tout seul dès qu’elle revient."
+            : "Envoi en cours. Garde cette page ouverte."}
+        </small>
+        <button type="button" className="link" onClick={onCancel}>
+          Annuler
+        </button>
+      </div>
+    </div>
   );
 }
 

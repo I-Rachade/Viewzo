@@ -1,6 +1,8 @@
 import type { Viewport } from "next";
 import Link from "next/link";
 
+import { LEGAL_LINKS } from "@/lib/legal";
+
 import { Logo } from "./logo";
 import { MarketDoor } from "./market-door";
 import styles from "./page.module.css";
@@ -67,6 +69,13 @@ export default function Home() {
         <p>
           Déjà inscrit ? <Link href="/login">Se connecter</Link>
         </p>
+        <nav className={styles.legal} aria-label="Informations légales">
+          {LEGAL_LINKS.map((l) => (
+            <Link key={l.href} href={l.href}>
+              {l.label}
+            </Link>
+          ))}
+        </nav>
       </div>
     </div>
   );
