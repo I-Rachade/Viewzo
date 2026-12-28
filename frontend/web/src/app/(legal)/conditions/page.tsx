@@ -201,11 +201,7 @@ export default function TermsPage() {
                 décision.
               </li>
               <li>L’équipe décide et écrit son motif.</li>
-              <li>
-                Si la réponse ne te convient pas, écris-nous d’abord. Le droit
-                applicable et le tribunal compétent sont à préciser par le
-                juriste.
-              </li>
+              <li>Si la réponse ne te convient pas, écris-nous d’abord.</li>
             </ul>
           ),
         },

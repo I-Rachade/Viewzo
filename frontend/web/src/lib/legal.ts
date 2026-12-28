@@ -7,8 +7,8 @@
  */
 export const TERMS_VERSION = "2026-12-28";
 
-/** True until a lawyer has read the texts: the pages then say so. */
-export const LEGAL_DRAFT = true;
+/** True while a new text is not confirmed yet: the pages then say so. */
+export const LEGAL_DRAFT = false;
 
 /**
  * Who runs Viewzo. Null shows "À compléter" on the pages: never guess these.
