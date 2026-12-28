@@ -85,6 +85,8 @@ export function proofView(env: Env, p: PostProof) {
     kind: p.kind,
     url: p.url,
     fileUrl: p.fileKey ? proofSignedUrl(env, p.id) : null,
+    // The image was there and is erased now (src/retention.ts).
+    fileErasedAt: p.fileErasedAt,
     capturedAt: p.capturedAt,
     declaredViews: p.declaredViews,
     uploadedAt: p.uploadedAt,

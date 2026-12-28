@@ -56,7 +56,7 @@ export async function balance(db: Db, userId: string, now = new Date()) {
   return available + pending;
 }
 
-const minWithdrawal = (env: Env) => Number(env.MIN_WITHDRAWAL || DEFAULT_MIN_WITHDRAWAL);
+export const minWithdrawal = (env: Env) => Number(env.MIN_WITHDRAWAL || DEFAULT_MIN_WITHDRAWAL);
 const secondApprovalFrom = (env: Env) => Number(env.PAYOUT_SECOND_APPROVAL_FROM || DEFAULT_SECOND_APPROVAL_FROM);
 const webOrigin = (env: Env) => (env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();
 const notifyUrl = (env: Env, provider: string) =>

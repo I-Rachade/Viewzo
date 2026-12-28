@@ -5,6 +5,9 @@ import { purgeOrphanFiles } from "./campaign-files";
 import { closeDue as closeDueLives, stopOverrun } from "./live-offers";
 import { liveRunner } from "./live-runner";
 import { sendLiveReminders } from "./market-lives";
+import { eraseFiles } from "./account-deletion";
+import { purgeStaleUploads } from "./campaign-uploads";
+import { eraseOldCaptures } from "./retention";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { dbDate } from "./wallet";
 import { syncOpenDeliveries } from "./zedeka";
@@ -15,29 +18,36 @@ import { syncOpenDeliveries } from "./zedeka";
 // instead. Each run must be short and safe to repeat, since a run can be
 // retried or overlap the next one.
 //
-// The probe job: sessions that ended more than 7 days ago are deleted, and
-// account locks that are over are lifted. Plain UPDATE/DELETE with a WHERE,
+// The probe job: sessions that ended more than 7 days ago and sign-in codes
+// (a phone number or an e-mail each) older than that are deleted, and account
+// locks that are over are lifted. Plain UPDATE/DELETE with a WHERE,
 // so two runs at once do the same work once.
 const KEEP_ENDED_SESSIONS_MS = 7 * 24 * 3600 * 1000;
 
 export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
   const cutoff = dbDate(new Date(now.getTime() - KEEP_ENDED_SESSIONS_MS));
-  const [sessions, locks] = await env.DB.batch([
+  const [sessions, locks, codes] = await env.DB.batch([
     env.DB.prepare(`DELETE FROM "Session" WHERE "expiresAt" < ?1 OR ("revokedAt" IS NOT NULL AND "revokedAt" < ?1)`).bind(
       cutoff,
     ),
     env.DB.prepare(`UPDATE "User" SET "lockedUntil" = NULL, "failedLogins" = 0 WHERE "lockedUntil" < ?`).bind(
       dbDate(now),
     ),
+    env.DB.prepare(`DELETE FROM "OtpChallenge" WHERE "createdAt" < ?`).bind(cutoff),
   ]);
-  return { sessionsDeleted: sessions.meta.changes, locksLifted: locks.meta.changes };
+  return {
+    sessionsDeleted: sessions.meta.changes,
+    locksLifted: locks.meta.changes,
+    codesDeleted: codes.meta.changes,
+  };
 }
 
 /**
  * Every 10 minutes, as posts.scheduler.ts: proof reminders, view counts,
  * closing campaigns and live offers that are over (live-offers.service.ts
  * every 5 minutes), Zedeka deliveries whose webhook was missed
- * (market-delivery.service.ts every 5 minutes), orphan campaign files, and the
+ * (market-delivery.service.ts every 5 minutes), orphan campaign files, captures at the end
+ * of their keeping time (src/retention.ts), files of deleted accounts, and the
  * daily backup (src/backup.ts). One failing step does not stop the others; the
  * team is told (src/alerts.ts).
  */
@@ -51,6 +61,9 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["closedLives", () => closeDueLives(env, now, stopOverrun(env, liveRunner(env), now))],
     ["deliveries", () => syncOpenDeliveries(env)],
     ["orphanFiles", () => purgeOrphanFiles(env, now)],
+    ["staleUploads", () => purgeStaleUploads(env, now)],
+    ["oldCaptures", () => eraseOldCaptures(env, now)],
+    ["filesToErase", () => eraseFiles(env)],
     ["backupDatabase", () => backupDatabase(env, now)],
     ["backupFiles", () => backupFiles(env, now)],
     ["oldAlerts", () => forgetOldAlerts(env, now)],
