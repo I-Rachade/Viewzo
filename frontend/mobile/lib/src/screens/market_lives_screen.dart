@@ -1,409 +1,217 @@
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../api_client.dart';
 import '../market_models.dart';
+import '../store.dart';
+import '../ui/format.dart';
+import '../ui/links.dart';
+import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../wallet_models.dart';
+import 'live_parts.dart' show OnAir;
+import 'market_parts.dart';
 import 'market_screen.dart';
 
-const _weekdays = [
-  'Lundi',
-  'Mardi',
-  'Mercredi',
-  'Jeudi',
-  'Vendredi',
-  'Samedi',
-  'Dimanche',
-];
-const _months = [
-  'janvier',
-  'février',
-  'mars',
-  'avril',
-  'mai',
-  'juin',
-  'juillet',
-  'août',
-  'septembre',
-  'octobre',
-  'novembre',
-  'décembre',
-];
-
-String _two(int n) => n.toString().padLeft(2, '0');
-
-String liveHour(DateTime d) => '${_two(d.hour)}h${_two(d.minute)}';
-
-/// "Aujourd'hui", "Demain" or "Samedi 19 décembre", in the phone's time.
-String liveDay(DateTime d, [DateTime? now]) {
-  final today = now ?? DateTime.now();
-  final day = DateTime(d.year, d.month, d.day);
-  final start = DateTime(today.year, today.month, today.day);
-  final diff = day.difference(start).inDays;
-  if (diff == 0) return 'Aujourd’hui';
-  if (diff == 1) return 'Demain';
-  return '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]}';
-}
-
-Future<bool> _openTiktok(Uri uri) =>
-    launchUrl(uri, mode: LaunchMode.externalApplication);
-
-class _OnAir extends StatelessWidget {
-  const _OnAir({this.viewers});
-  final int? viewers;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-    decoration: BoxDecoration(
-      color: const Color(0xFFEF4444),
-      borderRadius: BorderRadius.circular(99),
-    ),
-    child: Text(
-      viewers == null ? '● En direct' : '● En direct · $viewers',
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 12,
-        fontWeight: FontWeight.w800,
-      ),
-    ),
-  );
-}
-
-/// "En direct" or the next live, on a shop or product page.
-class LiveBannerTile extends StatelessWidget {
-  const LiveBannerTile({
-    super.key,
-    required this.badge,
-    required this.shopName,
-    this.launch,
-  });
-  final LiveBadge badge;
-  final String shopName;
-  final Future<bool> Function(Uri)? launch;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    return GestureDetector(
-      onTap: () => (launch ?? _openTiktok)(Uri.parse(badge.tiktokUrl)),
-      child: ShadCard(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          spacing: 10,
-          children: [
-            if (badge.live)
-              const _OnAir()
-            else
-              const Pill('Live', tone: PillTone.pending),
-            Expanded(
-              child: Text(
-                badge.live
-                    ? '$shopName est en live sur TikTok'
-                    : 'Prochain live : ${liveDay(badge.at).toLowerCase()} '
-                          'à ${liveHour(badge.at)}',
-                style: theme.textTheme.small,
-              ),
-            ),
-            const Icon(LucideIcons.chevronRight, size: 18),
-          ],
-        ),
-      ),
-    );
+/// Turns the reminder of a live on or off; returns the lives reminded now.
+Future<Set<String>> toggleReminder(
+  BuildContext context,
+  AppStore store,
+  MarketLive live,
+  Set<String> reminded,
+) async {
+  final on = reminded.contains(live.id);
+  try {
+    on
+        ? await store.api.forgetLive(live.id)
+        : await store.api.remindLive(live.id);
+    if (context.mounted) {
+      showVzToast(
+        context,
+        on ? 'Rappel enlevé' : 'Tu reçois une notification au début du live',
+      );
+    }
+    return on ? ({...reminded}..remove(live.id)) : {...reminded, live.id};
+  } catch (e) {
+    if (context.mounted) showVzToast(context, marketMessage(e));
+    return reminded;
   }
 }
 
-/// One live of the programme: the shop, when, and the products to buy.
-class LiveCardView extends StatelessWidget {
-  const LiveCardView({
-    super.key,
-    required this.api,
-    required this.live,
-    required this.reminded,
-    required this.onRemind,
-    this.launch,
-  });
-  final ApiClient api;
-  final MarketLive live;
-  final bool reminded;
-  final VoidCallback onRemind;
-  final Future<bool> Function(Uri)? launch;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final l = live;
-    return ShadCard(
-      padding: const EdgeInsets.all(14),
-      border: l.live
-          ? ShadBorder.all(color: const Color(0xFFEF4444), width: 1.5)
-          : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 10,
-        children: [
-          Row(
-            spacing: 10,
-            children: [
-              ClipOval(
-                child: SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: MarketImage(l.shop.logoUrl),
-                ),
-              ),
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => openMarketShop(context, api, l.shop.slug),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l.shop.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.p.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        l.byCreator
-                            ? 'Avec ${l.hostName ?? 'un créateur'} · '
-                                  '@${l.tiktokUsername}'
-                            : '@${l.tiktokUsername}',
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.muted.copyWith(fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (l.live)
-                _OnAir(viewers: l.viewers)
-              else
-                Pill(liveHour(l.at), tone: PillTone.neutral),
-            ],
-          ),
-          Text(l.title, style: theme.textTheme.large),
-          if (l.products.isNotEmpty)
-            SizedBox(
-              height: 164,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: l.products.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (context, i) {
-                  final p = l.products[i];
-                  return GestureDetector(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => MarketProductScreen(
-                          api: api,
-                          productId: p.id,
-                          sessionId: l.id,
-                        ),
-                      ),
-                    ),
-                    child: SizedBox(
-                      width: 104,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: SizedBox(
-                              width: 104,
-                              height: 88,
-                              child: MarketImage(p.images.firstOrNull),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            p.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.small,
-                          ),
-                          Text(
-                            formatFcfa(p.price),
-                            style: theme.textTheme.small.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const Text(
-                            'Acheter',
-                            style: TextStyle(
-                              color: VzColors.violet,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ShadButton(
-                size: ShadButtonSize.sm,
-                onPressed: () =>
-                    (launch ?? _openTiktok)(Uri.parse(l.tiktokUrl)),
-                child: Text(l.live ? 'Regarder sur TikTok' : 'Compte TikTok'),
-              ),
-              if (!l.live)
-                ShadButton.outline(
-                  size: ShadButtonSize.sm,
-                  onPressed: onRemind,
-                  child: Text(reminded ? 'Rappel activé ✓' : 'Me rappeler'),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The lives of the Marché: on now, then each day of the coming week.
+/// The lives of the Marché: on now, then each day to come.
 class MarketLivesScreen extends StatefulWidget {
-  const MarketLivesScreen({super.key, required this.api, this.launch});
-  final ApiClient api;
-  final Future<bool> Function(Uri)? launch;
+  const MarketLivesScreen({super.key, required this.store, this.live});
+  final AppStore store;
+
+  /// The live a link is about: it comes first.
+  final String? live;
 
   @override
   State<MarketLivesScreen> createState() => _MarketLivesScreenState();
 }
 
 class _MarketLivesScreenState extends State<MarketLivesScreen> {
-  LiveProgramme? _data;
+  late final _data = Loaded(widget.store.api.marketLives)..load();
   Set<String> _reminded = {};
-  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final data = await widget.api.marketLives();
-      final reminded = await widget.api.liveReminders().catchError(
-        (_) => <String>[],
-      );
-      if (!mounted) return;
-      setState(() {
-        _data = data;
-        _reminded = reminded.toSet();
-        _error = null;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    }
-  }
-
-  Future<void> _toggle(MarketLive live) async {
-    final on = _reminded.contains(live.id);
-    setState(() {
-      on ? _reminded.remove(live.id) : _reminded.add(live.id);
-    });
-    try {
-      if (on) {
-        await widget.api.forgetLive(live.id);
-      } else {
-        await widget.api.remindLive(live.id);
-        if (mounted) {
-          showVzToast(context, 'On te prévient 15 minutes avant');
-        }
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        on ? _reminded.add(live.id) : _reminded.remove(live.id);
-      });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(marketMessage(e))));
-    }
+    widget.store.api.liveReminders().then((ids) {
+      if (mounted) setState(() => _reminded = ids.toSet());
+    }, onError: (_) {});
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final data = _data;
-    final days = <String, List<MarketLive>>{};
-    for (final l in data?.upcoming ?? const <MarketLive>[]) {
-      days.putIfAbsent(liveDay(l.at), () => []).add(l);
-    }
-    Widget card(MarketLive l) => Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: LiveCardView(
-        api: widget.api,
-        live: l,
-        reminded: _reminded.contains(l.id),
-        onRemind: () => _toggle(l),
-        launch: widget.launch,
+  void dispose() {
+    _data.dispose();
+    super.dispose();
+  }
+
+  Future<void> _remind(MarketLive live) async {
+    final now = await toggleReminder(context, widget.store, live, _reminded);
+    if (mounted) setState(() => _reminded = now);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Les lives du Marché')),
+    body: SafeArea(
+      child: ListenableBuilder(
+        listenable: _data,
+        builder: (context, _) {
+          final data = _data.value;
+          return RefreshIndicator(
+            onRefresh: _data.load,
+            child: ListView(
+              padding: pagePadding,
+              children: data == null
+                  ? [Waiting(error: _data.error, onRetry: _data.load)]
+                  : _lives(data),
+            ),
+          );
+        },
       ),
-    );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Les lives du Marché')),
-      body: data == null
-          ? (_error == null
-                ? const SkeletonList()
-                : Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: ShadAlert.destructive(
-                      icon: const Icon(LucideIcons.circleAlert),
-                      title: Text(_error!),
+    ),
+  );
+
+  List<Widget> _lives(LiveProgramme data) {
+    final all = [...data.live, ...data.upcoming];
+    if (all.isEmpty) {
+      return const [
+        EmptyPanel(
+          icon: LucideIcons.radio,
+          title: 'Aucun live prévu',
+          text: 'Les prochains lives des boutiques s’affichent ici.',
+        ),
+      ];
+    }
+    final first = all.where((l) => l.id == widget.live).firstOrNull;
+    final days = <String, List<MarketLive>>{};
+    for (final l in data.upcoming) {
+      if (l != first) days.putIfAbsent(nearDay(l.at), () => []).add(l);
+    }
+    final now = [
+      for (final l in data.live)
+        if (l != first) l,
+    ];
+    return [
+      if (first != null) _card(first),
+      if (now.isNotEmpty) const SectionTitle('En direct maintenant'),
+      for (final l in now) _card(l),
+      for (final MapEntry(key: day, value: lives) in days.entries) ...[
+        SectionTitle(capital(day)),
+        for (final l in lives) _card(l),
+      ],
+    ];
+  }
+
+  Widget _card(MarketLive l) {
+    final reminded = _reminded.contains(l.id);
+    return Panel(
+      border: l.live ? VzColors.coral : null,
+      children: [
+        Row(
+          spacing: 12,
+          children: [
+            ShopThumb(l.shop.logoUrl, round: true),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => openMarketShop(context, widget.store, l.shop.slug),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l.title,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                  ))
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  Text(
-                    'Les boutiques vendent en direct sur TikTok. Regarde le '
-                    'live, puis appuie sur « Acheter » : tu reçois un code '
-                    'pour le WhatsApp du vendeur.',
-                    style: theme.textTheme.muted,
-                  ),
-                  const SizedBox(height: 16),
-                  Text('En direct maintenant', style: theme.textTheme.h4),
-                  const SizedBox(height: 8),
-                  if (data.live.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        'Personne n’est en direct pour l’instant.',
-                        style: theme.textTheme.muted,
-                      ),
+                    Hint(
+                      [
+                        l.shop.name,
+                        if (l.byCreator) 'avec ${l.hostName ?? 'un créateur'}',
+                      ].join(', '),
                     ),
-                  for (final l in data.live) card(l),
-                  for (final day in days.entries) ...[
-                    const SizedBox(height: 8),
-                    Text(day.key, style: theme.textTheme.h4),
-                    const SizedBox(height: 8),
-                    for (final l in day.value) card(l),
                   ],
-                  if (data.live.isEmpty && data.upcoming.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Text(
-                        'Aucun live prévu cette semaine.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.muted,
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
+            if (!l.live) Pill(hour(l.at)),
+          ],
+        ),
+        if (l.live) OnAir(viewers: l.viewers),
+        if (l.products.isNotEmpty)
+          SizedBox(
+            height: 110 + MediaQuery.textScalerOf(context).scale(42),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: l.products.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, i) => _product(l, l.products[i]),
+            ),
+          ),
+        if (l.live)
+          VzButton(
+            'Regarder sur TikTok',
+            kind: ButtonKind.coral,
+            onPressed: () => openLink(l.tiktokUrl),
+          )
+        else
+          VzButton(
+            reminded ? 'Rappel prêt' : 'Me rappeler',
+            icon: reminded ? LucideIcons.check : LucideIcons.bell,
+            kind: ButtonKind.outline,
+            onPressed: () => _remind(l),
+          ),
+      ],
     );
   }
+
+  Widget _product(MarketLive l, MarketProduct p) => Semantics(
+    button: true,
+    child: GestureDetector(
+      onTap: () =>
+          openMarketProduct(context, widget.store, p.id, sessionId: l.id),
+      child: SizedBox(
+        width: 104,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ShopThumb(p.images.firstOrNull, size: 104),
+            const SizedBox(height: 6),
+            Text(
+              p.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+            Text(
+              formatFcfa(p.price),
+              maxLines: 1,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

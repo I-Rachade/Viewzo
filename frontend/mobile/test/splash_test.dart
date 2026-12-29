@@ -3,8 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viewzo/main.dart';
 import 'package:viewzo/src/api_client.dart';
+import 'package:viewzo/src/screens/intro_screen.dart';
 import 'package:viewzo/src/screens/splash_screen.dart';
 import 'package:viewzo/src/session.dart';
 
@@ -46,5 +48,38 @@ void main() {
     expect(find.text('Commencer à gagner'), findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('Accueil'), findsOne);
+  });
+
+  testWidgets('explains Viewzo in three screens, once', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    expect(await introSeen(), isFalse);
+    await tester.pumpWidget(
+      const VzApp(home: IntroScreen(next: Text('Connexion'))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Une marque lance une campagne'), findsOne);
+    await tester.tap(find.text('Continuer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tu publies, Viewzo vérifie'), findsOne);
+    await tester.tap(find.text('Continuer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tu reçois ton argent'), findsOne);
+    expect(find.text('Continuer'), findsNothing);
+    await tester.tap(find.text('Créer mon compte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connexion'), findsOne);
+    expect(await introSeen(), isTrue);
+  });
+
+  testWidgets('lets anyone skip the three screens', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      const VzApp(home: IntroScreen(next: Text('Connexion'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Passer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connexion'), findsOne);
+    expect(await introSeen(), isTrue);
   });
 }

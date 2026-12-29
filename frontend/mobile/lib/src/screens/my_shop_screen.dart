@@ -1,1334 +1,805 @@
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../api_client.dart';
+import '../api_client.dart' show siteUrl;
 import '../market_models.dart';
-import '../ui/country_select.dart';
+import '../store.dart';
+import '../ui/format.dart';
+import '../ui/links.dart';
+import '../ui/moment.dart';
+import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../wallet_models.dart';
 import 'live_booking_screens.dart';
-import 'market_lives_screen.dart';
-import 'market_screen.dart';
+import 'live_screen.dart';
+import 'market_parts.dart';
+import 'posts_screen.dart' show SendState;
+import 'product_editor_screen.dart';
+import 'shop_settings.dart';
 
-/// Picks one photo; replaced in tests.
-typedef PickPhoto = Future<XFile?> Function();
+enum _Part { orders, products, lives, settings }
 
-Future<XFile?> _pickPhoto() => ImagePicker().pickImage(
-  source: ImageSource.gallery,
-  maxWidth: 1600,
-  maxHeight: 1600,
-  imageQuality: 85,
-);
-
-/// The seller's shop on Viewzo Marché: the shop card, the products with
-/// their photos, and the order codes buyers sent.
-class MyShopScreen extends StatefulWidget {
-  const MyShopScreen({
-    super.key,
-    required this.api,
-    required this.country,
-    this.pickPhoto,
-  });
-  final ApiClient api;
-
-  /// The user's country, the default for a new shop.
-  final String country;
-  final PickPhoto? pickPhoto;
+/// "Ma boutique": the orders first, then the products, the lives and the
+/// shop itself.
+class MyShopTab extends StatefulWidget {
+  const MyShopTab({super.key, required this.store});
+  final AppStore store;
 
   @override
-  State<MyShopScreen> createState() => _MyShopScreenState();
+  State<MyShopTab> createState() => _MyShopTabState();
 }
 
-class _MyShopScreenState extends State<MyShopScreen> {
-  bool _loaded = false;
-  OwnShop? _shop;
-  ShopStats? _stats;
-  List<SellerProduct> _products = const [];
-  List<ShopOrder> _orders = const [];
-  List<MarketCategory> _categories = const [];
-  String? _error;
+class _MyShopTabState extends State<MyShopTab> {
+  _Part _part = _Part.orders;
+  OrderState? _state;
+  // The order or the product something is being done to.
+  String? _busy;
+
+  AppStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    store.shop.ensure();
   }
 
-  Future<void> _load() async {
+  Future<void> _run(
+    String id,
+    Future<void> Function() action,
+    String done,
+  ) async {
+    setState(() => _busy = id);
     try {
-      final (shop, stats) = await widget.api.myShop();
-      final results = await Future.wait([
-        widget.api.myMarketProducts(),
-        widget.api.myShopOrders(),
-        widget.api.marketCategories(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _shop = shop;
-        _stats = stats;
-        _products = results[0] as List<SellerProduct>;
-        _orders = results[1] as List<ShopOrder>;
-        _categories = results[2] as List<MarketCategory>;
-        _loaded = true;
-        _error = null;
-      });
+      await action();
+      await store.shop.load();
+      store.refreshTodo();
+      if (mounted) showVzToast(context, done);
     } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
+      if (mounted) showVzToast(context, marketMessage(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
     }
   }
 
-  Future<void> _editShop() async {
-    final saved = await Navigator.of(context).push<OwnShop>(
-      MaterialPageRoute(
-        builder: (_) => _ShopFormScreen(
-          api: widget.api,
-          shop: _shop,
-          country: widget.country,
-          pickPhoto: widget.pickPhoto ?? _pickPhoto,
-        ),
-      ),
-    );
-    if (saved != null) _load();
-  }
-
-  Future<void> _editProduct([SellerProduct? product]) async {
+  Future<void> _edit([SellerProduct? product]) async {
+    final shop = store.shop.value;
+    if (shop == null) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ProductEditorScreen(
-          api: widget.api,
+          store: store,
+          categories: shop.categories,
           product: product,
-          categories: _categories,
-          pickPhoto: widget.pickPhoto ?? _pickPhoto,
+          open: shop.shop != null,
         ),
       ),
     );
-    if (saved == true) _load();
+    if (saved != true || !mounted) return;
+    setState(() => _part = _Part.products);
+    store.shop.load();
+    showVzToast(context, 'Produit enregistré');
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    if (!_loaded) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Ma boutique')),
-        body: _error == null
-            ? const SkeletonList()
-            : Padding(
-                padding: const EdgeInsets.all(16),
-                child: ShadAlert.destructive(
-                  icon: const Icon(LucideIcons.circleAlert),
-                  title: Text(_error!),
-                ),
-              ),
-      );
-    }
-    final shop = _shop;
-    if (shop == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Ma boutique')),
-        body: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            const Icon(LucideIcons.store, size: 48, color: VzColors.violet),
-            const SizedBox(height: 16),
-            Text(
-              'Ouvre ta boutique sur le Marché',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.h4,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Ajoute tes produits avec leurs photos. Les acheteurs '
-              'commandent sur ton WhatsApp avec un code de commande.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.muted,
-            ),
-            const SizedBox(height: 24),
-            ShadButton(
-              onPressed: _editShop,
-              child: const Text('Créer ma boutique'),
-            ),
-          ],
-        ),
-      );
-    }
-    final stats = _stats;
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Ma boutique'),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([store, store.shop]),
+    builder: (context, _) {
+      final data = store.shop.value;
+      final shop = data?.shop;
+      return TabPage(
+        onRefresh: store.shop.load,
+        head: TabHead(
+          shop?.name ?? 'Ma boutique',
           actions: [
-            IconButton(
-              tooltip: 'Voir ma boutique',
-              icon: const Icon(LucideIcons.eye, size: 20),
-              onPressed: () => openMarketShop(context, widget.api, shop.slug),
-            ),
-            IconButton(
-              tooltip: 'Modifier la boutique',
-              icon: const Icon(LucideIcons.pencil, size: 20),
-              onPressed: _editShop,
+            if (shop != null) ...[
+              IconButton(
+                tooltip: 'Partager ma boutique',
+                icon: const Icon(LucideIcons.share2, size: 20),
+                onPressed: () =>
+                    shareText('${shop.name} : $siteUrl/b/${shop.slug}'),
+              ),
+              IconButton(
+                tooltip: 'Ajouter un produit',
+                icon: const Icon(LucideIcons.plus, size: 22),
+                onPressed: _edit,
+              ),
+            ],
+          ],
+        ),
+        children: data == null
+            ? [Waiting(error: store.shop.error, onRetry: store.shop.load)]
+            : shop == null
+            ? _opening()
+            : _shop(data, shop),
+      );
+    },
+  );
+
+  List<Widget> _opening() => [
+    const Note(
+      'Une page à ton nom, tes produits sur le Marché, et un lien pour ta bio '
+      'TikTok ou ton statut WhatsApp. C’est gratuit.',
+      title: 'Ouvre ta boutique',
+      icon: LucideIcons.store,
+      margin: EdgeInsets.only(bottom: 14),
+    ),
+    ShopSettings(
+      store: store,
+      shop: null,
+      onSaved: (_) {
+        setState(() => _part = _Part.products);
+        store.shop.load();
+        store.refreshTodo();
+      },
+    ),
+  ];
+
+  List<Widget> _shop(Shop data, OwnShop shop) {
+    final asked = data.questions.where((q) => q.answer == null).length;
+    final coming = data.lives?.where(_isComing).length ?? 0;
+    return [
+      if (shop.suspended)
+        Note(
+          '${stop(shop.suspendReason ?? '')} Elle n’apparaît plus sur le '
+          'Marché.',
+          title: 'Boutique suspendue par l’équipe',
+          tone: PillTone.refused,
+          margin: const EdgeInsets.only(bottom: 14),
+        ),
+      if (asked > 0)
+        RowPanel(
+          children: [
+            RowItem(
+              icon: LucideIcons.messageCircle,
+              tone: PillTone.pending,
+              title: 'L’équipe attend ta réponse',
+              subtitle: plural(asked, 'question'),
+              onTap: () => store.go('/boutique/questions'),
             ),
           ],
-          bottom: TabBar(
-            tabs: [
-              Tab(text: 'Produits (${_products.length})'),
-              const Tab(text: 'Lives'),
-              Tab(text: 'Commandes (${_orders.length})'),
-            ],
+        ),
+      Segments<_Part>(
+        options: [
+          (
+            _Part.orders,
+            'Commandes',
+            data.orders.where((o) => o.state == OrderState.toConfirm).length,
           ),
+          (_Part.products, 'Produits', 0),
+          (_Part.lives, 'Lives', coming),
+          (_Part.settings, 'Réglages', 0),
+        ],
+        value: _part,
+        onChanged: (p) => setState(() => _part = p),
+      ),
+      const SizedBox(height: 14),
+      ...switch (_part) {
+        _Part.orders => _orders(data, shop),
+        _Part.products => _products(data),
+        _Part.lives => _lives(data, shop),
+        _Part.settings => [
+          ShopSettings(
+            key: ValueKey(shop.slug),
+            store: store,
+            shop: shop,
+            onSaved: (_) => store.shop.load(),
+          ),
+        ],
+      },
+    ];
+  }
+
+  // --- Orders ---------------------------------------------------------------
+
+  List<Widget> _orders(Shop data, OwnShop shop) {
+    List<ShopOrder> by(OrderState s) => [
+      for (final o in data.orders)
+        if (o.state == s) o,
+    ];
+    final empty = data.products
+        .where((p) => p.published && !p.hidden && p.stock == 0)
+        .firstOrNull;
+    if (data.orders.isEmpty) {
+      return [
+        EmptyPanel(
+          icon: LucideIcons.shoppingBag,
+          title: 'Aucune commande pour l’instant',
+          text:
+              'Partage ta boutique dans ta bio TikTok et ton statut WhatsApp. '
+              'Chaque acheteur t’écrit avec un code, que tu retrouves ici.',
+          action: data.products.isEmpty
+              ? VzButton('Ajouter un produit', onPressed: _edit)
+              : VzButton(
+                  'Partager ma boutique',
+                  onPressed: () =>
+                      shareText('${shop.name} : $siteUrl/b/${shop.slug}'),
+                ),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => _editProduct(),
-          icon: const Icon(LucideIcons.plus),
-          label: const Text('Produit'),
+      ];
+    }
+    // What waits for the shop comes first.
+    final state =
+        _state ??
+        OrderState.values.where((s) => by(s).isNotEmpty).firstOrNull ??
+        OrderState.toConfirm;
+    final list = by(state);
+    return [
+      FilterBar<OrderState>(
+        options: [
+          for (final s in OrderState.values)
+            if (by(s).isNotEmpty || s == state) (s, s.filter, by(s).length),
+        ],
+        value: state,
+        onChanged: (s) => setState(() => _state = s),
+      ),
+      if (list.isEmpty)
+        const Padding(
+          padding: EdgeInsets.all(20),
+          child: Hint('Rien ici pour l’instant.', center: true),
         ),
-        body: TabBarView(
+      for (final o in list) _order(o, shop),
+      if (empty != null)
+        Note(
+          'Il est encore visible sur le Marché.',
+          title: '${empty.name} est épuisé',
+          tone: PillTone.pending,
+          icon: LucideIcons.triangleAlert,
+          margin: const EdgeInsets.only(bottom: 14),
+        ),
+    ];
+  }
+
+  String? _chat(ShopOrder o, OwnShop shop) => o.buyerPhone == null
+      ? null
+      : whatsappLink(
+          o.buyerPhone,
+          'Bonjour${o.buyerName == null ? '' : ' ${o.buyerName}'}, ici '
+          '${shop.name} pour ta commande ${o.code}.',
+        );
+
+  Widget _order(ShopOrder o, OwnShop shop) {
+    final busy = _busy == o.id;
+    return Panel(
+      onTap: () => _details(o, shop),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
           children: [
-            RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            ShopThumb(o.imageUrl, size: 52),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
                 children: [
-                  if (shop.suspended)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: ShadAlert.destructive(
-                        icon: const Icon(LucideIcons.circleAlert),
-                        title: const Text('Boutique suspendue'),
-                        description: Text(
-                          shop.suspendReason ??
-                              'Tes produits ne sont plus visibles.',
+                  Row(
+                    spacing: 8,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          o.code,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                    ),
-                  if (stats != null)
-                    Row(
-                      spacing: 8,
-                      children: [
-                        _Stat('Publiés', '${stats.published}'),
-                        _Stat('Vues', '${stats.views}'),
-                        _Stat('Commandes 30 j', '${stats.orders30d}'),
-                      ],
-                    ),
-                  const SizedBox(height: 16),
-                  if (_products.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Text(
-                        'Aucun produit. Ajoute le premier avec ses photos.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.muted,
-                      ),
-                    ),
-                  for (final (i, p) in _products.indexed)
-                    FadeSlideIn(
-                      index: i,
-                      child: _SellerProductTile(
-                        product: p,
-                        onTap: () => _editProduct(p),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            _LivesTab(
-              api: widget.api,
-              tiktok: shop.tiktok,
-              products: [
-                for (final p in _products)
-                  if (p.published && p.active && !p.hidden) p,
-              ],
-            ),
-            RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                children: [
-                  Text(
-                    'Chaque commande a un code. Le client te l’envoie sur '
-                    'WhatsApp : retrouve-la ici. Livraison Zedeka demandée : '
-                    'vérifie ton stock puis confirme.',
-                    style: theme.textTheme.muted,
+                      _statePill(o.state),
+                    ],
                   ),
-                  const SizedBox(height: 12),
-                  if (_orders.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Text(
-                        'Pas encore de commande.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.muted,
-                      ),
-                    ),
-                  for (final o in _orders)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: ShopOrderCard(
-                        order: o,
-                        api: widget.api,
-                        onChanged: _load,
-                      ),
-                    ),
+                  Text(
+                    '${o.quantity > 1 ? '${o.quantity} × ' : ''}${o.name}'
+                    '${o.variant == null ? '' : ', ${o.variant}'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Hint(
+                    [
+                      ?o.buyerName,
+                      if (o.state == OrderState.delivering &&
+                          o.delivery?.courier != null)
+                        'livreur ${o.delivery!.courier}',
+                      formatFcfa(o.total),
+                      nearDay(o.createdAt),
+                    ].join(' · '),
+                  ),
                 ],
               ),
             ),
           ],
         ),
-      ),
+        switch (o.state) {
+          OrderState.toConfirm => VzButton(
+            'Confirmer la livraison',
+            busy: busy,
+            onPressed: () => _run(
+              o.id,
+              () => store.api.sendShopDelivery(o.id),
+              'Livraison demandée à Zedeka',
+            ),
+          ),
+          OrderState.whatsapp when _chat(o, shop) != null => VzButton(
+            'Écrire sur WhatsApp',
+            kind: ButtonKind.outline,
+            icon: LucideIcons.messageCircle,
+            onPressed: () => openLink(_chat(o, shop)!),
+          ),
+          OrderState.whatsapp => VzButton(
+            'Marquer livrée',
+            kind: ButtonKind.outline,
+            busy: busy,
+            onPressed: () => _set(o, 'DELIVERED', 'Commande livrée'),
+          ),
+          _ => const SizedBox.shrink(),
+        },
+      ],
     );
   }
-}
 
-/// One order; with a Zedeka delivery, the buyer and the send/cancel buttons.
-class ShopOrderCard extends StatefulWidget {
-  const ShopOrderCard({
-    super.key,
-    required this.order,
-    required this.api,
-    required this.onChanged,
-  });
+  static Widget _statePill(OrderState s) => Pill(
+    s.label,
+    tone: switch (s) {
+      OrderState.toConfirm => PillTone.pending,
+      OrderState.delivering => PillTone.violet,
+      OrderState.whatsapp => PillTone.neutral,
+      OrderState.delivered => PillTone.paid,
+      OrderState.cancelled => PillTone.refused,
+    },
+  );
 
-  final ShopOrder order;
-  final ApiClient api;
-  final Future<void> Function() onChanged;
+  Future<void> _set(ShopOrder o, String state, String done) =>
+      _run(o.id, () => store.api.setShopOrder(o.id, state), done);
 
-  @override
-  State<ShopOrderCard> createState() => _ShopOrderCardState();
-}
+  Future<void> _details(ShopOrder o, OwnShop shop) => openSheet<void>(
+    context,
+    title: 'Commande',
+    child: Builder(
+      builder: (context) {
+        void then(VoidCallback action) {
+          Navigator.pop(context);
+          action();
+        }
 
-class _ShopOrderCardState extends State<ShopOrderCard> {
-  bool _busy = false;
-  String? _error;
-
-  Future<void> _act(bool cancel) async {
-    final o = widget.order;
-    if (cancel) {
-      final ok = await showShadDialog<bool>(
-        context: context,
-        builder: (context) => ShadDialog.alert(
-          title: const Text('Annuler la livraison ?'),
-          description: Text('Commande ${o.code}'),
-          actions: [
-            ShadButton.outline(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Non'),
+        final open =
+            o.state == OrderState.toConfirm || o.state == OrderState.whatsapp;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            CopyRow(
+              text: o.code,
+              hint: o.wantsDelivery
+                  ? 'Le code de l’acheteur'
+                  : 'Cherche ce code dans tes messages WhatsApp',
             ),
-            ShadButton.destructive(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Annuler'),
+            if (o.delivery case final d?)
+              Note(
+                d.reason ??
+                    (d.courier == null
+                        ? 'Zedeka cherche un livreur.'
+                        : 'Livreur : ${d.courier}'),
+                title: d.label,
+                icon: LucideIcons.truck,
+              ),
+            ValueRow(
+              'Produit',
+              '${o.quantity} × ${o.name}'
+                  '${o.variant == null ? '' : ', ${o.variant}'}',
             ),
-          ],
-        ),
-      );
-      if (ok != true) return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      if (cancel) {
-        await widget.api.cancelShopDelivery(o.id);
-      } else {
-        await widget.api.sendShopDelivery(o.id);
-      }
-      await widget.onChanged();
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final o = widget.order;
-    final d = o.delivery;
-    final muted = theme.textTheme.muted.copyWith(fontSize: 12);
-    return ShadCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          Row(
-            spacing: 12,
-            children: [
-              Text(
-                o.code,
-                style: theme.textTheme.p.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: VzColors.violet,
-                ),
+            if (o.buyerName case final name?) ValueRow('Acheteur', name),
+            if (o.deliveryAddress case final where?) ValueRow('Adresse', where),
+            if (o.delivery case final d?)
+              ValueRow('Livraison, payée par l’acheteur', formatFcfa(d.fee)),
+            ValueRow('Pour toi', formatFcfa(o.total)),
+            if (_chat(o, shop) case final chat?)
+              VzButton(
+                'Écrire à l’acheteur',
+                kind: ButtonKind.outline,
+                icon: LucideIcons.messageCircle,
+                onPressed: () => openLink(chat),
               ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${o.quantity} × ${o.name}',
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (o.variant != null) Text(o.variant!, style: muted),
-                  ],
-                ),
-              ),
-              Text(formatFcfa(o.unitPrice * o.quantity)),
-            ],
-          ),
-          if (o.wantsDelivery) ...[
-            Text(
-              'Livraison Zedeka : ${o.buyerName ?? ''} · ${o.buyerPhone ?? ''}',
-              style: theme.textTheme.small,
-            ),
-            Text(o.deliveryAddress!, style: muted),
-            if (d != null)
-              Text(
-                d.status == 'CANCELLED' || d.status == 'RELEASED'
-                    ? d.label
-                    : '${d.label}${d.courier != null && d.status != 'DELIVERED' ? ' · ${d.courier}' : ''}'
-                          ' · livraison ${formatFcfa(d.fee)}',
-                style: theme.textTheme.small.copyWith(
-                  color: d.status == 'DELIVERED'
-                      ? VzColors.paidText
-                      : d.status == 'CANCELLED' || d.status == 'RELEASED'
-                      ? theme.colorScheme.destructive
-                      : null,
-                ),
-              ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: muted.copyWith(color: theme.colorScheme.destructive),
-              ),
-            if (o.canSend)
-              ShadButton(
-                size: ShadButtonSize.sm,
-                enabled: !_busy,
-                onPressed: () => _act(false),
-                child: Text(
-                  _busy
-                      ? 'Envoi…'
-                      : d == null
-                      ? 'Confirmer et envoyer à Zedeka'
-                      : 'Renvoyer à Zedeka',
-                ),
+            if (open)
+              VzButton(
+                o.state == OrderState.toConfirm
+                    ? 'Je l’ai livrée moi-même'
+                    : 'Marquer livrée',
+                kind: ButtonKind.outline,
+                onPressed: () =>
+                    then(() => _set(o, 'DELIVERED', 'Commande livrée')),
               ),
             if (o.canCancel)
-              ShadButton.outline(
-                size: ShadButtonSize.sm,
-                enabled: !_busy,
-                onPressed: () => _act(true),
-                child: const Text('Annuler la livraison'),
+              VzButton(
+                'Annuler la livraison',
+                kind: ButtonKind.danger,
+                onPressed: () => then(() => _stopDelivery(o)),
+              ),
+            if (open)
+              VzButton(
+                'Annuler la commande',
+                kind: ButtonKind.danger,
+                onPressed: () => then(() => _cancel(o)),
+              ),
+            if (o.closedHere)
+              VzButton(
+                'Rouvrir la commande',
+                kind: ButtonKind.outline,
+                onPressed: () =>
+                    then(() => _set(o, 'OPEN', 'Commande rouverte')),
               ),
           ],
+        );
+      },
+    ),
+  );
+
+  Future<void> _cancel(ShopOrder o) async {
+    if (await confirm(
+      context,
+      title: 'Annuler la commande ${o.code} ?',
+      text: 'Préviens aussi l’acheteur. Tu pourras la rouvrir.',
+      yes: 'Annuler la commande',
+      no: 'Garder',
+      danger: true,
+    )) {
+      await _set(o, 'CANCELLED', 'Commande annulée');
+    }
+  }
+
+  Future<void> _stopDelivery(ShopOrder o) async {
+    if (await confirm(
+      context,
+      title: 'Annuler la livraison de ${o.code} ?',
+      text:
+          'Le livreur Zedeka ne vient plus. La commande revient dans '
+          '« À confirmer ».',
+      yes: 'Annuler la livraison',
+      no: 'Garder',
+      danger: true,
+    )) {
+      await _run(
+        o.id,
+        () => store.api.cancelShopDelivery(o.id),
+        'Livraison annulée',
+      );
+    }
+  }
+
+  // --- Products -------------------------------------------------------------
+
+  List<Widget> _products(Shop data) {
+    if (data.products.isEmpty) {
+      return [
+        EmptyPanel(
+          icon: LucideIcons.camera,
+          title: 'Aucun produit pour l’instant',
+          text:
+              'Une photo, un nom, un prix : ton premier produit est en ligne '
+              'en une minute.',
+          action: VzButton('Ajouter un produit', onPressed: _edit),
+        ),
+      ];
+    }
+    final online = data.products.where((p) => p.published).length;
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Hint(
+          '${plural(online, 'produit')} en ligne sur ${data.products.length}',
+        ),
+      ),
+      RowPanel(
+        children: [
+          for (final p in data.products)
+            RowItem(
+              leading: ShopThumb(p.images.firstOrNull?.url, size: 52),
+              title: p.name,
+              subtitle: [
+                formatFcfa(p.price),
+                if (p.stock case final left? when left > 0) '$left en stock',
+                if (p.orders > 0) plural(p.orders, 'commande'),
+              ].join(' · '),
+              trailing: p.hidden
+                  ? const Pill('Retiré', tone: PillTone.refused)
+                  : !p.published
+                  ? const Pill('Brouillon', tone: PillTone.neutral)
+                  : p.stock == 0
+                  ? const Pill('Épuisé', tone: PillTone.refused)
+                  : const Pill('En ligne', tone: PillTone.paid),
+              onTap: () => _product(p),
+            ),
         ],
       ),
-    );
+      VzButton(
+        'Ajouter un produit',
+        icon: LucideIcons.plus,
+        kind: ButtonKind.outline,
+        onPressed: _edit,
+      ),
+    ];
   }
-}
 
-class _Stat extends StatelessWidget {
-  const _Stat(this.label, this.value);
-  final String label;
-  final String value;
+  Future<void> _product(SellerProduct p) => openSheet<void>(
+    context,
+    title: p.name,
+    child: Builder(
+      builder: (context) {
+        void then(VoidCallback action) {
+          Navigator.pop(context);
+          action();
+        }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    return Expanded(
-      child: ShadCard(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        Future<void> change(Map<String, dynamic> to, String done) =>
+            _run(p.id, () => store.api.updateMarketProduct(p.id, to), done);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
           children: [
-            Text(value, style: theme.textTheme.h4),
-            Text(label, style: theme.textTheme.muted.copyWith(fontSize: 12)),
+            if (p.hidden)
+              Note(
+                p.hiddenReason ?? '',
+                title: 'Retiré par l’équipe',
+                tone: PillTone.refused,
+              ),
+            ValueRow('Vues', count(p.views)),
+            ValueRow('Commandes', count(p.orders)),
+            VzButton('Modifier', onPressed: () => then(() => _edit(p))),
+            if (!p.hidden)
+              VzButton(
+                p.published ? 'Retirer du Marché' : 'Mettre en ligne',
+                kind: ButtonKind.outline,
+                onPressed: () => then(
+                  () => change({
+                    'published': !p.published,
+                  }, p.published ? 'Retiré du Marché' : 'Produit en ligne'),
+                ),
+              ),
+            if (p.stock != 0)
+              VzButton(
+                'Marquer épuisé',
+                kind: ButtonKind.outline,
+                onPressed: () =>
+                    then(() => change({'stock': 0}, 'Produit marqué épuisé')),
+              ),
+            VzButton(
+              'Supprimer',
+              kind: ButtonKind.danger,
+              onPressed: () => then(() => _remove(p)),
+            ),
           ],
+        );
+      },
+    ),
+  );
+
+  Future<void> _remove(SellerProduct p) async {
+    if (await confirm(
+      context,
+      title: 'Supprimer « ${p.name} » ?',
+      text:
+          'Ses photos et sa page disparaissent. Les commandes déjà reçues '
+          'restent.',
+      yes: 'Supprimer',
+      danger: true,
+    )) {
+      await _run(
+        p.id,
+        () => store.api.deleteMarketProduct(p.id),
+        'Produit supprimé',
+      );
+    }
+  }
+
+  // --- Lives ----------------------------------------------------------------
+
+  static const _coming = {'INVITED', 'ACCEPTED', 'RUNNING'};
+
+  static bool _isComing(SellerLive l) =>
+      l.sessions.any((s) => _coming.contains(s.status)) ||
+      // Still open, no creator took it yet.
+      {'PENDING_PAYMENT', 'PENDING_REVIEW', 'ACTIVE'}.contains(l.status);
+
+  List<Widget> _lives(Shop data, OwnShop shop) {
+    final lives = data.lives;
+    if (lives == null) {
+      return const [
+        EmptyPanel(
+          icon: LucideIcons.radio,
+          title: 'La vente en live n’est pas encore ouverte',
+          text: 'Elle arrive bientôt sur Viewzo.',
         ),
-      ),
-    );
-  }
-}
-
-class _SellerProductTile extends StatelessWidget {
-  const _SellerProductTile({required this.product, required this.onTap});
-  final SellerProduct product;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final p = product;
-    final (label, tone) = p.hidden
-        ? ('Masqué par l’équipe', PillTone.refused)
-        : !p.published
-        ? ('Brouillon', PillTone.neutral)
-        : !p.active
-        ? ('En pause', PillTone.pending)
-        : ('En ligne', PillTone.paid);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: GestureDetector(
-        onTap: onTap,
-        child: ShadCard(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            spacing: 12,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: MarketImage(p.images.firstOrNull?.url),
-                ),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 4,
-                  children: [
-                    Text(
-                      p.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.p.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      '${formatFcfa(p.price)} · ${p.views} vues · '
-                      '${p.orders} commandes',
-                      style: theme.textTheme.muted.copyWith(fontSize: 12),
-                    ),
-                    Pill(label, tone: tone),
-                  ],
-                ),
-              ),
-              const Icon(LucideIcons.chevronRight, size: 18),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Uploads a picked photo and returns it, or shows why it failed.
-Future<ShopImage?> _sendPhoto(
-  BuildContext context,
-  ApiClient api,
-  PickPhoto pick,
-) async {
-  final file = await pick();
-  if (file == null) return null;
-  try {
-    final bytes = await file.readAsBytes();
-    return await api.uploadShopImage(bytes, file.name);
-  } catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(marketMessage(e))));
+      ];
     }
-    return null;
-  }
-}
-
-class _ShopFormScreen extends StatefulWidget {
-  const _ShopFormScreen({
-    required this.api,
-    required this.shop,
-    required this.country,
-    required this.pickPhoto,
-  });
-  final ApiClient api;
-  final OwnShop? shop;
-  final String country;
-  final PickPhoto pickPhoto;
-
-  @override
-  State<_ShopFormScreen> createState() => _ShopFormScreenState();
-}
-
-class _ShopFormScreenState extends State<_ShopFormScreen> {
-  late final _name = TextEditingController(text: widget.shop?.name);
-  late final _tagline = TextEditingController(text: widget.shop?.tagline);
-  late final _whatsapp = TextEditingController(text: widget.shop?.whatsapp);
-  late final _city = TextEditingController(text: widget.shop?.city);
-  late final _tiktok = TextEditingController(text: widget.shop?.tiktok);
-  late final _description = TextEditingController(
-    text: widget.shop?.description,
-  );
-  late String _country = widget.shop?.country ?? widget.country;
-  late String? _logoId = widget.shop?.logoId;
-  late String? _logoUrl = widget.shop?.logoUrl;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    for (final c in [
-      _name,
-      _tagline,
-      _whatsapp,
-      _city,
-      _tiktok,
-      _description,
-    ]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  String? _text(TextEditingController c) =>
-      c.text.trim().isEmpty ? null : c.text.trim();
-
-  Future<void> _logo() async {
-    final image = await _sendPhoto(context, widget.api, widget.pickPhoto);
-    if (image != null && mounted) {
-      setState(() {
-        _logoId = image.id;
-        _logoUrl = image.url;
-      });
-    }
-  }
-
-  Future<void> _save() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final shop = await widget.api.saveShop({
-        'name': _name.text.trim(),
-        'tagline': _text(_tagline),
-        'description': _text(_description),
-        'country': _country,
-        'city': _text(_city),
-        'whatsapp': _whatsapp.text.trim(),
-        'tiktok': _text(_tiktok),
-        'logoId': _logoId,
-        'slug': ?widget.shop?.slug,
-      });
-      if (mounted) Navigator.of(context).pop(shop);
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    Widget field(String label, Widget input) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 6,
-      children: [
-        Text(label, style: theme.textTheme.small),
-        input,
-      ],
-    );
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.shop == null ? 'Créer ma boutique' : 'Ma boutique'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 14,
-            children: [
-              Row(
-                spacing: 12,
-                children: [
-                  ClipOval(
-                    child: SizedBox(
-                      width: 64,
-                      height: 64,
-                      child: MarketImage(_logoUrl),
-                    ),
-                  ),
-                  ShadButton.outline(
-                    onPressed: _logo,
-                    child: Text(
-                      _logoUrl == null ? 'Ajouter un logo' : 'Changer',
-                    ),
-                  ),
-                ],
-              ),
-              field(
-                'Nom de la boutique',
-                ShadInput(controller: _name, maxLength: 60),
-              ),
-              field(
-                'Phrase d’accroche',
-                ShadInput(
-                  controller: _tagline,
-                  maxLength: 80,
-                  placeholder: const Text('Ex. Pagnes et tenues sur mesure'),
-                ),
-              ),
-              field(
-                'Numéro WhatsApp des commandes',
-                ShadInput(
-                  controller: _whatsapp,
-                  keyboardType: TextInputType.phone,
-                ),
-              ),
-              field(
-                'Pays',
-                CountrySelect(
-                  api: widget.api,
-                  value: _country,
-                  onChanged: (c) => setState(() => _country = c),
-                ),
-              ),
-              field('Ville', ShadInput(controller: _city)),
-              field(
-                'Compte TikTok (facultatif)',
-                ShadInput(
-                  controller: _tiktok,
-                  placeholder: const Text('@maboutique'),
-                ),
-              ),
-              field(
-                'Présentation',
-                ShadInput(controller: _description, maxLines: 4),
-              ),
-              if (_error != null)
-                ShadAlert.destructive(
-                  icon: const Icon(LucideIcons.circleAlert),
-                  title: Text(_error!),
-                ),
-              ShadButton(
-                enabled: !_busy,
-                onPressed: _save,
-                child: Text(_busy ? 'Enregistrement…' : 'Enregistrer'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Adds or edits a product: photos, price, stock, category and state.
-/// Options (sizes, colours) set on the web are kept as they are.
-class ProductEditorScreen extends StatefulWidget {
-  const ProductEditorScreen({
-    super.key,
-    required this.api,
-    required this.categories,
-    required this.pickPhoto,
-    this.product,
-  });
-  final ApiClient api;
-  final SellerProduct? product;
-  final List<MarketCategory> categories;
-  final PickPhoto pickPhoto;
-
-  @override
-  State<ProductEditorScreen> createState() => _ProductEditorScreenState();
-}
-
-class _ProductEditorScreenState extends State<ProductEditorScreen> {
-  late final _name = TextEditingController(text: widget.product?.name);
-  late final _price = TextEditingController(
-    text: widget.product == null ? '' : '${widget.product!.price}',
-  );
-  late final _stock = TextEditingController(
-    text: widget.product?.stock?.toString() ?? '',
-  );
-  late final _description = TextEditingController(
-    text: widget.product?.description,
-  );
-  late final List<ShopImage> _images = [...?widget.product?.images];
-  late String? _category = widget.product?.categoryId;
-  late String? _condition = widget.product?.condition;
-  late bool _published = widget.product?.published ?? true;
-  late bool _active = widget.product?.active ?? true;
-  bool _busy = false;
-  bool _uploading = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    for (final c in [_name, _price, _stock, _description]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _addPhoto() async {
-    setState(() => _uploading = true);
-    final image = await _sendPhoto(context, widget.api, widget.pickPhoto);
-    if (!mounted) return;
-    setState(() {
-      _uploading = false;
-      if (image != null) _images.add(image);
-    });
-  }
-
-  Future<void> _save() async {
-    final price = int.tryParse(_price.text.replaceAll(RegExp(r'\s'), ''));
-    final stockText = _stock.text.trim();
-    final stock = stockText.isEmpty ? null : int.tryParse(stockText);
-    if (_name.text.trim().length < 2) {
-      setState(() => _error = 'Donne un nom au produit');
-      return;
-    }
-    if (price == null || price < 0) {
-      setState(() => _error = 'Indique le prix en FCFA');
-      return;
-    }
-    if (stockText.isNotEmpty && stock == null) {
-      setState(() => _error = 'Le stock doit être un nombre');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    final data = {
-      'name': _name.text.trim(),
-      'price': price,
-      'stock': stock,
-      'description': _description.text.trim().isEmpty
-          ? null
-          : _description.text.trim(),
-      'categoryId': _category,
-      'condition': _condition,
-      'images': [for (final i in _images) i.id],
-      'published': _published,
-      'active': _active,
-    };
-    try {
-      final id = widget.product?.id;
-      if (id == null) {
-        await widget.api.createMarketProduct(data);
-      } else {
-        await widget.api.updateMarketProduct(id, data);
+    final onSale = [
+      for (final p in data.products)
+        if (p.published && p.active && !p.hidden) p,
+    ];
+    final past = [
+      for (final l in lives)
+        if (!_isComing(l)) l,
+    ];
+    Future<void> then(Widget screen) async {
+      final made = await Navigator.of(context)
+          .push<bool>(MaterialPageRoute(builder: (_) => screen));
+      if (made == true) {
+        store.shop.load();
+        store.money.load();
       }
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
-  }
 
-  Future<void> _delete() async {
-    final ok = await showShadDialog<bool>(
-      context: context,
-      builder: (context) => ShadDialog(
-        title: const Text('Supprimer ce produit ?'),
-        description: const Text('Il disparaît du Marché et de ta boutique.'),
-        actions: [
-          ShadButton.outline(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Annuler'),
-          ),
-          ShadButton.destructive(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Supprimer'),
-          ),
-        ],
+    return [
+      if (lives.isEmpty)
+        const Note(
+          'Il apparaît sur le Marché avec tes produits, et les acheteurs '
+          'demandent un rappel.',
+          title: 'Annonce ton prochain live',
+          icon: LucideIcons.radio,
+          margin: EdgeInsets.only(bottom: 14),
+        ),
+      VzButton(
+        'Annoncer mon live',
+        icon: LucideIcons.radio,
+        onPressed: () => then(
+          ScheduleLiveScreen(store: store, shop: shop, products: onSale),
+        ),
       ),
-    );
-    if (ok != true || !mounted) return;
-    try {
-      await widget.api.deleteMarketProduct(widget.product!.id);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    }
+      const SizedBox(height: 10),
+      VzButton(
+        'Réserver un créateur',
+        kind: ButtonKind.outline,
+        onPressed: () =>
+            then(BookCreatorScreen(store: store, products: onSale)),
+      ),
+      const SizedBox(height: 14),
+      for (final l in lives)
+        if (_isComing(l)) _live(l),
+      if (past.isNotEmpty) const SectionTitle('Déjà faits'),
+      for (final l in past) _live(l),
+    ];
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final product = widget.product;
-    Widget field(String label, Widget input) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 6,
+  static const _sessions = {
+    'ACCEPTED': ('Prévu', PillTone.violet),
+    'INVITED': ('Attend sa réponse', PillTone.pending),
+    'RUNNING': ('En direct', PillTone.refused),
+    'ENDED': ('Terminé', PillTone.neutral),
+    'MISSED': ('Non fait', PillTone.refused),
+    'WITHDRAWN': ('Retiré', PillTone.refused),
+    'DECLINED': ('Refusé', PillTone.refused),
+    'CANCELLED': ('Annulé', PillTone.refused),
+  };
+
+  Widget _live(SellerLive l) {
+    final s = l.sessions.firstOrNull;
+    final look = _sessions[s?.status];
+    final at = s?.at ?? l.startsAt;
+    final over = s != null && !_coming.contains(s.status);
+    final running = l.sessions.any((s) => s.status == 'RUNNING');
+    return Panel(
+      border: running ? VzColors.coral : null,
+      title: l.title,
+      trailing: look == null ? null : Pill(look.$1, tone: look.$2),
       children: [
-        Text(label, style: theme.textTheme.small),
-        input,
-      ],
-    );
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(product == null ? 'Nouveau produit' : 'Modifier'),
-        actions: [
-          if (product != null)
-            IconButton(
-              tooltip: 'Supprimer',
-              icon: const Icon(LucideIcons.trash2, size: 20),
-              onPressed: _delete,
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 14,
-            children: [
-              if (product?.hidden ?? false)
-                ShadAlert.destructive(
-                  icon: const Icon(LucideIcons.eyeOff),
-                  title: const Text('Masqué par l’équipe Viewzo'),
-                  description: Text(product?.hiddenReason ?? ''),
-                ),
-              Text('Photos', style: theme.textTheme.small),
-              SizedBox(
-                height: 96,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    for (final (i, image) in _images.indexed)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: SizedBox(
-                                width: 96,
-                                height: 96,
-                                child: MarketImage(image.url),
-                              ),
-                            ),
-                            Positioned(
-                              right: 2,
-                              top: 2,
-                              child: IconButton.filledTonal(
-                                tooltip: 'Retirer la photo',
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 14,
-                                onPressed: () =>
-                                    setState(() => _images.removeAt(i)),
-                                icon: const Icon(LucideIcons.x),
-                              ),
-                            ),
-                            if (i == 0)
-                              const Positioned(
-                                left: 4,
-                                bottom: 4,
-                                child: Pill('Principale'),
-                              ),
-                          ],
-                        ),
-                      ),
-                    if (_images.length < 8)
-                      SizedBox(
-                        width: 96,
-                        child: ShadButton.outline(
-                          enabled: !_uploading,
-                          onPressed: _addPhoto,
-                          child: _uploading
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(LucideIcons.imagePlus),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              field('Nom', ShadInput(controller: _name, maxLength: 120)),
-              Row(
-                spacing: 12,
-                children: [
-                  Expanded(
-                    child: field(
-                      'Prix (FCFA)',
-                      ShadInput(
-                        controller: _price,
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: field(
-                      'Stock (vide = illimité)',
-                      ShadInput(
-                        controller: _stock,
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              field(
-                'Catégorie',
-                DropdownButtonFormField<String>(
-                  initialValue: _category,
-                  hint: const Text('Choisir'),
-                  items: [
-                    for (final c in widget.categories)
-                      DropdownMenuItem(value: c.id, child: Text(c.label)),
-                  ],
-                  onChanged: (v) => setState(() => _category = v),
-                ),
-              ),
-              field(
-                'État',
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final c in conditionLabels.entries)
-                      ChoiceChip(
-                        label: Text(c.value),
-                        selected: _condition == c.key,
-                        onSelected: (on) =>
-                            setState(() => _condition = on ? c.key : null),
-                      ),
-                  ],
-                ),
-              ),
-              field(
-                'Description',
-                ShadInput(controller: _description, maxLines: 5),
-              ),
-              if (product?.variants.isNotEmpty ?? false)
-                Text(
-                  'Options : ${product!.variants.map((v) => '${v.name} '
-                      '(${v.values.join(', ')})').join(' · ')}. '
-                  'Modifie-les sur viewzo.app.',
-                  style: theme.textTheme.muted.copyWith(fontSize: 12),
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Publier sur le Marché'),
-                subtitle: const Text(
-                  'Il faut au moins une photo et une catégorie.',
-                ),
-                value: _published,
-                onChanged: (v) => setState(() => _published = v),
-              ),
-              if (product != null)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Disponible'),
-                  subtitle: const Text('Coupe pour mettre en pause'),
-                  value: _active,
-                  onChanged: (v) => setState(() => _active = v),
-                ),
-              if (_error != null)
-                ShadAlert.destructive(
-                  icon: const Icon(LucideIcons.circleAlert),
-                  title: Text(_error!),
-                ),
-              ShadButton(
-                enabled: !_busy && !_uploading,
-                onPressed: _save,
-                child: Text(_busy ? 'Enregistrement…' : 'Enregistrer'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-const _sessionLabels = {
-  'ACCEPTED': ('Prévu', PillTone.pending),
-  'INVITED': ('Invitation envoyée', PillTone.pending),
-  'RUNNING': ('En direct', PillTone.paid),
-  'ENDED': ('Terminé', PillTone.neutral),
-  'MISSED': ('Non fait', PillTone.refused),
-  'WITHDRAWN': ('Retiré', PillTone.refused),
-  'DECLINED': ('Refusé', PillTone.refused),
-  'CANCELLED': ('Annulé', PillTone.refused),
-};
-
-/// The shop's lives: "Programmer mon live" and what each live brought in.
-class _LivesTab extends StatefulWidget {
-  const _LivesTab({
-    required this.api,
-    required this.tiktok,
-    required this.products,
-  });
-  final ApiClient api;
-  final String? tiktok;
-  final List<SellerProduct> products;
-
-  @override
-  State<_LivesTab> createState() => _LivesTabState();
-}
-
-class _LivesTabState extends State<_LivesTab> {
-  List<SellerLive>? _lives;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final lives = await widget.api.myMarketLives();
-      if (mounted) {
-        setState(() {
-          _lives = lives;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    }
-  }
-
-  Future<void> _plan() async {
-    final done = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => ScheduleLiveScreen(
-          api: widget.api,
-          tiktok: widget.tiktok,
-          products: widget.products,
+        Hint(
+          [
+            if (l.booking?.creator case final name?)
+              'avec $name'
+            else
+              l.self ? 'ton live' : 'avec des créateurs',
+            if (at != null) nearDayTime(at),
+          ].map(capital).join(' · '),
         ),
-      ),
-    );
-    if (done == true) _load();
-  }
-
-  Future<void> _bookCreator() async {
-    final done = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) =>
-            BookCreatorScreen(api: widget.api, products: widget.products),
-      ),
-    );
-    if (done == true) _load();
-  }
-
-  Future<void> _cancelBooking(SellerLive live) async {
-    final late =
-        live.sessions.firstOrNull?.status == 'ACCEPTED' &&
-        live.startsAt != null &&
-        live.startsAt!.difference(DateTime.now()) < const Duration(hours: 24);
-    final ok = await showShadDialog<bool>(
-      context: context,
-      builder: (context) => ShadDialog.alert(
-        title: const Text('Annuler la réservation ?'),
-        description: Text(
-          late
-              ? 'Le live est dans moins de 24 heures : la moitié du prix '
-                    'revient au créateur.'
-              : 'Tu es remboursé en entier.',
-        ),
-        actions: [
-          ShadButton.outline(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Garder'),
+        if (l.hiddenReason case final reason?)
+          Note(
+            reason,
+            title: 'Retiré du programme par l’équipe',
+            tone: PillTone.refused,
           ),
-          ShadButton.destructive(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Annuler la réservation'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await widget.api.cancelBooking(live.id);
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    }
-  }
-
-  Future<void> _setPublic(SellerLive live, bool value) async {
-    try {
-      await widget.api.setLivePublic(live.id, value);
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final lives = _lives;
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-        children: [
+        if (l.booking case final b?)
           Text(
-            'Programme ton live TikTok : il apparaît dans les lives du '
-            'Marché avec tes produits, et chaque « Acheter » pendant le live '
-            'compte pour lui.',
-            style: theme.textTheme.muted,
+            [
+              if (b.cost > 0)
+                '${formatFcfa(b.cost)} payés au créateur'
+              else if (l.cancellable)
+                '${formatFcfa(b.price)} bloqués sur ton solde',
+              if (s?.status == 'INVITED' && b.respondBy != null)
+                'réponse avant ${nearDayTime(b.respondBy!)}',
+              ?b.payoutReason,
+              ?l.statusReason,
+            ].join(' · '),
           ),
-          const SizedBox(height: 12),
-          ShadButton(
-            width: double.infinity,
-            leading: const Icon(LucideIcons.radio),
-            onPressed: _plan,
-            child: const Text('Programmer mon live'),
-          ),
-          const SizedBox(height: 8),
-          ShadButton.outline(
-            width: double.infinity,
-            leading: const Icon(LucideIcons.userPlus),
-            onPressed: _bookCreator,
-            child: const Text('Réserver un créateur'),
-          ),
-          const SizedBox(height: 16),
-          if (_error != null)
-            ShadAlert.destructive(
-              icon: const Icon(LucideIcons.circleAlert),
-              title: Text(_error!),
+        if (over && s.orders + s.leads > 0)
+          Text(
+            '${plural(s.orders, 'commande')} (${formatFcfa(s.ordersTotal)}) · '
+            '${plural(s.leads, 'acheteur')} en commentaire',
+          )
+        else if (s != null && s.reminders > 0)
+          Text('${plural(s.reminders, 'rappel demandé', 'rappels demandés')}.'),
+        VzButton(
+          running
+              ? 'Suivre le live'
+              : _isComing(l)
+              ? 'Ouvrir le live'
+              : 'Voir les acheteurs',
+          kind: running ? ButtonKind.coral : ButtonKind.outline,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => LiveBoardScreen(store: store, liveId: l.id),
             ),
-          if (lives == null && _error == null) const SkeletonList(count: 1),
-          if (lives != null && lives.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Text(
-                'Aucun live pour l’instant.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.muted,
-              ),
-            ),
-          for (final l in lives ?? const <SellerLive>[])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: ShadCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 8,
-                  children: [
-                    Text(
-                      l.title,
-                      style: theme.textTheme.p.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (l.booking case final b?)
-                      Text(
-                        [
-                          'Réservé${b.creator != null ? ' · ${b.creator}' : ''}',
-                          '${formatFcfa(b.price)} en séquestre',
-                          if (l.sessions.firstOrNull?.status == 'INVITED' &&
-                              b.respondBy != null)
-                            'réponse avant le ${liveDay(b.respondBy!).toLowerCase()} '
-                                'à ${liveHour(b.respondBy!)}',
-                          if (b.cost > 0)
-                            '${formatFcfa(b.cost)} payés au créateur',
-                          ?b.payoutReason,
-                          ?l.statusReason,
-                        ].join(' · '),
-                        style: theme.textTheme.muted.copyWith(fontSize: 12),
-                      ),
-                    if (l.hiddenReason != null)
-                      Text(
-                        'Retiré du programme par l’équipe : ${l.hiddenReason}',
-                        style: theme.textTheme.small.copyWith(
-                          color: VzColors.red,
-                        ),
-                      ),
-                    for (final s in l.sessions) ...[
-                      Row(
-                        spacing: 8,
-                        children: [
-                          Pill(
-                            _sessionLabels[s.status]?.$1 ?? s.status,
-                            tone:
-                                _sessionLabels[s.status]?.$2 ??
-                                PillTone.neutral,
-                          ),
-                          Expanded(
-                            child: Text(
-                              s.at == null
-                                  ? '@${s.tiktokUsername}'
-                                  : '${liveDay(s.at!)} à ${liveHour(s.at!)}',
-                              style: theme.textTheme.small,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        '${s.orders} commande${s.orders > 1 ? 's' : ''} · '
-                        '${formatFcfa(s.ordersTotal)} · '
-                        '${s.reminders} rappel${s.reminders > 1 ? 's' : ''}',
-                        style: theme.textTheme.muted.copyWith(fontSize: 12),
-                      ),
-                    ],
-                    SwitchListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Afficher dans les lives du Marché'),
-                      value: l.public,
-                      onChanged: (v) => _setPublic(l, v),
-                    ),
-                    if (l.cancellable)
-                      ShadButton.outline(
-                        size: ShadButtonSize.sm,
-                        onPressed: () => _cancelBooking(l),
-                        child: const Text('Annuler la réservation'),
-                      ),
-                  ],
+          ),
+        ),
+        if (_isComing(l))
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              if (s != null && l.public && l.hiddenReason == null)
+                VzLink(
+                  'Partager l’annonce',
+                  onTap: () =>
+                      shareText('${l.title} : $siteUrl/marche/lives/${s.id}'),
                 ),
-              ),
-            ),
-        ],
-      ),
+              if (l.cancellable)
+                VzLink('Annuler', onTap: () => _cancelBooking(l))
+              else
+                VzLink(
+                  l.public ? 'Cacher du Marché' : 'Montrer sur le Marché',
+                  onTap: () => _run(
+                    l.id,
+                    () => store.api.setLivePublic(l.id, !l.public),
+                    l.public ? 'Caché du Marché' : 'Visible sur le Marché',
+                  ),
+                ),
+            ],
+          ),
+      ],
     );
+  }
+
+  Future<void> _cancelBooking(SellerLive l) async {
+    final late =
+        l.sessions.firstOrNull?.status == 'ACCEPTED' &&
+        l.startsAt != null &&
+        l.startsAt!.difference(DateTime.now()) < const Duration(hours: 24);
+    if (await confirm(
+      context,
+      title: 'Annuler cette réservation ?',
+      text: late
+          ? 'Le live est dans moins de 24 heures : la moitié du prix revient '
+                'au créateur.'
+          : 'Tu es remboursé en entier.',
+      yes: 'Annuler la réservation',
+      no: 'Garder',
+      danger: true,
+    )) {
+      await _run(
+        l.id,
+        () => store.api.cancelBooking(l.id),
+        'Réservation annulée',
+      );
+      store.money.load();
+    }
   }
 }
 
-/// "Programmer mon live": title, day and hour, TikTok account, products.
+/// "Annoncer mon live": the shop sells on its own TikTok account.
 class ScheduleLiveScreen extends StatefulWidget {
   const ScheduleLiveScreen({
     super.key,
-    required this.api,
+    required this.store,
+    required this.shop,
     required this.products,
-    this.tiktok,
-    this.pickDate,
-    this.pickTime,
   });
-  final ApiClient api;
+  final AppStore store;
+  final OwnShop shop;
   final List<SellerProduct> products;
-  final String? tiktok;
-
-  /// Replaced in tests.
-  final Future<DateTime?> Function()? pickDate;
-  final Future<TimeOfDay?> Function()? pickTime;
 
   @override
   State<ScheduleLiveScreen> createState() => _ScheduleLiveScreenState();
 }
 
-class _ScheduleLiveScreenState extends State<ScheduleLiveScreen> {
+class _ScheduleLiveScreenState extends State<ScheduleLiveScreen>
+    with SendState {
   final _title = TextEditingController();
-  late final _tiktok = TextEditingController(text: widget.tiktok);
-  DateTime? _day;
-  TimeOfDay? _time;
-  final Set<String> _chosen = {};
+  late final _tiktok = TextEditingController(text: widget.shop.tiktok);
+  DateTime _at = firstHour(DateTime.now().add(const Duration(days: 1)));
+  Set<String> _chosen = {};
   bool _public = true;
-  bool _busy = false;
-  String? _error;
 
   @override
   void dispose() {
@@ -1337,152 +808,184 @@ class _ScheduleLiveScreenState extends State<ScheduleLiveScreen> {
     super.dispose();
   }
 
-  Future<void> _pickDay() async {
-    final now = DateTime.now();
-    final day =
-        await (widget.pickDate ??
-            () => showDatePicker(
-              context: context,
-              firstDate: DateTime(now.year, now.month, now.day),
-              lastDate: now.add(const Duration(days: 60)),
-              initialDate: _day ?? now,
-            ))();
-    if (day != null && mounted) setState(() => _day = day);
-  }
-
-  Future<void> _pickTime() async {
-    final time =
-        await (widget.pickTime ??
-            () => showTimePicker(
-              context: context,
-              initialTime: _time ?? const TimeOfDay(hour: 19, minute: 0),
-            ))();
-    if (time != null && mounted) setState(() => _time = time);
-  }
-
-  Future<void> _save() async {
-    final day = _day;
-    final time = _time;
-    if (_title.text.trim().length < 3) {
-      setState(() => _error = 'Donne un titre à ton live');
+  void _submit() {
+    final problem = _title.text.trim().length < 3
+        ? 'Donne un titre au live.'
+        : _tiktok.text.trim().isEmpty
+        ? 'Écris ton compte TikTok.'
+        : null;
+    if (problem != null) {
+      setState(() => error = problem);
       return;
     }
-    if (day == null || time == null) {
-      setState(() => _error = 'Choisis le jour et l’heure');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final tiktok = _tiktok.text.trim();
-      await widget.api.scheduleLive(
+    send(
+      () => widget.store.api.scheduleLive(
         title: _title.text.trim(),
-        startsAt: DateTime(
-          day.year,
-          day.month,
-          day.day,
-          time.hour,
-          time.minute,
-        ),
-        tiktokUsername: tiktok.isEmpty ? null : tiktok,
+        startsAt: _at,
+        tiktokUsername: _tiktok.text.trim(),
         productIds: _chosen.toList(),
         public: _public,
-      );
-      if (mounted) Navigator.of(context).pop(true);
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Annoncer mon live')),
+    body: SafeArea(
+      child: ListView(
+        padding: pagePadding,
+        children: [
+          Panel(
+            gap: 16,
+            children: [
+              Field(
+                'Titre',
+                child: ShadInput(
+                  controller: _title,
+                  maxLength: 80,
+                  placeholder: const Text('Nouvelle collection wax'),
+                ),
+              ),
+              Field(
+                'Quand',
+                child: MomentField(
+                  value: _at,
+                  first: DateTime.now(),
+                  last: DateTime.now().add(const Duration(days: 60)),
+                  onChanged: (at) => setState(() => _at = at),
+                ),
+              ),
+              Field(
+                'Compte TikTok',
+                child: ShadInput(
+                  controller: _tiktok,
+                  maxLength: 25,
+                  placeholder: const Text('@maboutique'),
+                ),
+              ),
+            ],
+          ),
+          PickProducts(
+            products: widget.products,
+            chosen: _chosen,
+            onChanged: (ids) => setState(() => _chosen = ids),
+          ),
+          RowPanel(
+            children: [
+              SwitchRow(
+                title: 'Le montrer sur le Marché',
+                hint: 'Les acheteurs peuvent demander un rappel',
+                value: _public,
+                onChanged: (on) => setState(() => _public = on),
+              ),
+            ],
+          ),
+          const Hint(
+            'Des frais de service sont pris sur ton portefeuille quand tu '
+            'commences le live.',
+          ),
+          const SizedBox(height: 14),
+          if (error != null)
+            ErrorNote(error, margin: const EdgeInsets.only(bottom: 12)),
+          VzButton('Annoncer mon live', busy: busy, onPressed: _submit),
+        ],
+      ),
+    ),
+  );
+}
+
+/// What the Viewzo team asks a shop after a report.
+class ShopQuestionsScreen extends StatefulWidget {
+  const ShopQuestionsScreen({super.key, required this.store});
+  final AppStore store;
+
+  @override
+  State<ShopQuestionsScreen> createState() => _ShopQuestionsScreenState();
+}
+
+class _ShopQuestionsScreenState extends State<ShopQuestionsScreen> {
+  late final _questions = Loaded(widget.store.api.shopQuestions)..load();
+  final _answers = <String, TextEditingController>{};
+  String? _busy;
+
+  @override
+  void dispose() {
+    _questions.dispose();
+    for (final c in _answers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _send(ShopQuestion q) async {
+    final answer = _answers[q.id]?.text.trim() ?? '';
+    if (answer.length < 2) {
+      showVzToast(context, 'Écris ta réponse.');
+      return;
+    }
+    setState(() => _busy = q.id);
+    try {
+      await widget.store.api.answerShopQuestion(q.id, answer);
+      await _questions.load();
+      if (widget.store.shop.value != null) widget.store.shop.load();
+      widget.store.refreshTodo();
+      if (mounted) showVzToast(context, 'Réponse envoyée');
     } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
+      if (mounted) showVzToast(context, marketMessage(e));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _busy = null);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final day = _day;
-    final time = _time;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Programmer mon live')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 14,
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Questions de l’équipe')),
+    body: SafeArea(
+      child: ListenableBuilder(
+        listenable: _questions,
+        builder: (context, _) {
+          final list = _questions.value;
+          return ListView(
+            padding: pagePadding,
             children: [
-              Text(
-                'Sur ton propre compte TikTok. Le jour J, ouvre le live depuis '
-                'viewzo.app : Viewzo lit les commentaires et t’envoie les '
-                'acheteurs sur WhatsApp.',
-                style: theme.textTheme.muted,
-              ),
-              ShadInput(
-                controller: _title,
-                maxLength: 80,
-                placeholder: const Text('Titre, ex. Nouvelle collection wax'),
-              ),
-              ShadButton.outline(
-                onPressed: _pickDay,
-                leading: const Icon(LucideIcons.calendar, size: 16),
-                child: Text(day == null ? 'Jour' : liveDay(day)),
-              ),
-              ShadButton.outline(
-                onPressed: _pickTime,
-                leading: const Icon(LucideIcons.clock, size: 16),
-                child: Text(
-                  time == null
-                      ? 'Heure'
-                      : '${time.hour.toString().padLeft(2, '0')}h'
-                            '${time.minute.toString().padLeft(2, '0')}',
-                ),
-              ),
-              ShadInput(
-                controller: _tiktok,
-                placeholder: const Text('Compte TikTok, ex. @maboutique'),
-              ),
-              Text('Produits mis en avant', style: theme.textTheme.small),
-              Text(
-                _chosen.isEmpty
-                    ? 'Aucun choisi : tous tes produits en ligne sont montrés.'
-                    : '${_chosen.length} choisi${_chosen.length > 1 ? 's' : ''}',
-                style: theme.textTheme.muted.copyWith(fontSize: 12),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final p in widget.products)
-                    FilterChip(
-                      label: Text(p.name),
-                      selected: _chosen.contains(p.id),
-                      onSelected: (on) => setState(
-                        () => on ? _chosen.add(p.id) : _chosen.remove(p.id),
-                      ),
-                    ),
-                ],
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Afficher dans les lives du Marché'),
-                value: _public,
-                onChanged: (v) => setState(() => _public = v),
-              ),
-              if (_error != null)
-                ShadAlert.destructive(
-                  icon: const Icon(LucideIcons.circleAlert),
-                  title: Text(_error!),
-                ),
-              ShadButton(
-                enabled: !_busy,
-                onPressed: _save,
-                child: Text(_busy ? 'Enregistrement…' : 'Programmer'),
-              ),
+              if (list == null)
+                Waiting(error: _questions.error, onRetry: _questions.load)
+              else if (list.isEmpty)
+                const EmptyPanel(
+                  icon: LucideIcons.messageCircle,
+                  title: 'Aucune question',
+                  text:
+                      'Si l’équipe a besoin d’une précision, elle t’écrit ici.',
+                )
+              else
+                for (final q in list) _question(q),
             ],
-          ),
-        ],
+          );
+        },
       ),
-    );
-  }
+    ),
+  );
+
+  Widget _question(ShopQuestion q) => Panel(
+    title: q.product ?? 'Ta boutique',
+    trailing: q.answer == null
+        ? const Pill('À répondre', tone: PillTone.pending)
+        : const Pill('Répondu', tone: PillTone.paid),
+    children: [
+      Hint(capital(nearDayTime(q.askedAt))),
+      Text(q.question),
+      if (q.answer case final answer?)
+        Note(answer, title: 'Ta réponse')
+      else ...[
+        ShadInput(
+          controller: _answers.putIfAbsent(q.id, TextEditingController.new),
+          maxLines: 3,
+          maxLength: 1000,
+          placeholder: const Text('Ta réponse, simplement'),
+        ),
+        VzButton('Répondre', busy: _busy == q.id, onPressed: () => _send(q)),
+      ],
+    ],
+  );
 }

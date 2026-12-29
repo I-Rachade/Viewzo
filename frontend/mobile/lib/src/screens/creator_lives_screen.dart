@@ -1,755 +1,755 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import '../api_client.dart';
 import '../live_models.dart';
+import '../store.dart';
+import '../ui/format.dart';
+import '../ui/moment.dart';
+import '../ui/parts.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../wallet_models.dart';
 import 'live_booking_screens.dart';
-import 'live_screen.dart';
+import 'live_parts.dart';
 
-/// Lets the creator pick the hour of their live inside an offer's period.
-Future<DateTime?> pickLiveHour(BuildContext context, LiveOffer offer) {
-  final now = DateTime.now();
-  final first = offer.startsAt.isAfter(now) ? offer.startsAt : now;
-  final last = offer.endsAt ?? first.add(const Duration(days: 7));
-  final days = <DateTime>[
-    for (
-      var d = DateTime(first.year, first.month, first.day);
-      !d.isAfter(last) && d.difference(first).inDays < 60;
-      d = DateTime(d.year, d.month, d.day + 1)
-    )
-      d,
-  ];
-  return showModalBottomSheet<DateTime>(
-    context: context,
-    isScrollControlled: true,
-    builder: (context) => _HourPicker(days: days, first: first, last: last),
-  );
-}
+String _pay(LiveOffer o) => o.demo
+    ? 'Pour essayer : rien n’est payé.'
+    : '${formatFcfa(o.ratePer100)} par 100 spectateurs, '
+          'jusqu’à ${formatFcfa(o.maxEarning)}';
 
-class _HourPicker extends StatefulWidget {
-  const _HourPicker({
-    required this.days,
-    required this.first,
-    required this.last,
-  });
-  final List<DateTime> days;
-  final DateTime first;
-  final DateTime last;
-
-  @override
-  State<_HourPicker> createState() => _HourPickerState();
-}
-
-class _HourPickerState extends State<_HourPicker> {
-  late DateTime _day = widget.days.first;
-  DateTime? _at;
-
-  List<DateTime> get _hours => [
-    for (var h = 0; h < 24; h++) DateTime(_day.year, _day.month, _day.day, h),
-  ].where((t) => t.isAfter(widget.first) && t.isBefore(widget.last)).toList();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    const weekdays = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 12,
-          children: [
-            Text('Heure de ton live', style: theme.textTheme.h4),
-            SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final d in widget.days)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(
-                          '${weekdays[d.weekday - 1]} ${d.day}/${d.month}',
-                        ),
-                        selected: d == _day,
-                        onSelected: (_) => setState(() {
-                          _day = d;
-                          _at = null;
-                        }),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final t in _hours)
-                  ChoiceChip(
-                    label: Text('${t.hour}h'),
-                    selected: t == _at,
-                    onSelected: (_) => setState(() => _at = t),
-                  ),
-              ],
-            ),
-            if (_hours.isEmpty)
-              Text(
-                'Plus d’heure libre ce jour-là.',
-                style: theme.textTheme.muted,
-              ),
-            ShadButton(
-              width: double.infinity,
-              enabled: _at != null,
-              onPressed: () => Navigator.of(context).pop(_at),
-              child: const Text('Valider'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Creators' lives: offers to accept, invitations, their lives and pay.
+/// A creator's lives: what to answer, what to prepare, what is on offer.
 class CreatorLivesScreen extends StatefulWidget {
-  const CreatorLivesScreen({super.key, required this.api});
-  final ApiClient api;
+  const CreatorLivesScreen({super.key, required this.store});
+  final AppStore store;
 
   @override
   State<CreatorLivesScreen> createState() => _CreatorLivesScreenState();
 }
 
-class _CreatorLivesScreenState extends State<CreatorLivesScreen> {
+class _CreatorLivesScreenState extends State<CreatorLivesScreen>
+    with LiveReader {
   CreatorLiveHome? _home;
-  String? _error;
-  bool _busy = false;
+
+  AppStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    reload();
   }
 
-  Future<void> _load() async {
-    try {
-      final home = await widget.api.creatorLives();
-      if (mounted) {
-        setState(() {
-          _home = home;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
+  @override
+  Future<Duration?> read() async {
+    _home = await store.api.creatorLives();
+    return null;
+  }
+
+  Future<bool> _do(Future<void> Function() action, String done) async {
+    final ok = await act(action);
+    if (!mounted) return ok;
+    if (ok) {
+      store.refreshTodo();
+      showVzToast(context, done);
+    } else if (error != null) {
+      showVzToast(context, error!);
     }
+    return ok;
   }
 
-  Future<void> _act(Future<void> Function() action, [String? done]) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-      await _load();
-      if (done != null && mounted) showVzToast(context, done);
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<bool> _confirm(String title, String body, String ok) async =>
-      await showShadDialog<bool>(
-        context: context,
-        builder: (context) => ShadDialog.alert(
-          title: Text(title),
-          description: Text(body),
-          actions: [
-            ShadButton.outline(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Annuler'),
-            ),
-            ShadButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text(ok),
-            ),
-          ],
-        ),
-      ) ==
-      true;
-
-  Future<void> _accept(LiveOffer offer, {String? invitation}) async {
-    final at = await pickLiveHour(context, offer);
-    if (at == null) return;
-    await _act(
-      () => invitation != null
-          ? widget.api.answerLiveInvite(invitation, at)
-          : widget.api.acceptLive(offer.id, at),
-      'Live accepté pour le ${liveDate(at)}',
-    );
-  }
-
-  Future<void> _open(String sessionId) async {
+  Future<void> _open(String id) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            CreatorLiveScreen(api: widget.api, sessionId: sessionId),
+      MaterialPageRoute<void>(
+        builder: (_) => CreatorLiveScreen(store: store, sessionId: id),
       ),
     );
-    _load();
+    if (mounted) reload();
   }
+
+  Future<void> _refuse(CreatorSession s) async {
+    if (!await confirm(
+      context,
+      title: s.booking == null
+          ? 'Refuser cette invitation ?'
+          : 'Refuser cette réservation ?',
+      text:
+          '${s.booking == null ? '' : 'La boutique est remboursée. '}'
+          'Cela ne compte pas comme un retrait.',
+      yes: 'Refuser',
+      danger: true,
+    )) {
+      return;
+    }
+    await _do(
+      () => s.booking == null
+          ? store.api.answerLiveInvite(s.id, null)
+          : store.api.answerBooking(s.id, false),
+      'Refusé',
+    );
+  }
+
+  /// The creator chooses the hour of their live inside the offer's period.
+  Future<DateTime?> _when(LiveOffer offer, {DateTime? now}) =>
+      openSheet<DateTime>(
+        context,
+        title: 'L’heure de ton live',
+        child: _HourForm(offer: offer, now: now),
+      );
+
+  Future<void> _accept(LiveOffer offer, {String? invitation}) async {
+    final at = await _when(offer);
+    if (at == null) return;
+    await _do(
+      () => invitation == null
+          ? store.api.acceptLive(offer.id, at)
+          : store.api.answerLiveInvite(invitation, at),
+      'Live prévu ${nearDayTime(at)}',
+    );
+  }
+
+  Future<void> _more(CreatorSession s, CreatorLiveHome home) => openSheet<void>(
+    context,
+    title: s.offer.title,
+    child: Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          if (s.booking == null)
+            VzButton(
+              'Changer l’heure',
+              kind: ButtonKind.outline,
+              onPressed: () async {
+                Navigator.pop(context);
+                final at = await _when(s.offer, now: s.scheduledAt);
+                if (at != null) {
+                  await _do(
+                    () => store.api.rescheduleLive(s.id, at),
+                    'Heure changée',
+                  );
+                }
+              },
+            ),
+          VzButton(
+            'Me retirer de ce live',
+            kind: ButtonKind.danger,
+            onPressed: () {
+              Navigator.pop(context);
+              _withdraw(s, home);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _withdraw(CreatorSession s, CreatorLiveHome home) async {
+    if (!await confirm(
+      context,
+      title: 'Te retirer de ce live ?',
+      text:
+          '${s.booking == null ? '' : 'La boutique est remboursée. '}'
+          'Tu ne pourras plus accepter de live pendant '
+          '${home.blockDays} jours.',
+      yes: 'Me retirer',
+      danger: true,
+    )) {
+      return;
+    }
+    await _do(() => store.api.withdrawLive(s.id), 'Tu es retiré de ce live.');
+  }
+
+  void _rules(CreatorLiveHome home) => openSheet<void>(
+    context,
+    title: 'Règles et retraits',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 14,
+      children: [
+        const Text(
+          'Tu montres les produits d’une boutique pendant ton live TikTok. '
+          'Viewzo lit les commentaires et te dit quoi répondre. Les acheteurs '
+          'écrivent à la boutique : tu n’as rien à livrer.',
+        ),
+        const ValueRow(
+          'Live réservé',
+          'Prix fixe, payé si tu es en direct au moins 80 % du temps',
+        ),
+        ValueRow(
+          'Offre ouverte',
+          'Payée selon tes spectateurs au plus fort, à partir de '
+              '${home.minMinutes} minutes',
+        ),
+        Note(
+          'Plus de nouveau live pendant ${home.blockDays} jours. Après '
+          '${home.banAfter} retraits de suite, plus de lives du tout. Un live '
+          'accepté et pas fait compte comme un retrait.',
+          title: 'Si tu te retires',
+          tone: PillTone.pending,
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final home = _home;
-    final theme = ShadTheme.of(context);
-    if (home == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Lives de vente')),
-        body: _error == null ? const SkeletonList() : liveErrorBox(_error!),
-      );
-    }
-    final muted = theme.textTheme.muted.copyWith(fontSize: 13);
-    final invitations = home.sessions.where((s) => s.status == 'INVITED');
-    final planned = home.sessions.where(
-      (s) => s.status == 'ACCEPTED' || s.status == 'RUNNING',
-    );
-    final past = home.sessions.where(
-      (s) => !{'INVITED', 'ACCEPTED', 'RUNNING'}.contains(s.status),
-    );
-
-    Widget section(String title) => Padding(
-      padding: const EdgeInsets.only(top: 24, bottom: 8),
-      child: Text(title, style: theme.textTheme.h4),
-    );
-
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Lives de vente'),
-        actions: [
-          if (home.eligible)
-            TextButton.icon(
-              onPressed: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => LiveAgendaScreen(api: widget.api),
-                  ),
-                );
-                _load();
-              },
-              icon: const Icon(LucideIcons.calendarClock, size: 18),
-              label: const Text('Agenda'),
-            ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          children: [
-            Text(
-              'Vends les produits d’une boutique pendant ton live TikTok. Tu es '
-              'payé selon le nombre de spectateurs au plus fort (à partir de '
-              '${home.minMinutes} minutes de live). Les acheteurs écrivent à '
-              'la boutique sur WhatsApp : tu n’as rien à livrer.',
-              style: muted,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Te retirer d’un live accepté bloque les lives pendant '
-              '${home.blockDays} jours ; après ${home.banAfter} retraits de '
-              'suite, tu ne peux plus en faire. Un live pas fait compte comme '
-              'un retrait.',
-              style: muted,
-            ),
-            if (home.tiktok case final t?) ...[
-              const SizedBox(height: 8),
-              Text('Ton compte : @${t.username} · ${t.followers} abonnés'),
-            ],
-            if (!home.eligible && home.reason != null) ...[
-              const SizedBox(height: 12),
-              ShadAlert(
-                icon: const Icon(LucideIcons.info),
-                title: Text(home.reason!),
-              ),
-            ],
-            if (_error != null) liveErrorBox(_error!),
-            if (invitations.isNotEmpty) section('Invitations'),
-            for (final s in invitations.where((s) => s.booking != null))
-              BookingRequestCard(
-                session: s,
-                busy: _busy,
-                onAnswer: (accept) async {
-                  if (!accept &&
-                      !await _confirm(
-                        'Refuser la réservation ?',
-                        'La boutique est remboursée. Cela ne compte pas comme '
-                            'un retrait.',
-                        'Refuser',
-                      )) {
-                    return;
-                  }
-                  await _act(
-                    () => widget.api.answerBooking(s.id, accept),
-                    accept ? 'Réservation acceptée' : null,
-                  );
-                },
-              ),
-            for (final s in invitations.where((s) => s.booking == null))
-              _OfferCard(
-                offer: s.offer,
-                busy: _busy,
-                canAccept: home.eligible,
-                acceptLabel: 'Accepter',
-                onAccept: () => _accept(s.offer, invitation: s.id),
-                onDecline: () async {
-                  if (await _confirm(
-                    'Refuser l’invitation ?',
-                    'Cela ne compte pas comme un retrait.',
-                    'Refuser',
-                  )) {
-                    await _act(() => widget.api.answerLiveInvite(s.id, null));
-                  }
-                },
-              ),
-            if (planned.isNotEmpty) section('Mes lives prévus'),
-            for (final s in planned)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ShadCard(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 8,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              s.offer.title,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Pill(
-                            sessionStatusLabels[s.status] ?? s.status,
-                            tone: sessionTone(s.status),
-                          ),
-                        ],
-                      ),
-                      if (s.scheduledAt != null)
-                        Text(
-                          'Prévu le ${liveDate(s.scheduledAt!)}',
-                          style: muted,
-                        ),
-                      if (s.booking case final b?)
-                        Text(
-                          'Réservé par ${s.offer.shop ?? 'une boutique'} · '
-                          '${b.hours} h · ${formatFcfa(b.earning)} pour toi à '
-                          'partir de 80 % du temps en live',
-                          style: muted,
-                        ),
-                      ShadButton(
-                        width: double.infinity,
-                        onPressed: () => _open(s.id),
-                        leading: const Icon(LucideIcons.radio, size: 18),
-                        child: Text(
-                          s.status == 'RUNNING'
-                              ? 'Suivre mon live'
-                              : 'Ouvrir pour commencer',
-                        ),
-                      ),
-                      if (s.status == 'ACCEPTED')
-                        Row(
-                          spacing: 8,
-                          children: [
-                            if (s.booking == null)
-                              ShadButton.outline(
-                                size: ShadButtonSize.sm,
-                                enabled: !_busy,
-                                onPressed: () async {
-                                  final at = await pickLiveHour(
-                                    context,
-                                    s.offer,
-                                  );
-                                  if (at != null) {
-                                    await _act(
-                                      () => widget.api.rescheduleLive(s.id, at),
-                                      'Heure changée',
-                                    );
-                                  }
-                                },
-                                child: const Text('Changer l’heure'),
-                              ),
-                            ShadButton.outline(
-                              size: ShadButtonSize.sm,
-                              enabled: !_busy,
-                              onPressed: () async {
-                                if (await _confirm(
-                                  'Te retirer de ce live ?',
-                                  '${s.booking != null ? 'La boutique est remboursée. ' : ''}'
-                                      'Tu ne pourras plus accepter de live pendant '
-                                      '${home.blockDays} jours.',
-                                  'Me retirer',
-                                )) {
-                                  await _act(
-                                    () => widget.api.withdrawLive(s.id),
-                                  );
-                                }
-                              },
-                              child: const Text('Me retirer'),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            section('Offres ouvertes'),
-            if (home.offers.isEmpty)
-              Text(
-                home.eligible
-                    ? 'Aucune offre pour l’instant. Tu reçois une notification '
-                          'dès qu’une offre s’ouvre.'
-                    : 'Les offres s’affichent ici dès que ton profil remplit '
-                          'les conditions.',
-                style: muted,
-              ),
-            for (final o in home.offers)
-              _OfferCard(
-                offer: o,
-                busy: _busy,
-                canAccept: home.eligible,
-                acceptLabel: 'Accepter',
-                onAccept: () => _accept(o),
-              ),
-            if (past.isNotEmpty) section('Historique'),
-            for (final s in past)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(s.offer.title),
-                subtitle: Text(
-                  [
-                    sessionStatusLabels[s.status] ?? s.status,
-                    if (s.status == 'ENDED') ...[
-                      '${s.peakViewers} spectateurs',
-                      payoutLabels[s.payout] ?? s.payout,
-                    ],
-                    ?s.payoutReason,
-                  ].join(' · '),
-                ),
-                trailing: s.earned > 0 ? Text(formatFcfa(s.earned)) : null,
-                onTap: s.startedAt != null ? () => _open(s.id) : null,
-              ),
-          ],
+      appBar: AppBar(title: const Text('Lives de vente')),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: reload,
+          child: ListView(
+            padding: pagePadding,
+            children: home == null
+                ? [Waiting(error: error, onRetry: reload)]
+                : _body(home),
+          ),
         ),
       ),
     );
   }
+
+  List<Widget> _body(CreatorLiveHome home) {
+    final asked = home.sessions.where((s) => s.status == 'INVITED');
+    final planned = [
+      for (final s in home.sessions)
+        if (s.status == 'ACCEPTED' || s.status == 'RUNNING') s,
+    ]..sort((a, b) => a.startsAt.compareTo(b.startsAt));
+    final past = [
+      for (final s in home.sessions)
+        if (!{'INVITED', 'ACCEPTED', 'RUNNING'}.contains(s.status)) s,
+    ];
+    return [
+      if (!home.eligible && home.reason != null)
+        Panel(
+          color: toneColors(context, PillTone.pending).$1,
+          children: [
+            Text(home.reason!),
+            VzButton(
+              'Mes comptes',
+              kind: ButtonKind.outline,
+              onPressed: () => store.go('/comptes'),
+            ),
+          ],
+        ),
+      for (final s in asked)
+        s.booking == null ? _invitation(s, home) : _booking(s),
+      for (final s in planned) _planned(s, home),
+      if (home.offers.isNotEmpty) const SectionTitle('Offres ouvertes'),
+      for (final o in home.offers) _offer(o, home),
+      if (asked.isEmpty && planned.isEmpty && home.offers.isEmpty)
+        EmptyPanel(
+          icon: LucideIcons.radio,
+          title: 'Aucun live pour l’instant',
+          text: home.eligible
+              ? 'Tu reçois une notification dès qu’une boutique te cherche.'
+              : 'Les offres s’affichent ici dès que ton compte est prêt.',
+        ),
+      if (home.eligible)
+        RowPanel(
+          children: [
+            RowItem(
+              title: 'Mon agenda et mon tarif',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => LiveAgendaScreen(store: store),
+                ),
+              ),
+            ),
+          ],
+        ),
+      if (past.isNotEmpty)
+        RowPanel(
+          title: 'Déjà faits',
+          children: [
+            for (final s in past)
+              RowItem(
+                icon: LucideIcons.radio,
+                tone: PillTone.neutral,
+                title: s.offer.title,
+                subtitle: [
+                  if (s.startedAt case final at?) dayTime(at),
+                  if (s.status != 'ENDED')
+                    sessionStatusLabels[s.status] ?? s.status
+                  else ...[
+                    '${plural(s.peakViewers, 'spectateur')} au plus fort',
+                    if (s.earned == 0) payoutLabels[s.payout] ?? s.payout,
+                  ],
+                  ?s.payoutReason,
+                ].join(' · '),
+                trailing: s.earned > 0
+                    ? Text(
+                        '+${formatFcfa(s.earned)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: moneyColor(context),
+                        ),
+                      )
+                    : null,
+                onTap: s.startedAt == null ? null : () => _open(s.id),
+              ),
+          ],
+        ),
+      VzLink(
+        'Règles et retraits : en savoir plus',
+        center: true,
+        onTap: () => _rules(home),
+      ),
+    ];
+  }
+
+  Widget _answers({required VoidCallback yes, required VoidCallback no}) => Row(
+    spacing: 10,
+    children: [
+      Expanded(
+        child: VzButton('Accepter', busy: busy, onPressed: yes),
+      ),
+      Expanded(
+        child: VzButton(
+          'Refuser',
+          kind: ButtonKind.outline,
+          onPressed: busy ? null : no,
+        ),
+      ),
+    ],
+  );
+
+  /// A shop booked the live by the hour: a fixed hour and price.
+  Widget _booking(CreatorSession s) {
+    final b = s.booking!;
+    return Panel(
+      border: VzColors.amber,
+      title: '${s.offer.shop ?? 'Une boutique'} te réserve',
+      trailing: b.respondBy == null
+          ? null
+          : Pill('Avant ${_until(b.respondBy!)}', tone: PillTone.pending),
+      children: [
+        Hint(
+          [
+            capital(nearDayTime(b.startsAt)),
+            plural(b.hours, 'heure'),
+            if (s.offer.products.isNotEmpty)
+              plural(s.offer.products.length, 'produit'),
+          ].join(' · '),
+        ),
+        BigAmount(formatFcfa(b.earning), color: moneyColor(context)),
+        const Hint('Payé si tu es en direct au moins 80 % du temps.'),
+        _answers(
+          yes: () => _do(
+            () => store.api.answerBooking(s.id, true),
+            'Live prévu ${nearDayTime(b.startsAt)}',
+          ),
+          no: () => _refuse(s),
+        ),
+      ],
+    );
+  }
+
+  /// "4 h 45" today, else the day.
+  static String _until(DateTime d) =>
+      daysFromToday(d) == 0 ? hour(d) : nearDayTime(d);
+
+  Widget _invitation(CreatorSession s, CreatorLiveHome home) => Panel(
+    border: VzColors.amber,
+    title: '${s.offer.shop ?? 'Une boutique'} t’invite',
+    children: [
+      Hint('${s.offer.title} · ${_period(s.offer)}'),
+      if (s.offer.demo)
+        Text(_pay(s.offer))
+      else ...[
+        BigAmount(
+          'Jusqu’à ${formatFcfa(s.offer.maxEarning)}',
+          color: moneyColor(context),
+          size: 22,
+        ),
+        Hint('${formatFcfa(s.offer.ratePer100)} par 100 spectateurs'),
+      ],
+      _answers(
+        yes: () => _accept(s.offer, invitation: s.id),
+        no: () => _refuse(s),
+      ),
+    ],
+  );
+
+  static String _period(LiveOffer o) => o.endsAt == null
+      ? 'à partir du ${day(o.startsAt)}'
+      : 'du ${day(o.startsAt)} au ${day(o.endsAt!)}';
+
+  Widget _planned(CreatorSession s, CreatorLiveHome home) {
+    final running = s.status == 'RUNNING';
+    return Panel(
+      border: running ? VzColors.coral : null,
+      title: s.offer.title,
+      trailing: Pill(
+        running ? 'En direct' : capital(nearDayTime(s.startsAt)),
+        tone: running ? PillTone.refused : PillTone.violet,
+      ),
+      children: [
+        if (s.offer.shop case final shop?)
+          Hint(
+            [
+              'Pour $shop',
+              if (s.booking case final b?) '${formatFcfa(b.earning)} pour toi',
+            ].join(' · '),
+          ),
+        if (!running)
+          PrepareLive(session: s.id, products: s.offer.products.length),
+        VzButton(
+          running ? 'Suivre mon live' : 'Préparer mon live',
+          kind: running ? ButtonKind.coral : ButtonKind.outline,
+          onPressed: () => _open(s.id),
+        ),
+        if (!running)
+          VzLink(
+            s.booking == null ? 'Changer l’heure ou me retirer' : 'Me retirer',
+            center: true,
+            onTap: () =>
+                s.booking == null ? _more(s, home) : _withdraw(s, home),
+          ),
+      ],
+    );
+  }
+
+  Widget _offer(LiveOffer o, CreatorLiveHome home) => Panel(
+    title: o.title,
+    trailing: o.placesLeft == null
+        ? null
+        : Hint(plural(o.placesLeft!, 'place')),
+    children: [
+      Hint([?o.shop, _period(o)].join(' · ')),
+      Text(_pay(o)),
+      if (home.eligible)
+        VzButton(
+          'Choisir mon heure',
+          kind: ButtonKind.outline,
+          busy: busy,
+          onPressed: () => _accept(o),
+        ),
+    ],
+  );
 }
 
-class _OfferCard extends StatelessWidget {
-  const _OfferCard({
-    required this.offer,
-    required this.busy,
-    required this.canAccept,
-    required this.acceptLabel,
-    required this.onAccept,
-    this.onDecline,
-  });
+class _HourForm extends StatefulWidget {
+  const _HourForm({required this.offer, this.now});
   final LiveOffer offer;
-  final bool busy;
-  final bool canAccept;
-  final String acceptLabel;
-  final VoidCallback onAccept;
-  final VoidCallback? onDecline;
+  final DateTime? now;
+
+  @override
+  State<_HourForm> createState() => _HourFormState();
+}
+
+class _HourFormState extends State<_HourForm> {
+  late DateTime _at = widget.now ?? firstHour(widget.offer.startsAt);
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final muted = theme.textTheme.muted.copyWith(fontSize: 13);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: ShadCard(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 6,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    offer.title,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                if (offer.placesLeft case final n?)
-                  Pill('$n place${n > 1 ? 's' : ''}', tone: PillTone.pending),
-              ],
-            ),
-            Text(
-              '${offer.shop != null ? '${offer.shop} · ' : ''}'
-              '${liveDate(offer.startsAt)} → '
-              '${offer.endsAt != null ? liveDate(offer.endsAt!) : '?'}'
-              '${offer.demo ? ' · démo' : ''}',
-              style: muted,
-            ),
-            Text(
-              offer.demo
-                  ? 'Live de démonstration : pas de paiement.'
-                  : '${formatFcfa(offer.ratePer100)} par 100 spectateurs au '
-                        'plus fort, jusqu’à ${formatFcfa(offer.maxEarning)}',
-            ),
-            if (offer.products.isNotEmpty)
-              Text(
-                offer.products
-                    .take(6)
-                    .map((p) => '${p.name} (${formatFcfa(p.price)})')
-                    .join(' · '),
-                style: muted,
-              ),
-            if (canAccept)
-              Row(
-                spacing: 8,
-                children: [
-                  ShadButton(
-                    enabled: !busy,
-                    onPressed: onAccept,
-                    child: Text(acceptLabel),
-                  ),
-                  if (onDecline != null)
-                    ShadButton.outline(
-                      enabled: !busy,
-                      onPressed: onDecline,
-                      child: const Text('Refuser'),
-                    ),
-                ],
-              ),
-          ],
+    final offer = widget.offer;
+    final now = DateTime.now();
+    final last = offer.endsAt ?? now.add(const Duration(days: 60));
+    final problem = _at.isBefore(now)
+        ? 'Choisis une heure à venir.'
+        : _at.isBefore(offer.startsAt) || _at.isAfter(last)
+        ? 'Choisis entre ${dayTime(offer.startsAt)} et ${dayTime(last)}.'
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 14,
+      children: [
+        MomentField(
+          value: _at,
+          first: offer.startsAt.isAfter(now) ? offer.startsAt : now,
+          last: last,
+          onChanged: (at) => setState(() => _at = at),
         ),
-      ),
+        if (offer.endsAt != null) Hint('Au plus tard : ${dayTime(last)}'),
+        if (problem != null) ErrorNote(problem),
+        VzButton(
+          'Valider',
+          onPressed: problem == null ? () => Navigator.pop(context, _at) : null,
+        ),
+      ],
     );
   }
 }
 
-/// A creator's own live: start it, read out the answers, end it.
+const _readyKey = 'viewzo.live-ready.';
+
+/// What to have done before going live; kept on this phone only.
+class PrepareLive extends StatefulWidget {
+  const PrepareLive({super.key, required this.session, required this.products});
+  final String session;
+  final int products;
+
+  @override
+  State<PrepareLive> createState() => _PrepareLiveState();
+}
+
+class _PrepareLiveState extends State<PrepareLive> {
+  Set<String> _done = {};
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      final saved = prefs.getStringList('$_readyKey${widget.session}');
+      if (saved != null && mounted) setState(() => _done = saved.toSet());
+    }, onError: (_) {});
+  }
+
+  void _toggle(String key) {
+    setState(
+      () => _done = _done.contains(key)
+          ? _done.difference({key})
+          : {..._done, key},
+    );
+    SharedPreferences.getInstance().then(
+      (prefs) =>
+          prefs.setStringList('$_readyKey${widget.session}', _done.toList()),
+      onError: (_) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final (key, label) in [
+        (
+          'received',
+          widget.products > 1
+              ? 'J’ai reçu les ${widget.products} produits'
+              : 'J’ai reçu les produits',
+        ),
+        ('prices', 'Je connais les prix et le stock'),
+        ('told', 'J’ai annoncé le live sur mon compte'),
+      ])
+        Material(
+          type: MaterialType.transparency,
+          child: CheckboxListTile(
+            value: _done.contains(key),
+            onChanged: (_) => _toggle(key),
+            title: Text(label, style: const TextStyle(fontSize: 15)),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            activeColor: VzColors.violet,
+          ),
+        ),
+    ],
+  );
+}
+
+/// A creator's own live: get ready, answer one buyer at a time, then the
+/// result.
 class CreatorLiveScreen extends StatefulWidget {
   const CreatorLiveScreen({
     super.key,
-    required this.api,
+    required this.store,
     required this.sessionId,
   });
-  final ApiClient api;
+  final AppStore store;
   final String sessionId;
 
   @override
   State<CreatorLiveScreen> createState() => _CreatorLiveScreenState();
 }
 
-class _CreatorLiveScreenState extends State<CreatorLiveScreen> {
+class _CreatorLiveScreenState extends State<CreatorLiveScreen> with LiveReader {
   CreatorLiveBoard? _board;
-  String? _error;
-  bool _busy = false;
-  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    reload();
   }
 
   @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+  Future<Duration?> read() async {
+    final board = await widget.store.api.creatorLiveBoard(widget.sessionId);
+    _board = board;
+    return switch (board.session.status) {
+      'RUNNING' => livePollEvery,
+      // Only to open the button when the hour comes.
+      'ACCEPTED' => const Duration(minutes: 1),
+      _ => null,
+    };
   }
 
-  Future<void> _load() async {
-    try {
-      final board = await widget.api.creatorLiveBoard(widget.sessionId);
-      if (!mounted) return;
-      setState(() {
-        _board = board;
-        _error = null;
-      });
-      final on = board.session.running;
-      if (on && _timer == null) {
-        _timer = Timer.periodic(livePollEvery, (_) => _load());
-      } else if (!on) {
-        _timer?.cancel();
-        _timer = null;
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
-    }
-  }
-
-  Future<void> _act(Future<void> Function() action) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  Future<void> _start() =>
+      act(() => widget.store.api.startCreatorLive(widget.sessionId));
 
   Future<void> _stop() async {
-    final ok = await showShadDialog<bool>(
-      context: context,
-      builder: (context) => ShadDialog.alert(
-        title: const Text('Terminer ton live ?'),
-        description: const Text('Ton gain est calculé maintenant.'),
-        actions: [
-          ShadButton.outline(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Continuer'),
-          ),
-          ShadButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Terminer'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await _act(() => widget.api.stopCreatorLive(widget.sessionId));
+    if (await confirm(
+      context,
+      title: 'Terminer ton live ?',
+      text: 'Ton gain est calculé maintenant.',
+      yes: 'Terminer',
+      no: 'Continuer',
+    )) {
+      await act(() => widget.store.api.stopCreatorLive(widget.sessionId));
+      widget.store.refreshTodo();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final board = _board;
-    if (board == null) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: _error == null ? const SkeletonList() : liveErrorBox(_error!),
-      );
-    }
-    final theme = ShadTheme.of(context);
-    final muted = theme.textTheme.muted.copyWith(fontSize: 13);
-    final s = board.session;
-    final detached = s.running && !board.reading;
-    final opensAt = board.startsAt.subtract(const Duration(minutes: 30));
-    final early = DateTime.now().isBefore(opensAt);
-
+    final running = board?.session.running ?? false;
     return Scaffold(
-      appBar: AppBar(title: Text(board.title)),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          children: [
-            Row(
-              spacing: 8,
-              children: [
-                Pill(
-                  sessionStatusLabels[s.status] ?? s.status,
-                  tone: sessionTone(s.status),
-                ),
-                Expanded(
-                  child: Text(
-                    '@${s.tiktokUsername}'
-                    '${board.shop != null ? ' · pour ${board.shop}' : ''}'
-                    '${s.running && s.viewers != null ? ' · ${s.viewers} spectateurs' : ''}',
-                    style: theme.textTheme.muted,
-                  ),
-                ),
-              ],
+      appBar: AppBar(
+        title: running
+            ? OnAir(since: board!.session.startedAt)
+            : Text(board?.title ?? 'Mon live'),
+        actions: [
+          if (running)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: VzButton.small('Terminer', busy: busy, onPressed: _stop),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Lance ton live sur TikTok, puis appuie sur « Commencer ». Viewzo '
-              'lit les commentaires et te propose la réponse à donner à chaque '
-              'acheteur, avec le code à envoyer à la boutique sur WhatsApp.',
-              style: muted,
-            ),
-            if (s.sourceMessage != null && s.status != 'ENDED') ...[
-              const SizedBox(height: 8),
-              Text(
-                s.sourceMessage!,
-                style: s.sourceState == 'error'
-                    ? theme.textTheme.p.copyWith(
-                        color: theme.colorScheme.destructive,
-                      )
-                    : muted,
-              ),
-            ],
-            if (s.status == 'ENDED') ...[
-              const SizedBox(height: 8),
-              Text(
-                '${s.peakViewers} spectateurs au plus fort · '
-                '${payoutLabels[s.payout]}'
-                '${s.earned > 0 ? ' · ${formatFcfa(s.earned)}' : ''}'
-                '${s.payoutReason != null ? ' · ${s.payoutReason}' : ''}',
-              ),
-            ],
-            if (_error != null) liveErrorBox(_error!),
-            const SizedBox(height: 16),
-            if (s.status == 'ACCEPTED')
-              early
-                  ? Text(
-                      'Tu pourras commencer à partir du ${liveDate(opensAt)}.',
-                      style: muted,
-                    )
-                  : ShadButton(
-                      width: double.infinity,
-                      enabled: !_busy,
-                      onPressed: () => _act(
-                        () => widget.api.startCreatorLive(widget.sessionId),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: reload,
+          child: ListView(
+            padding: pagePadding,
+            children: board == null
+                ? [Waiting(error: error, onRetry: reload)]
+                : [
+                    if (error != null)
+                      ErrorNote(
+                        error,
+                        margin: const EdgeInsets.only(bottom: 12),
                       ),
-                      leading: const Icon(LucideIcons.radio, size: 18),
-                      child: const Text('Commencer'),
-                    ),
-            if (detached)
-              ShadButton(
-                width: double.infinity,
-                enabled: !_busy,
-                onPressed: () =>
-                    _act(() => widget.api.startCreatorLive(widget.sessionId)),
-                child: const Text('Reprendre la lecture'),
-              ),
-            if (s.running && !detached)
-              ShadButton.outline(
-                width: double.infinity,
-                enabled: !_busy,
-                onPressed: _stop,
-                child: const Text('Terminer le live'),
-              ),
-            const SizedBox(height: 16),
-            LiveStatsGrid(stats: board.stats),
-            const SizedBox(height: 24),
-            Text('Acheteurs', style: theme.textTheme.h4),
-            const SizedBox(height: 12),
-            if (board.leads.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 32),
-                child: Text(
-                  s.running
-                      ? 'En attente des premiers acheteurs…'
-                      : 'Aucun acheteur.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.muted,
-                ),
-              ),
-            for (final lead in board.leads)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: LeadCard(lead: lead),
-              ),
-          ],
+                    if (board.session.sourceMessage case final said?
+                        when board.session.status != 'ENDED')
+                      Note(
+                        said,
+                        tone: board.session.sourceState == 'error'
+                            ? PillTone.refused
+                            : PillTone.pending,
+                        margin: const EdgeInsets.only(bottom: 12),
+                      ),
+                    if (running)
+                      ..._direct(board)
+                    else if (board.session.status == 'ACCEPTED')
+                      ..._prepare(board)
+                    else
+                      ..._result(board),
+                  ],
+          ),
         ),
       ),
     );
+  }
+
+  List<Widget> _direct(CreatorLiveBoard board) => [
+    if (!board.reading) ...[
+      VzButton(
+        'Reprendre la lecture',
+        kind: ButtonKind.coral,
+        busy: busy,
+        onPressed: _start,
+      ),
+      const SizedBox(height: 12),
+    ],
+    DirectMode(
+      leads: board.leads,
+      products: board.products,
+      stats: board.stats,
+    ),
+  ];
+
+  List<Widget> _prepare(CreatorLiveBoard board) {
+    final opens = board.startsAt.subtract(const Duration(minutes: 30));
+    final early = DateTime.now().isBefore(opens);
+    return [
+      Hint(
+        [
+          if (board.shop != null) 'Pour ${board.shop}',
+          capital(nearDayTime(board.session.scheduledAt ?? board.startsAt)),
+        ].join(' · '),
+      ),
+      const SizedBox(height: 12),
+      Panel(
+        title: 'Avant le live',
+        children: [
+          PrepareLive(
+            session: widget.sessionId,
+            products: board.products.length,
+          ),
+        ],
+      ),
+      Panel(
+        title: 'À l’heure dite',
+        children: [
+          const Text(
+            '1. Lance ton live sur TikTok.\n'
+            '2. Reviens ici et appuie sur « Commencer ».\n'
+            '3. Viewzo lit les commentaires et te dit quoi répondre.',
+          ),
+          VzButton(
+            'Commencer',
+            kind: ButtonKind.coral,
+            icon: LucideIcons.radio,
+            busy: busy,
+            onPressed: early ? null : _start,
+          ),
+          if (early)
+            Hint('Le bouton s’ouvre ${nearDayTime(opens)}, 30 minutes avant.'),
+        ],
+      ),
+      if (board.products.isNotEmpty) LiveStock(products: board.products),
+    ];
+  }
+
+  List<Widget> _result(CreatorLiveBoard board) {
+    final s = board.session;
+    return [
+      if (s.startedAt == null)
+        EmptyPanel(
+          icon: LucideIcons.radio,
+          title: sessionStatusLabels[s.status] ?? s.status,
+          text: 'Ce live n’a pas eu lieu.',
+        )
+      else ...[
+        DarkPanel(
+          children: [
+            const Text(
+              'Tu as gagné',
+              style: TextStyle(color: Color(0xFFB9B7C8)),
+            ),
+            BigAmount(formatFcfa(s.earned), color: Colors.white),
+            Text(
+              s.payoutReason ?? payoutLabels[s.payout] ?? s.payout,
+              style: const TextStyle(color: Color(0xFFB9B7C8), fontSize: 13),
+            ),
+          ],
+        ),
+        LiveNumbers(stats: board.stats),
+        Panel(
+          children: [
+            ValueRow('Spectateurs au plus fort', count(s.peakViewers)),
+            ValueRow('Commentaires', count(board.stats.comments)),
+          ],
+        ),
+        if (board.leads.isNotEmpty)
+          RowPanel(
+            title: 'Acheteurs',
+            children: [
+              for (final l in board.leads)
+                RowItem(
+                  title: l.nickname,
+                  subtitle: l.basket,
+                  trailing: l.total == null
+                      ? null
+                      : Text(
+                          formatFcfa(l.total!),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                ),
+            ],
+          ),
+      ],
+    ];
   }
 }

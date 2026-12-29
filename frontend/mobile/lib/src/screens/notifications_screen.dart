@@ -1,26 +1,256 @@
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../api_client.dart';
+import '../store.dart';
 import '../task_models.dart';
+import '../ui/format.dart';
+import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'todo_rows.dart';
 
-/// What happened to the creator's posts, accounts and money. Opening the
-/// screen marks everything read.
+(IconData, PillTone) _look(String type) => switch (type) {
+  'NEW_TASK' => (LucideIcons.megaphone, PillTone.violet),
+  'PROOF_REMINDER' => (LucideIcons.image, PillTone.pending),
+  'POST_VALIDATED' => (LucideIcons.check, PillTone.paid),
+  'POST_NEEDS_FIX' => (LucideIcons.image, PillTone.refused),
+  'POST_REJECTED' || 'OPS_ALERT' => (LucideIcons.circleAlert, PillTone.refused),
+  'WITHDRAWAL_UPDATED' => (LucideIcons.creditCard, PillTone.paid),
+  'ACCOUNT_REVIEWED' => (LucideIcons.atSign, PillTone.violet),
+  'IDENTITY_REVIEWED' => (LucideIcons.shield, PillTone.violet),
+  'CAMPAIGN_COMPLETED' => (LucideIcons.chartNoAxesColumn, PillTone.paid),
+  'LIVE_UPDATED' => (LucideIcons.radio, PillTone.violet),
+  'LIVE_REMINDER' => (LucideIcons.radio, PillTone.pending),
+  'MARKET_DELIVERY' => (LucideIcons.truck, PillTone.violet),
+  'TEAM_MESSAGE' => (LucideIcons.messageCircle, PillTone.violet),
+  'SHOP_QUESTION' => (LucideIcons.store, PillTone.pending),
+  _ => (LucideIcons.bell, PillTone.violet),
+};
+
+/// What waits for the person first, with a button; the news after it.
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key, required this.api, this.onOpen});
-  final ApiClient api;
-
-  /// Opens the screen a notification is about (its link).
-  final ValueChanged<String>? onOpen;
+  const NotificationsScreen({super.key, required this.store});
+  final AppStore store;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  List<AppNotification>? _items;
+  late final _news = Loaded(() async => (await store.api.notifications()).$2)
+    ..load();
+
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    store.refreshTodo();
+  }
+
+  @override
+  void dispose() {
+    _news.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read([String? id]) async {
+    try {
+      await store.api.readNotifications(id == null ? null : [id]);
+      await Future.wait([_news.load(), store.unread.load()]);
+    } catch (e) {
+      if (mounted) showVzToast(context, messageOf(e));
+    }
+  }
+
+  static String _groupOf(AppNotification n) {
+    final ago = -daysFromToday(n.createdAt);
+    return ago <= 0
+        ? 'Aujourd’hui'
+        : ago < 7
+        ? 'Cette semaine'
+        : 'Plus ancien';
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_news, store.todo]),
+    builder: (context, _) {
+      final news = _news.value;
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Notifications'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ShadIconButton.ghost(
+                width: 44,
+                height: 44,
+                icon: const Icon(
+                  LucideIcons.settings2,
+                  size: 20,
+                  semanticLabel: 'Ce que je reçois',
+                ),
+                onPressed: () => openSheet<void>(
+                  context,
+                  title: 'Ce que je reçois',
+                  child: _Settings(store: store),
+                ),
+              ),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: () async {
+              store.refreshTodo();
+              await _news.load();
+            },
+            child: ListView(
+              padding: pagePadding,
+              children: [
+                ..._todos(),
+                if (news == null)
+                  Waiting(error: _news.error, onRetry: _news.load)
+                else
+                  ..._list(news),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  List<Widget> _todos() {
+    // Their side of Viewzo first, the other one after it.
+    final creator = store.mode == Mode.creator;
+    final all = store.todo.value ?? const <Todo>[];
+    final waiting = [
+      for (final t in all)
+        if (t.creator == creator) t,
+      for (final t in all)
+        if (t.creator != creator) t,
+    ];
+    return [
+      if (waiting.isNotEmpty) const SectionTitle('À faire'),
+      for (final t in waiting)
+        Panel(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: [
+                IconTile(todoLook(t.kind).$1, tone: todoLook(t.kind).$2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        t.title,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Hint(todoDetail(t)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            VzButton(t.action, height: 44, onPressed: () => store.go(t.link)),
+          ],
+        ),
+    ];
+  }
+
+  List<Widget> _list(List<AppNotification> news) {
+    final groups = <String, List<AppNotification>>{};
+    for (final n in news) {
+      groups.putIfAbsent(_groupOf(n), () => []).add(n);
+    }
+    return [
+      SectionTitle(
+        'Pour info',
+        trailing: news.any((n) => !n.read)
+            ? VzLink('Tout marquer comme lu', onTap: _read)
+            : null,
+      ),
+      if (news.isEmpty)
+        const EmptyPanel(
+          icon: LucideIcons.bell,
+          title: 'Rien de nouveau',
+          text:
+              'Les nouvelles tâches, les validations et tes retraits '
+              's’affichent ici.',
+        ),
+      for (final MapEntry(key: name, value: list) in groups.entries) ...[
+        Padding(padding: const EdgeInsets.only(bottom: 8), child: Hint(name)),
+        RowPanel(
+          children: [
+            for (final n in list)
+              RowItem(
+                leading: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    IconTile(_look(n.type).$1, tone: _look(n.type).$2),
+                    if (!n.read)
+                      Positioned(
+                        top: -3,
+                        right: -3,
+                        child: Semantics(
+                          label: 'Non lue',
+                          child: Container(
+                            width: 11,
+                            height: 11,
+                            decoration: BoxDecoration(
+                              color: VzColors.coral,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: ShadTheme.of(context).colorScheme.card,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                title: n.title,
+                subtitle:
+                    '${n.body} · '
+                    '${daysFromToday(n.createdAt) == 0 ? hour(n.createdAt) : nearDay(n.createdAt)}',
+                onTap: n.link == null
+                    ? null
+                    : () {
+                        if (!n.read) _read(n.id);
+                        store.go(n.link!);
+                      },
+              ),
+          ],
+        ),
+      ],
+    ];
+  }
+}
+
+const _groups = [
+  ('ACTIONS', 'Actions à faire'),
+  ('MONEY', 'Argent'),
+  ('TASKS', 'Nouvelles tâches'),
+  ('LIVES', 'Lives'),
+];
+
+/// Which news arrive in Viewzo and which ones by e-mail too.
+class _Settings extends StatefulWidget {
+  const _Settings({required this.store});
+  final AppStore store;
+
+  @override
+  State<_Settings> createState() => _SettingsState();
+}
+
+class _SettingsState extends State<_Settings> {
+  NotificationSettings? _saved;
   String? _error;
 
   @override
@@ -30,197 +260,84 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _load() async {
+    setState(() => _error = null);
     try {
-      final (unread, items) = await widget.api.notifications();
-      if (!mounted) return;
-      setState(() => _items = items);
-      if (unread > 0) await widget.api.readNotifications();
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Serveur injoignable');
+      final saved = await widget.store.api.notificationSettings();
+      if (mounted) setState(() => _saved = saved);
+    } catch (e) {
+      if (mounted) setState(() => _error = messageOf(e));
+    }
+  }
+
+  Future<void> _set(String group, {bool? app, bool? email}) async {
+    final before = _saved!;
+    final now = before.groups[group]!;
+    final next = (app: app ?? now.app, email: email ?? now.email);
+    // At once on the screen, back if it could not be saved.
+    setState(() {
+      _error = null;
+      _saved = NotificationSettings(
+        groups: {...before.groups, group: next},
+        emailReady: before.emailReady,
+      );
+    });
+    try {
+      final saved = await widget.store.api.setNotification(
+        group,
+        app: next.app,
+        email: next.email,
+      );
+      if (mounted) setState(() => _saved = saved);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saved = before;
+          _error = messageOf(e);
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final items = _items;
-    final theme = ShadTheme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Notifications')),
-      body: items == null
-          ? (_error == null
-                ? const SkeletonList()
-                : Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: ShadAlert.destructive(
-                      icon: const Icon(LucideIcons.circleAlert),
-                      title: Text(_error!),
-                    ),
-                  ))
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  if (items.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 48),
-                      child: Column(
-                        spacing: 12,
-                        children: [
-                          Icon(
-                            LucideIcons.bell,
-                            size: 32,
-                            color: theme.colorScheme.mutedForeground,
-                          ),
-                          Text(
-                            'Rien de nouveau pour l’instant.',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.muted,
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    ShadCard(
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          for (final (i, n) in items.indexed) ...[
-                            if (i > 0)
-                              const ShadSeparator.horizontal(
-                                margin: EdgeInsets.only(left: 72),
-                              ),
-                            FadeSlideIn(
-                              index: i,
-                              child: _NotificationTile(
-                                n,
-                                onTap: n.link == null || widget.onOpen == null
-                                    ? null
-                                    : () => widget.onOpen!(n.link!),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-class _NotificationTile extends StatelessWidget {
-  const _NotificationTile(this.n, {required this.onTap});
-  final AppNotification n;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final colors = theme.colorScheme;
-    final row = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 14,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: n.read
-                  ? colors.secondary
-                  : VzColors.coral.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              n.read ? LucideIcons.bell : LucideIcons.bellRing,
-              size: 20,
-              color: n.read ? colors.mutedForeground : VzColors.coral,
-            ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 2,
+    final saved = _saved;
+    if (saved == null) return Waiting(error: _error, onRetry: _load);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        for (final (key, name) in _groups)
+          if (saved.groups[key] case final group?)
+            Row(
+              spacing: 8,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 8,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        n.title,
-                        style: theme.textTheme.p.copyWith(
-                          fontWeight: n.read
-                              ? FontWeight.w400
-                              : FontWeight.w700,
-                          height: 1.3,
-                        ),
-                      ),
-                    ),
-                    // Unread: a coral dot after the bold title.
-                    if (!n.read)
-                      Semantics(
-                        label: 'Non lue',
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          margin: const EdgeInsets.only(top: 7),
-                          decoration: const BoxDecoration(
-                            color: VzColors.coral,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                Text(
-                  n.body,
-                  style: theme.textTheme.small.copyWith(
-                    fontWeight: FontWeight.w400,
-                    height: 1.4,
-                    color: n.read ? colors.mutedForeground : null,
+                Expanded(
+                  child: Text(
+                    name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                Text(
-                  _when(n.createdAt),
-                  style: theme.textTheme.muted.copyWith(
-                    fontSize: 12.5,
-                    height: 1.4,
-                  ),
+                Choice(
+                  'App',
+                  selected: group.app,
+                  onTap: () => _set(key, app: !group.app),
+                ),
+                Choice(
+                  'E-mail',
+                  selected: saved.emailReady && group.email,
+                  onTap: saved.emailReady
+                      ? () => _set(key, email: !group.email)
+                      : null,
                 ),
               ],
             ),
+        if (!saved.emailReady)
+          const Hint(
+            'Pour recevoir des e-mails, confirme ton adresse dans ton profil.',
           ),
-          if (onTap != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 11),
-              child: Icon(
-                LucideIcons.chevronRight,
-                size: 18,
-                color: colors.mutedForeground,
-              ),
-            ),
-        ],
-      ),
-    );
-    if (onTap == null) return row;
-    return Semantics(
-      button: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Pressable(scale: 0.98, child: row),
-      ),
+        if (_error != null) ErrorNote(_error),
+        const Hint('Tes choix sont enregistrés tout de suite.'),
+      ],
     );
   }
 }
-
-String _when(DateTime d) =>
-    '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
-    'à ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';

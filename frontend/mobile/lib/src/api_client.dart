@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'campaign_models.dart';
 import 'creator_models.dart';
 import 'identity_models.dart';
 import 'live_models.dart';
@@ -321,6 +322,20 @@ class ApiClient {
   Future<UserView> acceptTerms() async =>
       UserView.fromJson(await _post('/me/terms', {}));
 
+  Future<UserView> setFirstName(String firstName) async =>
+      UserView.fromJson(await _patch('/me', {'firstName': firstName}));
+
+  /// The other devices are signed out; this one goes on with new tokens.
+  Future<void> changePassword(String current, String password) async {
+    final res = await _client.post(
+      Uri.parse('$baseUrl/auth/password/change'),
+      headers: _headers,
+      body: jsonEncode({'current': current, 'password': password}),
+    );
+    _keepTokens(_decode(res));
+    await onTokensChanged?.call();
+  }
+
   Future<AccountDeletion> accountDeletion() async {
     final res = await _client.get(
       Uri.parse('$baseUrl/me/deletion'),
@@ -406,6 +421,12 @@ class ApiClient {
         CampaignTask.fromJson(t as Map<String, dynamic>),
     ];
   }
+
+  /// Tasks that open with an account, a skill or a checked ID.
+  Future<List<ClosedTask>> closedTasks() async => [
+    for (final t in await _getList('/me/tasks/closed'))
+      ClosedTask.fromJson(t as Map<String, dynamic>),
+  ];
 
   Future<Assignment> acceptTask(String taskId) async {
     return Assignment.fromJson(await _post('/tasks/$taskId/accept', {}));
@@ -493,7 +514,29 @@ class ApiClient {
   }
 
   /// Marks all notifications read.
-  Future<void> readNotifications() => _post('/me/notifications/read', {});
+  Future<void> readNotifications([List<String>? ids]) =>
+      _post('/me/notifications/read', {'ids': ?ids});
+
+  /// What waits for this person, the most pressing first.
+  Future<List<Todo>> todo() async => [
+    for (final t in await _getList('/me/notifications/todo'))
+      Todo.fromJson(t as Map<String, dynamic>),
+  ];
+
+  Future<NotificationSettings> notificationSettings() async =>
+      NotificationSettings.fromJson(await _get('/me/notifications/settings'));
+
+  Future<NotificationSettings> setNotification(
+    String group, {
+    required bool app,
+    required bool email,
+  }) async => NotificationSettings.fromJson(
+    await _patch('/me/notifications/settings', {
+      'group': group,
+      'app': app,
+      'email': email,
+    }),
+  );
 
   Future<List<Connection>> connections() async {
     final res = await _client.get(
@@ -601,6 +644,141 @@ class ApiClient {
       }),
     );
   }
+
+  Future<List<Payment>> withdrawals() async => [
+    for (final p in await _getList('/me/wallet/withdrawals'))
+      Payment.fromJson(p as Map<String, dynamic>),
+  ];
+
+  Future<Payment> payment(String reference) async =>
+      Payment.fromJson(await _get('/payments/$reference'));
+
+  // --- Campaigns -----------------------------------------------------------
+
+  Future<List<Campaign>> campaigns() async => [
+    for (final c in await _getList('/me/campaigns'))
+      Campaign.fromJson(c as Map<String, dynamic>),
+  ];
+
+  Future<Campaign> campaign(String id) async =>
+      Campaign.fromJson(await _get('/me/campaigns/$id'));
+
+  Future<CampaignReport> campaignReport(String id) async =>
+      CampaignReport.fromJson(await _get('/me/campaigns/$id/report'));
+
+  /// The address of a report anyone with it can read, and until when.
+  Future<({String url, DateTime until})> shareReport(
+    String id, {
+    required bool amounts,
+  }) async {
+    final body = await _post('/me/campaigns/$id/report/share', {
+      'amounts': amounts,
+    });
+    return (
+      url: '$siteUrl/rapport?lien=${body['token']}',
+      until: DateTime.parse(body['expiresAt'] as String).toLocal(),
+    );
+  }
+
+  Future<Quote> quote({
+    required String package,
+    required int budget,
+    required List<({SocialNetwork network, ContentType contentType})> platforms,
+  }) async {
+    final query = Uri(
+      queryParameters: {
+        'package': package,
+        'budget': '$budget',
+        'platforms': platforms.map((p) => p.network.code).join(','),
+        'contentTypes': platforms.map((p) => p.contentType.code).join(','),
+      },
+    ).query;
+    return Quote.fromJson(await _get('/campaigns/quote?$query'));
+  }
+
+  /// Keeps a draft: a new one, or the one with this [id].
+  Future<Campaign> saveCampaign(
+    Map<String, Object?> draft, {
+    String? id,
+  }) async => Campaign.fromJson(
+    id == null
+        ? await _post('/campaigns', draft)
+        : await _put('/campaigns/$id', draft),
+  );
+
+  Future<void> deleteCampaign(String id) => _delete('/campaigns/$id');
+
+  /// Ready to be paid.
+  Future<Campaign> sendCampaign(String id) async =>
+      Campaign.fromJson(await _post('/campaigns/$id/send', {}));
+
+  Future<void> pauseCampaign(String id) => _post('/campaigns/$id/pause', {});
+
+  Future<void> resumeCampaign(String id) => _post('/campaigns/$id/resume', {});
+
+  /// A refused or finished campaign again, as a draft.
+  Future<Campaign> copyCampaign(String id) async =>
+      Campaign.fromJson(await _post('/campaigns/$id/copy', {}));
+
+  Future<void> addCampaignBudget(String id, int amount) =>
+      _post('/campaigns/$id/budget', {'amount': amount});
+
+  /// From the wallet it is paid at once: null. With Mobile Money, the page
+  /// where the payment is confirmed.
+  Future<String?> payCampaign(String id, {required bool fromWallet}) async {
+    final body = await _post('/campaigns/$id/pay', {
+      'method': fromWallet ? 'WALLET' : 'MOBILE_MONEY',
+    });
+    return body['checkoutUrl'] as String?;
+  }
+
+  /// A file in one request, up to 5 MB.
+  Future<CampaignFile> uploadCampaignFile(
+    List<int> bytes, {
+    required String filename,
+    required String purpose,
+  }) async => CampaignFile.fromJson(
+    await _upload('/me/campaign-files', bytes, filename, {'purpose': purpose}),
+  );
+
+  /// Begins a bigger file, sent in parts: a cut only costs one of them.
+  Future<({String id, int partBytes, int parts})> startCampaignUpload({
+    required String filename,
+    required int size,
+    required String purpose,
+  }) async {
+    final body = await _post('/me/campaign-uploads', {
+      'name': filename,
+      'sizeBytes': size,
+      'purpose': purpose,
+    });
+    return (
+      id: body['id'] as String,
+      partBytes: body['partBytes'] as int,
+      parts: body['parts'] as int,
+    );
+  }
+
+  Future<void> sendCampaignPart(
+    String uploadId,
+    int part,
+    List<int> bytes,
+  ) async {
+    final res = await _client.put(
+      Uri.parse('$baseUrl/me/campaign-uploads/$uploadId/parts/$part'),
+      headers: {..._headers, 'Content-Type': 'application/octet-stream'},
+      body: bytes,
+    );
+    _decode(res);
+  }
+
+  Future<CampaignFile> completeCampaignUpload(String uploadId) async =>
+      CampaignFile.fromJson(
+        await _post('/me/campaign-uploads/$uploadId/complete', {}),
+      );
+
+  Future<void> cancelCampaignUpload(String uploadId) =>
+      _delete('/me/campaign-uploads/$uploadId');
 
   /// Modules the team switched on; screens of the others stay hidden.
   Future<List<String>> enabledModules() async {
@@ -760,8 +938,15 @@ class ApiClient {
     ];
   }
 
+  /// Cities that have an open shop.
+  Future<List<String>> marketCities() async => [
+    for (final c in (await _get('/market/stats'))['cities'] as List)
+      c as String,
+  ];
+
   Future<MarketPage> marketProducts({
     String? category,
+    String? city,
     String? q,
     String? sort,
     int page = 1,
@@ -769,6 +954,7 @@ class ApiClient {
     final uri = Uri.parse('$baseUrl/market/products').replace(
       queryParameters: {
         'category': ?category,
+        'city': ?city,
         if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
         'sort': ?sort,
         if (page > 1) 'page': '$page',
@@ -954,6 +1140,25 @@ class ApiClient {
     await _post('/me/market/orders/$orderId/delivery/cancel', {});
   }
 
+  /// DELIVERED, CANCELLED, or OPEN to take it up again.
+  Future<void> setShopOrder(String orderId, String state) =>
+      _patch('/me/market/orders/$orderId', {'state': state});
+
+  /// What the team asked the shop about a report.
+  Future<List<ShopQuestion>> shopQuestions() async => [
+    for (final q in await _getList('/me/market/questions'))
+      ShopQuestion.fromJson(q as Map<String, dynamic>),
+  ];
+
+  Future<void> answerShopQuestion(String id, String answer) async {
+    final res = await _client.post(
+      Uri.parse('$baseUrl/me/market/questions/$id/answer'),
+      headers: _headers,
+      body: jsonEncode({'answer': answer}),
+    );
+    _decodeList(res);
+  }
+
   Future<List<ShopOrder>> myShopOrders() async {
     final res = await _client.get(
       Uri.parse('$baseUrl/me/market/orders'),
@@ -970,6 +1175,52 @@ class ApiClient {
     if (token != null) 'Authorization': 'Bearer $token',
     'X-Device-Id': ?deviceId,
   };
+
+  Future<Map<String, dynamic>> _get(String path) async =>
+      _decode(await _client.get(Uri.parse('$baseUrl$path'), headers: _headers));
+
+  Future<List<dynamic>> _getList(String path) async => _decodeList(
+    await _client.get(Uri.parse('$baseUrl$path'), headers: _headers),
+  );
+
+  Future<Map<String, dynamic>> _patch(String path, Object body) async =>
+      _decode(
+        await _client.patch(
+          Uri.parse('$baseUrl$path'),
+          headers: _headers,
+          body: jsonEncode(body),
+        ),
+      );
+
+  Future<Map<String, dynamic>> _put(String path, Object body) async => _decode(
+    await _client.put(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers,
+      body: jsonEncode(body),
+    ),
+  );
+
+  Future<void> _delete(String path) async => _decode(
+    await _client.delete(Uri.parse('$baseUrl$path'), headers: _headers),
+  );
+
+  Future<Map<String, dynamic>> _upload(
+    String path,
+    List<int> bytes,
+    String filename,
+    Map<String, String> fields,
+  ) async {
+    final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'))
+      ..headers.addAll({
+        if (token != null) 'Authorization': 'Bearer $token',
+        'X-Device-Id': ?deviceId,
+      })
+      ..fields.addAll(fields)
+      ..files.add(
+        http.MultipartFile.fromBytes('file', bytes, filename: filename),
+      );
+    return _decode(await http.Response.fromStream(await _client.send(request)));
+  }
 
   Future<Map<String, dynamic>> _post(String path, Object body) async {
     final res = await _client.post(

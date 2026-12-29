@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'src/api_client.dart';
 import 'src/screens/home_screen.dart';
+import 'src/screens/intro_screen.dart';
 import 'src/screens/welcome_screen.dart';
 import 'src/screens/splash_screen.dart';
 import 'src/session.dart';
@@ -12,7 +14,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final session = Session(ApiClient());
   final loggedIn = await session.restore();
-  runApp(ViewzoApp(session: session, loggedIn: loggedIn));
+  runApp(
+    ViewzoApp(
+      session: session,
+      loggedIn: loggedIn,
+      showIntro: !loggedIn && !await introSeen(),
+    ),
+  );
 }
 
 class ViewzoApp extends StatelessWidget {
@@ -21,15 +29,21 @@ class ViewzoApp extends StatelessWidget {
     required this.session,
     required this.loggedIn,
     this.showSplash = true,
+    this.showIntro = false,
   });
   final Session session;
   final bool loggedIn;
   final bool showSplash;
 
+  /// The three welcome screens, between the opening and the sign-in.
+  final bool showIntro;
+
   @override
   Widget build(BuildContext context) {
     final start = loggedIn
         ? HomeScreen(session: session)
+        : showIntro
+        ? IntroScreen(next: WelcomeScreen(session: session))
         : WelcomeScreen(session: session);
     return VzApp(
       home: showSplash
@@ -53,7 +67,13 @@ class VzApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
-      localizationsDelegates: const [GlobalShadLocalizations.delegate],
+      // French all over: calendars, menus over a text, what is read aloud.
+      locale: const Locale('fr'),
+      supportedLocales: const [Locale('fr')],
+      localizationsDelegates: const [
+        GlobalShadLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       builder: (context, child) => ShadAppBuilder(child: child),
       home: home,
     ),

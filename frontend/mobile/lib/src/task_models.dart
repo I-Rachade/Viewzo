@@ -1,17 +1,34 @@
 import 'creator_models.dart';
 
 enum ContentType {
-  providedAssets('PROVIDED_ASSETS', 'Publier les éléments fournis'),
-  videoWithPosters('VIDEO_WITH_POSTERS', 'Vidéo avec les affiches'),
-  facecam('FACECAM', 'Face caméra'),
-  vlogDemoUnboxing('VLOG_DEMO_UNBOXING', 'Vlog, démo ou unboxing'),
-  fullEditing('FULL_EDITING', 'Montage complet'),
-  motionDesign('MOTION_DESIGN', 'Motion design'),
-  freeBrief('FREE_BRIEF', 'Brief libre');
+  providedAssets(
+    'PROVIDED_ASSETS',
+    'Publier le visuel fourni',
+    'Publier mes éléments tels quels',
+  ),
+  videoWithPosters(
+    'VIDEO_WITH_POSTERS',
+    'Vidéo avec les affiches de la marque',
+    'Vidéo avec mes affiches',
+  ),
+  facecam('FACECAM', 'Vidéo face caméra', 'Face caméra'),
+  vlogDemoUnboxing(
+    'VLOG_DEMO_UNBOXING',
+    'Vlog, démo ou unboxing',
+    'Vlog, démo ou unboxing',
+  ),
+  fullEditing('FULL_EDITING', 'Montage complet', 'Montage complet'),
+  motionDesign('MOTION_DESIGN', 'Motion design', 'Motion design'),
+  freeBrief('FREE_BRIEF', 'Vidéo libre', 'Brief libre');
 
-  const ContentType(this.code, this.label);
+  const ContentType(this.code, this.label, this.ordered);
   final String code;
+
+  /// Said to the person who makes the post.
   final String label;
+
+  /// Said to the advertiser who orders it.
+  final String ordered;
 
   static ContentType fromCode(String code) =>
       values.firstWhere((t) => t.code == code);
@@ -143,6 +160,48 @@ class CampaignTask {
   final bool locked;
 }
 
+/// A task the person cannot take yet, and what is missing.
+class ClosedTask {
+  ClosedTask({
+    required this.id,
+    required this.network,
+    required this.contentType,
+    required this.ratePer1000,
+    required this.title,
+    required this.endsAt,
+    required this.needs,
+    required this.hasAccount,
+    this.faceRequired = false,
+  });
+
+  factory ClosedTask.fromJson(Map<String, dynamic> json) {
+    final campaign = json['campaign'] as Map<String, dynamic>;
+    return ClosedTask(
+      id: json['id'] as String,
+      network: SocialNetwork.fromCode(json['network'] as String),
+      contentType: ContentType.fromCode(json['contentType'] as String),
+      ratePer1000: json['creatorRatePer1000'] as int,
+      title: campaign['title'] as String,
+      endsAt: DateTime.parse(campaign['endsAt'] as String).toLocal(),
+      needs: _strings(json['needs']).toSet(),
+      hasAccount: json['hasAccount'] as bool? ?? false,
+      faceRequired: json['faceRequired'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final SocialNetwork network;
+  final ContentType contentType;
+  final int ratePer1000;
+  final String title;
+  final DateTime endsAt;
+
+  /// IDENTITY, PROVIDED, ORIGINAL, SPECIALTY or FACE.
+  final Set<String> needs;
+  final bool hasAccount;
+  final bool faceRequired;
+}
+
 /// The team's decision on a published post.
 enum ReviewStatus {
   toReview('TO_REVIEW', 'En vérification'),
@@ -221,6 +280,8 @@ class Assignment {
     this.dated = false,
     this.minPaidViews = 500,
     this.dispute,
+    this.submittedAt,
+    this.onlineCheckPending = false,
   });
 
   factory Assignment.fromJson(Map<String, dynamic> json) {
@@ -249,6 +310,11 @@ class Assignment {
       dated: dated != null,
       minPaidViews: json['minPaidViews'] as int? ?? 500,
       dispute: dispute == null ? null : Dispute.fromJson(dispute),
+      submittedAt: _date(json['submittedAt']),
+      onlineCheckPending: switch (json['onlineCheck']) {
+        final Map<String, dynamic> check => check['doneAt'] == null,
+        _ => false,
+      },
     );
   }
 
@@ -277,6 +343,12 @@ class Assignment {
 
   /// The latest dispute on this post, if any.
   final Dispute? dispute;
+  final DateTime? submittedAt;
+
+  /// The team still has its second look to take, 30 days on.
+  final bool onlineCheckPending;
+
+  bool get statut => task.network == SocialNetwork.whatsappStatus;
 
   /// The creator may contest a refusal or a views count, once.
   bool get canDispute =>
@@ -320,9 +392,64 @@ class CreatorResults {
   final int? validationRate;
 }
 
+/// Something that waits for this person; gone once done.
+class Todo {
+  Todo({
+    required this.kind,
+    required this.creator,
+    required this.title,
+    required this.detail,
+    required this.action,
+    required this.link,
+    required this.urgent,
+    this.dueAt,
+  });
+
+  factory Todo.fromJson(Map<String, dynamic> json) => Todo(
+    kind: json['kind'] as String,
+    creator: json['side'] == 'CREATOR',
+    title: json['title'] as String,
+    detail: json['detail'] as String,
+    action: json['action'] as String,
+    link: json['link'] as String,
+    urgent: json['urgent'] as bool? ?? false,
+    dueAt: _date(json['dueAt']),
+  );
+
+  final String kind;
+  final bool creator;
+  final String title;
+  final String detail;
+  final String action;
+  final String link;
+  final bool urgent;
+  final DateTime? dueAt;
+}
+
+/// What is sent, per group: in the app, by e-mail.
+class NotificationSettings {
+  NotificationSettings({required this.groups, required this.emailReady});
+
+  factory NotificationSettings.fromJson(Map<String, dynamic> json) =>
+      NotificationSettings(
+        groups: {
+          for (final MapEntry(:key, :value)
+              in (json['settings'] as Map<String, dynamic>).entries)
+            key: (app: value['app'] as bool, email: value['email'] as bool),
+        },
+        emailReady: json['emailReady'] as bool,
+      );
+
+  final Map<String, ({bool app, bool email})> groups;
+
+  /// Without a confirmed address nothing goes out by e-mail.
+  final bool emailReady;
+}
+
 class AppNotification {
   AppNotification({
     required this.id,
+    this.type = '',
     required this.title,
     required this.body,
     required this.createdAt,
@@ -333,6 +460,7 @@ class AppNotification {
   factory AppNotification.fromJson(Map<String, dynamic> json) =>
       AppNotification(
         id: json['id'] as String,
+        type: json['type'] as String? ?? '',
         title: json['title'] as String,
         body: json['body'] as String,
         createdAt: DateTime.parse(json['createdAt'] as String).toLocal(),
@@ -341,6 +469,7 @@ class AppNotification {
       );
 
   final String id;
+  final String type;
   final String title;
   final String body;
   final DateTime createdAt;

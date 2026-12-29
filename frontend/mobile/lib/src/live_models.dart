@@ -54,6 +54,7 @@ class LiveSale {
     required this.id,
     required this.title,
     required this.self,
+    this.booked = false,
     required this.startsAt,
     required this.demo,
     required this.status,
@@ -74,6 +75,7 @@ class LiveSale {
     id: json['id'] as String,
     title: json['title'] as String,
     self: json['mode'] == 'SELF',
+    booked: json['mode'] == 'BOOKING',
     startsAt: _date(json['startsAt'])!,
     endsAt: _date(json['endsAt']),
     demo: json['demo'] as bool,
@@ -101,6 +103,9 @@ class LiveSale {
 
   /// The advertiser's own live, not sold by creators.
   final bool self;
+
+  /// One creator, booked by the hour.
+  final bool booked;
 
   /// Creators: the period they choose their hour in. Own live: its time.
   final DateTime startsAt;
@@ -188,11 +193,21 @@ class LiveSession {
 }
 
 class LeadItem {
-  LeadItem(this.name, this.quantity, this.variant, this.unitPrice);
+  LeadItem(
+    this.name,
+    this.quantity,
+    this.variant,
+    this.unitPrice, [
+    this.productId,
+  ]);
+  final String? productId;
   final String name;
   final int quantity;
   final String? variant;
   final int? unitPrice;
+
+  /// "Robe wax longue, M".
+  String get label => variant == null ? name : '$name, $variant';
 }
 
 class LiveLead {
@@ -208,6 +223,8 @@ class LiveLead {
     required this.phoneSeen,
     this.total,
     this.reply,
+    this.comment,
+    this.lastAt,
   });
 
   factory LiveLead.fromJson(Map<String, dynamic> json) => LiveLead(
@@ -224,12 +241,15 @@ class LiveLead {
           i['quantity'] as int,
           i['variant'] as String?,
           i['unitPrice'] as int?,
+          i['productId'] as String?,
         ),
     ],
     status: json['status'] as String,
     phoneSeen: json['phoneSeen'] as bool,
     total: json['total'] as int?,
     reply: json['reply'] as String?,
+    comment: json['comment'] as String?,
+    lastAt: _date(json['lastAt']),
   );
 
   final String id;
@@ -249,7 +269,37 @@ class LiveLead {
 
   /// What to say in the live, ending with the shop's WhatsApp and the code.
   final String? reply;
+
+  /// Their last words in the live, and when.
+  final String? comment;
+  final DateTime? lastAt;
+
+  String get basket => items.isEmpty
+      ? comment != null
+            ? '« $comment »'
+            : 'Pas encore de panier'
+      : items.map((i) => '${i.quantity} × ${i.label}').join(', ');
 }
+
+/// A product shown in a live, with what is left of it (null: no limit).
+typedef LiveProduct = ({
+  String id,
+  String name,
+  int price,
+  int? left,
+  String? imageUrl,
+});
+
+List<LiveProduct> _products(Object? list) => [
+  for (final p in list as List? ?? const [])
+    (
+      id: p['id'] as String,
+      name: p['name'] as String,
+      price: p['price'] as int,
+      left: p['left'] as int?,
+      imageUrl: p['imageUrl'] as String?,
+    ),
+];
 
 class LiveStats {
   LiveStats.fromJson(Map<String, dynamic> json)
@@ -280,12 +330,14 @@ class LiveBoard {
       ],
       stats = LiveStats.fromJson(json['stats'] as Map<String, dynamic>),
       leads = _leads(json['leads']),
+      products = _products(json['products']),
       ai = json['ai'] as bool;
 
   final LiveSale live;
   final List<LiveSession> sessions;
   final LiveStats stats;
   final List<LiveLead> leads;
+  final List<LiveProduct> products;
   final bool ai;
 }
 
@@ -304,7 +356,11 @@ class LiveOffer {
       placesLeft = json['placesLeft'] as int?,
       products = [
         for (final p in json['products'] as List)
-          (name: p['name'] as String, price: p['price'] as int),
+          (
+            name: p['name'] as String,
+            price: p['price'] as int,
+            imageUrl: p['imageUrl'] as String?,
+          ),
       ];
 
   final String id;
@@ -318,7 +374,7 @@ class LiveOffer {
   final int ratePer100;
   final int maxEarning;
   final int? placesLeft;
-  final List<({String name, int price})> products;
+  final List<({String name, int price, String? imageUrl})> products;
 }
 
 class CreatorSession {
@@ -349,6 +405,8 @@ class CreatorSession {
 
   /// Set when a shop booked this live by the hour.
   final LiveBookingInfo? booking;
+
+  DateTime get startsAt => booking?.startsAt ?? scheduledAt ?? offer.startsAt;
 }
 
 /// A live a shop booked by the hour: fixed hour, set price.
@@ -503,7 +561,8 @@ class CreatorLiveBoard {
       reading = json['running'] as bool,
       ai = json['ai'] as bool,
       stats = LiveStats.fromJson(json['stats'] as Map<String, dynamic>),
-      leads = _leads(json['leads']);
+      leads = _leads(json['leads']),
+      products = _products(json['products']);
 
   final String title;
   final String? shop;
@@ -515,4 +574,5 @@ class CreatorLiveBoard {
   final bool ai;
   final LiveStats stats;
   final List<LiveLead> leads;
+  final List<LiveProduct> products;
 }

@@ -129,6 +129,33 @@ class AnimatedCount extends StatelessWidget {
 
 enum PillTone { violet, paid, pending, refused, neutral }
 
+/// The background and the text of a tone, by day and by night.
+(Color, Color) toneColors(BuildContext context, PillTone tone) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return switch (tone) {
+    PillTone.violet =>
+      dark
+          ? (VzColors.violetTintDark, const Color(0xFFC9BEFF))
+          : (VzColors.violetTint, VzColors.violet),
+    PillTone.paid =>
+      dark
+          ? (const Color(0xFF173A2B), const Color(0xFF7BE0B0))
+          : (const Color(0xFFDDF6E8), const Color(0xFF14804F)),
+    PillTone.pending =>
+      dark
+          ? (const Color(0xFF3A2E14), const Color(0xFFFFD27A))
+          : (const Color(0xFFFFF1D6), const Color(0xFF8A5600)),
+    PillTone.refused =>
+      dark
+          ? (const Color(0xFF3A1F26), const Color(0xFFFFB3B3))
+          : (const Color(0xFFFFE3E3), const Color(0xFFB42318)),
+    PillTone.neutral =>
+      dark
+          ? (VzColors.nightLine, VzColors.mutedDark)
+          : (VzColors.line, VzColors.muted),
+  };
+}
+
 /// A small rounded label: a network, a status.
 class Pill extends StatelessWidget {
   const Pill(this.label, {super.key, this.tone = PillTone.violet});
@@ -137,29 +164,7 @@ class Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final (bg, fg) = switch (tone) {
-      PillTone.violet =>
-        dark
-            ? (VzColors.violetTintDark, const Color(0xFFC9BEFF))
-            : (VzColors.violetTint, VzColors.violet),
-      PillTone.paid =>
-        dark
-            ? (const Color(0xFF173A2B), const Color(0xFF7BE0B0))
-            : (const Color(0xFFDDF6E8), const Color(0xFF14804F)),
-      PillTone.pending =>
-        dark
-            ? (const Color(0xFF3A2E14), const Color(0xFFFFD27A))
-            : (const Color(0xFFFFF1D6), const Color(0xFF8A5600)),
-      PillTone.refused =>
-        dark
-            ? (const Color(0xFF3A1F26), const Color(0xFFFFB3B3))
-            : (const Color(0xFFFFE3E3), const Color(0xFFB42318)),
-      PillTone.neutral =>
-        dark
-            ? (VzColors.nightLine, VzColors.mutedDark)
-            : (VzColors.line, VzColors.muted),
-    };
+    final (bg, fg) = toneColors(context, tone);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(

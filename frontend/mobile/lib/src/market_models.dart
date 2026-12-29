@@ -97,6 +97,9 @@ class MarketProduct {
     this.liveBadge,
     this.more = const [],
     this.zedeka = false,
+    this.deliveryInfo,
+    this.deliveryDelay,
+    this.exchangePolicy,
   });
 
   factory MarketProduct.fromJson(Map<String, dynamic> json) => MarketProduct(
@@ -115,6 +118,9 @@ class MarketProduct {
         : MarketCategory.fromJson(json['category'] as Map<String, dynamic>),
     liveBadge: _badge(json['live']),
     zedeka: json['zedeka'] as bool? ?? false,
+    deliveryInfo: _term(json, 'deliveryInfo'),
+    deliveryDelay: _term(json, 'deliveryDelay'),
+    exchangePolicy: _term(json, 'exchangePolicy'),
     more: [
       for (final m in (json['more'] as List<dynamic>? ?? const []))
         MarketProduct.fromJson(m as Map<String, dynamic>),
@@ -137,6 +143,14 @@ class MarketProduct {
 
   /// The shop delivers in Lomé with Zedeka (ordered on the website).
   final bool zedeka;
+
+  /// What the shop says about its deliveries and exchanges.
+  final String? deliveryInfo;
+  final String? deliveryDelay;
+  final String? exchangePolicy;
+
+  static String? _term(Map<String, dynamic> json, String key) =>
+      (json['terms'] as Map<String, dynamic>?)?[key] as String?;
 
   bool get soldOut => stock != null && stock! <= 0;
 }
@@ -251,9 +265,13 @@ class OwnShop {
     this.logoUrl,
     this.suspendReason,
     this.suspended = false,
+    this.zedeka = false,
+    this.json = const {},
   });
 
   factory OwnShop.fromJson(Map<String, dynamic> json) => OwnShop(
+    json: json,
+    zedeka: json['zedeka'] as bool? ?? false,
     slug: json['slug'] as String,
     name: json['name'] as String,
     tagline: json['tagline'] as String?,
@@ -282,6 +300,12 @@ class OwnShop {
   final String? logoUrl;
   final bool suspended;
   final String? suspendReason;
+
+  /// Zedeka fetches the orders at the shop.
+  final bool zedeka;
+
+  /// As the API sent it: what this app does not change is sent back as is.
+  final Map<String, dynamic> json;
 }
 
 class ShopStats {
@@ -372,9 +396,45 @@ class SellerProduct {
   final int orders;
 }
 
+/// Where an order stands for the shop.
+enum OrderState {
+  toConfirm('TO_CONFIRM', 'À confirmer', 'À confirmer'),
+  delivering('DELIVERING', 'En livraison', 'En livraison'),
+  whatsapp('WHATSAPP', 'À convenir', 'Sur WhatsApp'),
+  delivered('DELIVERED', 'Livrée', 'Livrées'),
+  cancelled('CANCELLED', 'Annulée', 'Annulées');
+
+  const OrderState(this.code, this.label, this.filter);
+  final String code;
+  final String label;
+  final String filter;
+
+  static OrderState fromCode(String? code) =>
+      values.firstWhere((s) => s.code == code, orElse: () => whatsapp);
+}
+
+/// What the team asked a shop about a report.
+class ShopQuestion {
+  ShopQuestion.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String,
+      question = json['question'] as String,
+      askedAt = _date(json['askedAt'])!,
+      answer = json['answer'] as String?,
+      product = (json['product'] as Map<String, dynamic>?)?['name'] as String?;
+
+  final String id;
+  final String question;
+  final DateTime askedAt;
+  final String? answer;
+  final String? product;
+}
+
 class ShopOrder {
   ShopOrder({
     required this.id,
+    this.state = OrderState.whatsapp,
+    this.closedHere = false,
+    this.imageUrl,
     required this.code,
     required this.name,
     required this.quantity,
@@ -389,6 +449,9 @@ class ShopOrder {
 
   factory ShopOrder.fromJson(Map<String, dynamic> json) => ShopOrder(
     id: json['id'] as String,
+    state: OrderState.fromCode(json['state'] as String?),
+    closedHere: json['handedOverAt'] != null || json['cancelledAt'] != null,
+    imageUrl: json['imageUrl'] as String?,
     code: json['code'] as String,
     name: json['name'] as String,
     variant: json['variant'] as String?,
@@ -404,6 +467,11 @@ class ShopOrder {
   );
 
   final String id;
+  final OrderState state;
+
+  /// The shop itself said delivered or cancelled: it can take that back.
+  final bool closedHere;
+  final String? imageUrl;
   final String code;
   final String name;
   final String? variant;
@@ -417,6 +485,8 @@ class ShopOrder {
 
   /// The buyer asked for a delivery by Zedeka.
   bool get wantsDelivery => deliveryAddress != null;
+
+  int get total => quantity * unitPrice;
 
   bool get canSend =>
       wantsDelivery &&

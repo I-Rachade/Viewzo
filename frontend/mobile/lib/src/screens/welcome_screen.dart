@@ -158,6 +158,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       },
       child: Scaffold(
         appBar: AppBar(
+          titleSpacing: canGoBack ? null : 24,
           title: Text(_titles[_step]!),
           leading: canGoBack
               ? Tooltip(

@@ -123,9 +123,15 @@ ThemeData buildTheme(Brightness brightness) {
       titleTextStyle: TextStyle(
         fontFamily: _display,
         fontWeight: FontWeight.w700,
-        fontSize: 20,
+        fontSize: 21,
+        letterSpacing: -0.3,
         color: onSurface,
       ),
+      titleSpacing: 0,
+    ),
+    // The same thin arrow on every screen that goes back.
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (_) => const Icon(LucideIcons.chevronLeft),
     ),
     cardTheme: CardThemeData(
       color: surface,
@@ -288,6 +294,13 @@ ShadThemeData buildShadTheme(Brightness brightness) {
       muted: ShadTextDefaultTheme.muted(family: _body)
           .copyWith(color: mutedForeground),
     ),
+    // What one types is in full ink; only the examples are grey.
+    inputTheme: ShadInputTheme(
+      style: ShadTextDefaultTheme.p(family: _body)
+          .copyWith(color: foreground, fontSize: 16, height: 1.4),
+      decoration: ShadDecoration(color: surface),
+    ),
+    selectTheme: ShadSelectTheme(decoration: ShadDecoration(color: surface)),
     // A light thumb on both tracks, so it never reads like a hole.
     switchTheme: const ShadSwitchTheme(thumbColor: Colors.white),
     buttonSizesTheme: const ShadButtonSizesTheme(

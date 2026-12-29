@@ -8,7 +8,7 @@ enum SocialNetwork {
   linkedin('LINKEDIN', 'LinkedIn'),
   threads('THREADS', 'Threads'),
   telegram('TELEGRAM', 'Telegram'),
-  whatsappStatus('WHATSAPP_STATUS', 'WhatsApp Statut');
+  whatsappStatus('WHATSAPP_STATUS', 'Statut WhatsApp');
 
   const SocialNetwork(this.code, this.label);
   final String code;
