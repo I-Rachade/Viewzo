@@ -23,6 +23,7 @@ import {
 } from "./live-billing";
 import type { LiveRunner } from "./live-runner";
 import { assertSeller, catalog, checkProducts, liveBoard, markEnded, ownLive, SESSION_SELECT } from "./live-sales";
+import { imageIds, imageUrl } from "./market-rules";
 import { notify, notifyMany } from "./notifications";
 import { assertCountry, assertNotSelf, countryScope, type StaffActor } from "./staff";
 import { isUniqueViolation, jsonList } from "./users";
@@ -665,7 +666,8 @@ export async function eligibility(db: Db, userId: string): Promise<CreatorEligib
 }
 
 /** Open offers, invitations and the creator's own lives. */
-export async function creatorHome(db: Db, userId: string) {
+export async function creatorHome(env: Env, userId: string) {
+  const db = prismaFor(env);
   const ctx = await eligibility(db, userId);
   const now = new Date();
   const seller = { select: { firstName: true, shop: { select: { name: true } } } } as const;
@@ -705,7 +707,11 @@ export async function creatorHome(db: Db, userId: string) {
     ratePer100: live.demo ? 0 : r.creatorPer100,
     // Most a creator can earn on this offer.
     maxEarning: live.demo ? 0 : Math.floor((slotCap(live.budget, live.slots) * r.creatorPer100) / r.advertiserPer100),
-    products: (await catalog(db, live.id)).map((p) => ({ name: p.name, price: p.price })),
+    products: (await catalog(db, live.id)).map((p) => ({
+      name: p.name,
+      price: p.price,
+      imageUrl: imageUrl(env, imageIds(p.images)[0]),
+    })),
   });
   return {
     eligibility: ctx,
@@ -766,7 +772,7 @@ export async function creatorBoard(env: Env, userId: string, sessionId: string, 
       seller: { select: { firstName: true, shop: { select: { name: true } } } },
     },
   });
-  const board = await liveBoard(db, live.id, live.whatsapp, sessionId);
+  const board = await liveBoard(env, live.id, live.whatsapp, sessionId);
   return {
     live: { ...live, whatsapp: undefined, shop: live.seller.shop?.name ?? live.seller.firstName },
     session: board.sessions[0],

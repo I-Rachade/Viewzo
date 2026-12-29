@@ -13,6 +13,7 @@ import {
   type IntentResult,
   type LiveCommentIn,
 } from "./live-intent";
+import { imageIds, imageUrl } from "./market-rules";
 import { countryScope, type StaffActor } from "./staff";
 import { isUniqueViolation, jsonList } from "./users";
 
@@ -189,9 +190,10 @@ export async function listLives(db: Db, sellerId: string) {
 }
 
 /** Everything the offer screen shows, read again every few seconds. */
-export async function dashboard(db: Db, sellerId: string, id: string) {
+export async function dashboard(env: Env, sellerId: string, id: string) {
+  const db = prismaFor(env);
   const live = await ownLive(db, sellerId, id);
-  const board = await liveBoard(db, live.id, live.whatsapp);
+  const board = await liveBoard(env, live.id, live.whatsapp);
   return { live: liveView(live), ...board };
 }
 
@@ -199,7 +201,8 @@ export async function dashboard(db: Db, sellerId: string, id: string) {
  * Sessions, buyers, comments and stock of an offer, or of one session when a
  * creator looks at their own live.
  */
-export async function liveBoard(db: Db, liveId: string, whatsapp: string | null, sessionId?: string) {
+export async function liveBoard(env: Env, liveId: string, whatsapp: string | null, sessionId?: string) {
+  const db = prismaFor(env);
   const where = sessionId ? { sessionId } : { liveId };
   const [sessions, leads, comments, commentCount, products] = await Promise.all([
     db.liveSession.findMany({
@@ -244,7 +247,14 @@ export async function liveBoard(db: Db, liveId: string, whatsapp: string | null,
       whatsappLink: whatsapp ? whatsappLink(whatsapp, l.code) : null,
     })),
     comments,
-    products: products.map((p) => ({ id: p.id, name: p.name, price: p.price, stock: p.stock, left: p.left })),
+    products: products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      price: p.price,
+      stock: p.stock,
+      left: p.left,
+      imageUrl: imageUrl(env, imageIds(p.images)[0]),
+    })),
   };
 }
 
@@ -255,7 +265,7 @@ export async function catalog(db: Db, liveId: string) {
   const [products, leads] = await Promise.all([
     db.liveProduct.findMany({
       where: { sellerId: live.sellerId, active: true, ...(productIds.length ? { id: { in: productIds } } : {}) },
-      select: PRODUCT_SELECT,
+      select: { ...PRODUCT_SELECT, images: true },
       orderBy: { createdAt: "asc" },
     }),
     db.liveLead.findMany({ where: { liveId, status: { not: "CANCELLED" } }, select: { items: true } }),

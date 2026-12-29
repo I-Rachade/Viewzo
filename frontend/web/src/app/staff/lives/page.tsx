@@ -24,7 +24,7 @@ import { Empty } from "../../_ui/parts";
 import { countryName } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 import { Toast } from "../../toast";
-import { Reason, useAsk } from "../_sections/ask";
+import { Reason, useAsk } from "../../_ui/ask";
 import { Facts } from "../_sections/parts";
 import { useQueue } from "../_sections/use-queue";
 import { useMember } from "../_sections/use-staff";

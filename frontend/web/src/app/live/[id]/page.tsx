@@ -5,34 +5,44 @@ import { useParams } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
   formatFcfa,
+  LEAD_STATUS_LABELS,
   LIVE_STATUS_LABELS,
   LIVE_STATUS_TONES,
   LiveBoard,
   LiveCandidate,
+  LiveLeadStatus,
   LiveSession,
   liveApi,
   PAYOUT_LABELS,
   SESSION_STATUS_LABELS,
   SESSION_STATUS_TONES,
 } from "@/lib/api";
-import { count, day } from "@/lib/format";
+import { capital, count, day, nearDayTime, plural } from "@/lib/format";
+import { Examples } from "../../boutique/lives";
 import { countryName } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
+import { Icon } from "../../_shell/icons";
 import { useRequireUser } from "../../_shell/session";
+import { useAsk } from "../../_ui/ask";
+import { CopyButton } from "../../_ui/copy";
+import { Menu } from "../../_ui/menu";
+import { Modal } from "../../_ui/modal";
+import { PageHead } from "../../_ui/page-head";
+import { Empty, Kpi, Row } from "../../_ui/parts";
 import {
   Comments,
-  DATE,
-  LeadCard,
+  DirectMode,
+  itemName,
+  OnAir,
   POLL_MS,
-  Products,
-  Stats,
-} from "../board-parts";
+  ProductList,
+} from "../parts";
 import { isUnavailable, UNAVAILABLE } from "../unavailable";
+import styles from "../live.module.css";
 
+type Act = (action: () => Promise<unknown>) => Promise<boolean>;
 
-type Act = (action: () => Promise<unknown>, ask?: string) => Promise<boolean>;
-
-// The seller's offer: payment, the creators selling it, and the buyers.
+// The seller's live: payment, the creators selling it, and the buyers.
 export default function LiveScreen() {
   const { id } = useParams<{ id: string }>();
   const user = useRequireUser();
@@ -40,7 +50,10 @@ export default function LiveScreen() {
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [only, setOnly] = useState<string | null>(null);
+  // "Mode direct": one buyer at a time, full screen.
+  const [direct, setDirect] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const { ask, dialog } = useAsk();
 
   const reload = useCallback(
     () =>
@@ -55,15 +68,15 @@ export default function LiveScreen() {
     if (user) reload();
   }, [user, reload]);
 
-  const running = !!board?.sessions.some((s) => s.status === "RUNNING");
+  const running = board?.sessions.find((s) => s.status === "RUNNING");
+  const isOn = !!running;
   useEffect(() => {
-    if (!running) return;
+    if (!isOn) return;
     const timer = setInterval(reload, POLL_MS);
     return () => clearInterval(timer);
-  }, [running, reload]);
+  }, [isOn, reload]);
 
-  const act: Act = async (action, ask) => {
-    if (ask && !window.confirm(ask)) return false;
+  const act: Act = async (action) => {
     setBusy(true);
     setError(null);
     try {
@@ -78,379 +91,534 @@ export default function LiveScreen() {
     }
   };
 
-  if (off) {
-    return (
-      <div className="card">
-        <h1>Ventes en live</h1>
-        <p>{UNAVAILABLE}</p>
-        <Link className="button secondary" href="/dashboard">
-          Tableau de bord
-        </Link>
-      </div>
-    );
-  }
-  if (!user || (!board && !error)) return <LoadingCard />;
+  if (!user || (!board && !error && !off)) return <LoadingCard />;
   if (!board) {
     return (
-      <div className="card">
-        <p className="error">{error}</p>
-        <Link className="button secondary" href="/live">
-          Mes lives
-        </Link>
+      <div className="page">
+        <PageHead title="Ventes en live" />
+        <Empty icon="live" title={off ? UNAVAILABLE : (error ?? "")}>
+          <Link className="button small" href={off ? "/dashboard" : "/live"}>
+            {off ? "Retour à l’accueil" : "Mes lives"}
+          </Link>
+        </Empty>
       </div>
     );
   }
 
-  const { live } = board;
+  const { live, stats, sessions } = board;
   const self = live.mode === "SELF";
   const booked = live.mode === "BOOKING";
   const closed = ["COMPLETED", "REJECTED", "CANCELLED"].includes(live.status);
+  const own = self ? sessions[0] : undefined;
+  const detached = own?.status === "RUNNING" && !own.running;
+  const next = sessions
+    .filter((s) => s.status === "ACCEPTED" && s.scheduledAt)
+    .sort((a, b) => a.scheduledAt!.localeCompare(b.scheduledAt!))[0];
+
+  async function stop() {
+    const yes = await ask({
+      title: "Terminer le live ?",
+      text: "Viewzo arrête de lire les commentaires. Tes acheteurs restent ici.",
+      action: "Terminer",
+    });
+    if (yes !== null && (await act(() => liveApi.stop(live.id)))) {
+      setDirect(false);
+    }
+  }
+  async function cancel() {
+    const yes = await ask({
+      title: booked ? "Annuler cette réservation ?" : "Annuler ce live ?",
+      text: booked
+        ? "C’est gratuit jusqu’à 24 heures avant, ou tant que le créateur n’a pas accepté. Après, la moitié du prix lui revient."
+        : live.fundedAt
+          ? "Le budget non dépensé revient sur ton solde."
+          : "Rien n’a été payé.",
+      action: booked ? "Annuler la réservation" : "Annuler le live",
+      danger: true,
+    });
+    if (yes !== null) await act(() => liveApi.cancel(live.id));
+  }
+
+  const problem = (
+    <>
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      {own?.sourceMessage && own.status !== "ENDED" && (
+        <p
+          className={`note ${own.sourceState === "error" ? "refused" : "pending"}`}
+        >
+          {own.sourceMessage}
+        </p>
+      )}
+    </>
+  );
+  const resume = (
+    <button
+      className="coral"
+      disabled={busy}
+      onClick={() => act(() => liveApi.start(live.id))}
+    >
+      Reprendre la lecture
+    </button>
+  );
+
+  if (direct && running) {
+    return (
+      <>
+        <DirectMode
+          title={live.title}
+          session={running}
+          leads={board.leads}
+          products={board.products}
+          stats={stats}
+          note={problem}
+          actions={
+            <>
+              <button className="secondary" onClick={() => setDirect(false)}>
+                Tout voir
+              </button>
+              {detached && resume}
+              {self && (
+                <button className="secondary" disabled={busy} onClick={stop}>
+                  Terminer
+                </button>
+              )}
+            </>
+          }
+        />
+        {dialog}
+      </>
+    );
+  }
+
+  return (
+    <div className="page">
+      <Link href="/live" className="back-link">
+        <Icon name="back" size={18} />
+        Ventes en live
+      </Link>
+      <PageHead
+        title={
+          <span className="with-pill">
+            {live.title}
+            {running ? (
+              <OnAir since={running.startedAt} />
+            ) : (
+              <span className={`pill ${LIVE_STATUS_TONES[live.status]}`}>
+                {LIVE_STATUS_LABELS[live.status]}
+              </span>
+            )}
+          </span>
+        }
+        hint={[
+          live.mode === "CREATORS"
+            ? `${day(live.startsAt)} au ${live.endsAt ? day(live.endsAt) : "?"}`
+            : capital(nearDayTime(live.startsAt)),
+          !self && plural(live.slots, "créateur"),
+          !self &&
+            live.status !== "PENDING_PAYMENT" &&
+            `${count(live.spent)} sur ${formatFcfa(live.budget)} dépensés`,
+          live.refunded > 0 && `${formatFcfa(live.refunded)} remboursés`,
+          live.demo && "essai",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        {running && (
+          <button onClick={() => setDirect(true)}>Passer en mode direct</button>
+        )}
+        {detached && resume}
+        {own?.status === "ACCEPTED" && (
+          <button
+            className="coral"
+            disabled={busy}
+            onClick={async () => {
+              if (await act(() => liveApi.start(live.id))) setDirect(true);
+            }}
+          >
+            Commencer le live
+          </button>
+        )}
+        {(!closed || self) && (
+          <Menu label="Autres actions">
+            {running && (
+              <button type="button" onClick={() => setAdding(true)}>
+                Ajouter un acheteur
+              </button>
+            )}
+            {own && running && (
+              <button type="button" disabled={busy} onClick={stop}>
+                Terminer le live
+              </button>
+            )}
+            {!closed && !running && (
+              <button
+                type="button"
+                className="danger-link"
+                disabled={busy}
+                onClick={cancel}
+              >
+                {booked ? "Annuler la réservation" : "Annuler le live"}
+              </button>
+            )}
+            {live.whatsapp && (
+              <CopyButton text={live.whatsapp} className="link">
+                Copier le WhatsApp du live
+              </CopyButton>
+            )}
+          </Menu>
+        )}
+      </PageHead>
+
+      {live.statusReason && (
+        <p className="note refused">{live.statusReason}</p>
+      )}
+      {problem}
+      {live.status === "PENDING_PAYMENT" && (
+        <section className="panel tint">
+          <h2>Bloque {formatFcfa(live.budget)} pour lancer ce live</h2>
+          <p>
+            L’équipe vérifie, puis les créateurs acceptent. Chacun reçoit au
+            plus {formatFcfa(Math.floor(live.budget / live.slots))}, selon ses
+            spectateurs. Le reste revient sur ton solde.
+          </p>
+          <div className="actions">
+            <button
+              disabled={busy}
+              onClick={() => act(() => liveApi.pay(live.id))}
+            >
+              Payer depuis mon solde
+            </button>
+            <Link className="button secondary" href="/portefeuille">
+              Recharger
+            </Link>
+          </div>
+        </section>
+      )}
+      {live.status === "PENDING_REVIEW" && (
+        <p className="note pending">
+          L’équipe Viewzo vérifie ton live avant de l’ouvrir aux créateurs.
+        </p>
+      )}
+      {own?.status === "ACCEPTED" && !!live.serviceFee && (
+        <p className="note">
+          La lecture des commentaires coûte {formatFcfa(live.serviceFee)}, pris
+          sur ton solde quand tu commences.
+        </p>
+      )}
+
+      <div className="kpis">
+        <Kpi dark label="Ventes prévues" value={formatFcfa(stats.forecast)} />
+        <Kpi
+          label="Acheteurs"
+          value={count(stats.interested)}
+          hint={`${count(stats.buyers)} avec un panier`}
+        />
+        <Kpi
+          label="Payés"
+          value={count(stats.paid)}
+          hint="Tu l’indiques dans la liste"
+        />
+        <Kpi
+          label={running ? "Spectateurs" : "Prochain live"}
+          value={
+            running
+              ? count(running.viewers ?? 0)
+              : next
+                ? capital(nearDayTime(next.scheduledAt!))
+                : "Aucun"
+          }
+          hint={
+            running
+              ? `${count(running.peakViewers)} au plus fort`
+              : next?.creator?.firstName
+                ? `avec ${next.creator.firstName}`
+                : undefined
+          }
+        />
+      </div>
+
+      <div className={self ? "col" : "split wide-left"}>
+        <Buyers board={board} busy={busy} act={act} />
+        {!self && <Creators board={board} act={act} />}
+      </div>
+      <div className="split even">
+        <ProductList products={board.products} />
+        <Comments comments={board.comments} />
+      </div>
+
+      {adding && (
+        <Modal title="Ajouter un acheteur" onClose={() => setAdding(false)}>
+          <ManualLead
+            board={board}
+            busy={busy}
+            act={act}
+            onDone={() => setAdding(false)}
+          />
+        </Modal>
+      )}
+      {dialog}
+    </div>
+  );
+}
+
+// Every buyer the comments gave, with their cart and where the sale stands.
+function Buyers({
+  board,
+  busy,
+  act,
+}: {
+  board: LiveBoard;
+  busy: boolean;
+  act: Act;
+}) {
+  const [only, setOnly] = useState("");
+  const started = board.sessions.filter((s) => s.startedAt);
   const handles = new Map(board.sessions.map((s) => [s.id, s.tiktokUsername]));
-  const several = board.sessions.filter((s) => s.startedAt).length > 1;
   const leads = only
     ? board.leads.filter((l) => l.sessionId === only)
     : board.leads;
-
   return (
-    <>
-      <div className="card wide">
-        <Link href="/live" className="hint">
-          ← Mes lives
-        </Link>
-        <h1>{live.title}</h1>
-        <p>
-          <span className={`pill ${LIVE_STATUS_TONES[live.status]}`}>
-            {LIVE_STATUS_LABELS[live.status]}
-          </span>{" "}
-          {self
-            ? `Ton live · ${DATE.format(new Date(live.startsAt))}`
-            : booked
-              ? `Live réservé · ${DATE.format(new Date(live.startsAt))}${live.endsAt ? ` → ${DATE.format(new Date(live.endsAt))}` : ""}`
-              : `${day(live.startsAt)} → ${live.endsAt ? day(live.endsAt) : "?"} · ${live.slots} créateur${live.slots > 1 ? "s" : ""} · ${live.countries.map(countryName).join(", ")}`}
-          {live.demo ? " · démo" : ""}
-        </p>
-        {live.whatsapp && (
-          <p className="hint">
-            Les acheteurs t’écrivent sur WhatsApp au {live.whatsapp} avec leur
-            code. Lecture des commentaires :{" "}
-            {board.ai ? "IA (Claude)" : "mots-clés"}. Les numéros écrits dans
-            les commentaires sont masqués et jamais gardés.
-          </p>
+    <section className="panel table-panel">
+      <div className="panel-head">
+        <h2>Acheteurs</h2>
+        {started.length > 1 && (
+          <select
+            className="head-end"
+            aria-label="Live"
+            value={only}
+            onChange={(e) => setOnly(e.target.value)}
+          >
+            <option value="">Tous les lives</option>
+            {started.map((s) => (
+              <option key={s.id} value={s.id}>
+                @{s.tiktokUsername}
+              </option>
+            ))}
+          </select>
         )}
-        {live.statusReason && <p className="error">{live.statusReason}</p>}
-        {error && <p className="error">{error}</p>}
-
-        {!self && <Money board={board} busy={busy} act={act} />}
-        {self && board.sessions[0] && (
-          <OwnLive
-            live={board}
-            session={board.sessions[0]}
-            busy={busy}
-            act={act}
-          />
-        )}
-        {!closed && !board.sessions.some((s) => s.status === "RUNNING") && (
-          <div className="actions">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                act(
-                  () => liveApi.cancel(live.id),
-                  booked
-                    ? "Annuler cette réservation ? Gratuit jusqu’à 24 heures avant le live (ou tant que le créateur n’a pas accepté), sinon la moitié du prix revient au créateur."
-                    : live.fundedAt
-                      ? "Annuler cette offre ? Le budget non dépensé revient sur ton solde."
-                      : "Annuler cette offre ?",
-                )
-              }
-            >
-              {booked ? "Annuler la réservation" : "Annuler l’offre"}
-            </button>
-          </div>
-        )}
-        <Stats stats={board.stats} />
       </div>
-
-      {!self && <Creators board={board} busy={busy} act={act} />}
-
-      <div className="card wide">
-        <h2>{closed ? "Bilan des acheteurs" : "Acheteurs"}</h2>
-        <p className="hint">
-          Chaque acheteur reçoit un code et t’écrit sur WhatsApp. C’est toi qui
-          livres et encaisses.
-        </p>
-        {several && (
-          <div className="chips">
-            <button
-              className={`chip${only === null ? " selected" : ""}`}
-              onClick={() => setOnly(null)}
-            >
-              Tous les lives
-            </button>
-            {board.sessions
-              .filter((s) => s.startedAt)
-              .map((s) => (
-                <button
-                  key={s.id}
-                  className={`chip${only === s.id ? " selected" : ""}`}
-                  onClick={() => setOnly(s.id)}
-                >
-                  @{s.tiktokUsername}
-                </button>
-              ))}
-          </div>
-        )}
-        {running && <ManualLead board={board} busy={busy} act={act} />}
-        {leads.length === 0 && (
+      {leads.length === 0 ? (
+        <Empty icon="users" title="Aucun acheteur pour l’instant">
           <p>
-            {running ? "En attente des premiers acheteurs…" : "Aucun acheteur."}
+            Pendant le live, chaque personne qui veut acheter apparaît ici avec
+            un code. Elle t’écrit sur WhatsApp, tu livres et tu encaisses.
           </p>
-        )}
-        <div className="stagger" style={{ display: "grid", gap: 12 }}>
-          {leads.map((l) => (
-            <LeadCard
-              key={l.id}
-              lead={l}
-              busy={busy}
-              via={self ? undefined : handles.get(l.sessionId)}
-              onStatus={(status) =>
-                act(() => liveApi.setLead(live.id, l.id, status))
-              }
-            />
-          ))}
+        </Empty>
+      ) : (
+        <div className="table-scroll">
+          <table className="lines">
+            <thead>
+              <tr>
+                <th scope="col">Acheteur</th>
+                <th scope="col">Panier</th>
+                <th scope="col">Total</th>
+                <th scope="col">État</th>
+                <th scope="col">
+                  <span className="sr-only">Réponse</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {leads.map((l) => (
+                <tr key={l.id} className={styles.lead}>
+                  <th scope="row">
+                    {l.nickname}
+                    <small className="under">
+                      {l.code} ·{" "}
+                      <a
+                        href={`https://www.tiktok.com/@${l.tiktokUser}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        @{l.tiktokUser}
+                      </a>
+                      {started.length > 1 && !only
+                        ? ` · live de @${handles.get(l.sessionId)}`
+                        : ""}
+                    </small>
+                  </th>
+                  <td data-label="Panier">
+                    {l.items.length
+                      ? l.items
+                          .map((i) => `${i.quantity} × ${itemName(i)}`)
+                          .join(", ")
+                      : l.comment
+                        ? `« ${l.comment} »`
+                        : "Pas encore de panier"}
+                  </td>
+                  <td data-label="Total">
+                    {l.total != null ? <b>{formatFcfa(l.total)}</b> : "à voir"}
+                  </td>
+                  <td data-label="État">
+                    <select
+                      aria-label={`État de la vente à ${l.nickname}`}
+                      value={l.status}
+                      disabled={busy}
+                      onChange={(e) =>
+                        act(() =>
+                          liveApi.setLead(
+                            board.live.id,
+                            l.id,
+                            e.target.value as LiveLeadStatus,
+                          ),
+                        )
+                      }
+                    >
+                      {(
+                        Object.keys(LEAD_STATUS_LABELS) as LiveLeadStatus[]
+                      ).map((s) => (
+                        <option key={s} value={s}>
+                          {LEAD_STATUS_LABELS[s]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="end">
+                    {l.reply && (
+                      <CopyButton text={l.reply}>Copier la réponse</CopyButton>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      </div>
-
-      <Products products={board.products} />
-      <Comments comments={board.comments} />
-    </>
-  );
-}
-
-// Escrow of an offer sold by creators: pay it, then follow what was spent.
-function Money({
-  board,
-  busy,
-  act,
-}: {
-  board: LiveBoard;
-  busy: boolean;
-  act: Act;
-}) {
-  const { live } = board;
-  if (live.status === "PENDING_PAYMENT") {
-    return (
-      <div className="summary">
-        <p>
-          Mets <b>{formatFcfa(live.budget)}</b> en séquestre pour envoyer
-          l’offre à l’équipe. Chaque créateur est payé au plus{" "}
-          {formatFcfa(Math.floor(live.budget / live.slots))} selon son audience
-          ; le reste revient sur ton solde.
-        </p>
-        <div className="actions">
-          <button
-            className="coral"
-            disabled={busy}
-            onClick={() => act(() => liveApi.pay(live.id))}
-          >
-            Payer depuis mon solde
-          </button>
-          <Link className="button secondary" href="/portefeuille">
-            Recharger mon solde
-          </Link>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <p className="hint">
-      {live.status === "PENDING_REVIEW" &&
-        "L’équipe Viewzo vérifie ton offre avant de l’ouvrir aux créateurs. "}
-      Budget {formatFcfa(live.budget)} · {formatFcfa(live.spent)} payés aux
-      créateurs
-      {live.refunded > 0 ? ` · ${formatFcfa(live.refunded)} remboursés` : ""}
-    </p>
-  );
-}
-
-// The advertiser's own live: start it, resume after a cut, end it.
-function OwnLive({
-  live,
-  session,
-  busy,
-  act,
-}: {
-  live: LiveBoard;
-  session: LiveSession;
-  busy: boolean;
-  act: Act;
-}) {
-  const id = live.live.id;
-  const runningHere = session.status === "RUNNING";
-  const detached = runningHere && !session.running;
-  return (
-    <>
-      <p>
-        <span className={`pill ${SESSION_STATUS_TONES[session.status]}`}>
-          {SESSION_STATUS_LABELS[session.status]}
-        </span>{" "}
-        @{session.tiktokUsername}
-        {session.viewers != null && runningHere
-          ? ` · ${session.viewers} spectateurs`
-          : ""}
-      </p>
-      {!!live.live.serviceFee && session.status === "ACCEPTED" && (
+      )}
+      {leads.length > 0 && (
         <p className="hint">
-          La lecture des commentaires coûte {formatFcfa(live.live.serviceFee)},
-          pris sur ton solde quand tu commences.
+          Tu cherches quelqu’un sur WhatsApp ? Il t’écrit avec son code.
         </p>
       )}
-      {session.sourceMessage && session.status !== "ENDED" && (
-        <p className={session.sourceState === "error" ? "error" : "hint"}>
-          {session.sourceMessage}
-        </p>
-      )}
-      <div className="actions">
-        {(session.status === "ACCEPTED" || detached) && (
-          <button
-            className="coral"
-            disabled={busy}
-            onClick={() => act(() => liveApi.start(id))}
-          >
-            {detached ? "Reprendre la lecture" : "Commencer le live"}
-          </button>
-        )}
-        {runningHere && (
-          <button
-            disabled={busy}
-            onClick={() =>
-              act(
-                () => liveApi.stop(id),
-                "Terminer le live ? Viewzo arrête de lire les commentaires.",
-              )
-            }
-          >
-            Terminer le live
-          </button>
-        )}
-      </div>
-    </>
+    </section>
   );
+}
+
+/** What a creator's live is at, in a few words. */
+function where(s: LiveSession) {
+  if (s.status === "ENDED") {
+    return `${plural(s.peakViewers, "spectateur")} au plus fort`;
+  }
+  if (s.status === "RUNNING") {
+    return s.running
+      ? plural(s.viewers ?? 0, "spectateur")
+      : "lecture des commentaires coupée";
+  }
+  if (s.scheduledAt) return capital(nearDayTime(s.scheduledAt));
+  return s.followers != null ? `${count(s.followers)} abonnés` : undefined;
 }
 
 // The creators who accepted or were invited, and who else to invite.
-function Creators({
-  board,
-  busy,
-  act,
-}: {
-  board: LiveBoard;
-  busy: boolean;
-  act: Act;
-}) {
+function Creators({ board, act }: { board: LiveBoard; act: Act }) {
   const { live, sessions } = board;
-  const [candidates, setCandidates] = useState<LiveCandidate[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
   const taken = sessions.filter((s) =>
     ["INVITED", "ACCEPTED", "RUNNING", "ENDED"].includes(s.status),
   ).length;
   const canInvite = live.status === "ACTIVE" && taken < live.slots;
-
-  function loadCandidates() {
-    setError(null);
-    liveApi
-      .candidates(live.id)
-      .then(setCandidates, (e) => setError((e as Error).message));
-  }
-
   return (
-    <div className="card wide">
-      <h2>
-        Créateurs · {taken}/{live.slots}
-      </h2>
-      <p className="hint">
-        Les créateurs vérifiés (compétence live, au moins 1 000 abonnés TikTok)
-        acceptent ton offre et choisissent leur heure. Tu peux aussi en inviter
-        : les places restantes vont aux premiers qui acceptent.
-      </p>
-      {sessions.length === 0 && <p>Aucun créateur pour l’instant.</p>}
-      {sessions.map((s) => (
-        <div className="line" key={s.id}>
-          <span>
-            <b>@{s.tiktokUsername}</b>
-            {s.creator?.firstName ? ` · ${s.creator.firstName}` : ""}{" "}
-            <span className={`pill ${SESSION_STATUS_TONES[s.status]}`}>
-              {SESSION_STATUS_LABELS[s.status]}
-            </span>
-            <br />
-            <small>
-              {s.followers != null
-                ? `${count(s.followers)} abonnés`
-                : ""}
-              {s.scheduledAt
-                ? ` · prévu ${DATE.format(new Date(s.scheduledAt))}`
-                : ""}
-              {s.status === "RUNNING" && s.viewers != null
-                ? ` · ${s.viewers} spectateurs`
-                : ""}
-              {s.status === "RUNNING" && !s.running ? " · lecture coupée" : ""}
-            </small>
-            {s.status === "ENDED" && (
-              <>
-                <br />
-                <small>
-                  {count(s.peakViewers)} spectateurs au plus
-                  fort · {PAYOUT_LABELS[s.payout]}
-                  {s.cost > 0 ? ` · ${formatFcfa(s.cost)}` : ""}
-                </small>
-              </>
-            )}
-          </span>
-        </div>
-      ))}
-      {canInvite && (
-        <>
-          {candidates === null ? (
-            <button className="secondary" onClick={loadCandidates}>
-              Inviter des créateurs
-            </button>
-          ) : (
-            <>
-              <h3>Inviter</h3>
-              {candidates.length === 0 && <p>Aucun créateur disponible.</p>}
-              {candidates.map((c) => (
-                <div className="line" key={c.id}>
-                  <span>
-                    <b>@{c.tiktokUsername}</b>
-                    {c.firstName ? ` · ${c.firstName}` : ""}
-                    <br />
-                    <small>
-                      {count(c.followers)} abonnés ·{" "}
-                      {countryName(c.country)}
-                    </small>
-                  </span>
-                  <button
-                    className="secondary"
-                    disabled={busy}
-                    onClick={async () => {
-                      if (await act(() => liveApi.invite(live.id, c.id))) {
-                        setCandidates((list) =>
-                          (list ?? []).filter((x) => x.id !== c.id),
-                        );
-                      }
-                    }}
-                  >
-                    Inviter
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-          {error && <p className="error">{error}</p>}
-        </>
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Créateurs</h2>
+        <span className="muted">
+          {taken} sur {live.slots}
+        </span>
+      </div>
+      {sessions.length === 0 && (
+        <p className="muted">
+          Ceux qui acceptent s’affichent ici, avec leur heure.
+        </p>
       )}
-    </div>
+      <ul className="list">
+        {sessions.map((s) => (
+          <Row
+            key={s.id}
+            icon="user"
+            title={`${s.creator?.firstName ? `${s.creator.firstName} · ` : ""}@${s.tiktokUsername}`}
+            detail={where(s)}
+          >
+            {s.status === "ENDED" ? (
+              s.cost > 0 ? (
+                <strong className={styles.price}>{formatFcfa(s.cost)}</strong>
+              ) : (
+                <span
+                  className={`pill ${s.payout === "TO_REVIEW" ? "pending" : "neutral"}`}
+                >
+                  {s.payout === "TO_REVIEW"
+                    ? "En contrôle"
+                    : PAYOUT_LABELS[s.payout]}
+                </span>
+              )
+            ) : (
+              <span className={`pill ${SESSION_STATUS_TONES[s.status]}`}>
+                {SESSION_STATUS_LABELS[s.status]}
+              </span>
+            )}
+          </Row>
+        ))}
+      </ul>
+      {canInvite && (
+        <button className="secondary" onClick={() => setInviting(true)}>
+          Inviter un créateur
+        </button>
+      )}
+      {inviting && (
+        <Modal title="Inviter un créateur" onClose={() => setInviting(false)}>
+          <Invite
+            live={live.id}
+            onInvite={async (id) => {
+              if (await act(() => liveApi.invite(live.id, id))) {
+                setInviting(false);
+              }
+            }}
+          />
+        </Modal>
+      )}
+    </section>
+  );
+}
+
+function Invite({
+  live,
+  onInvite,
+}: {
+  live: string;
+  onInvite: (creatorId: string) => void;
+}) {
+  const [candidates, setCandidates] = useState<LiveCandidate[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    liveApi
+      .candidates(live)
+      .then(setCandidates, (e) => setError((e as Error).message));
+  }, [live]);
+  if (error) return <p className="note refused">{error}</p>;
+  if (!candidates) return <div className="skeleton" />;
+  if (!candidates.length) {
+    return <Empty icon="user" title="Aucun créateur libre pour l’instant" />;
+  }
+  return (
+    <ul className="list">
+      {candidates.map((c) => (
+        <li key={c.id} className="list-row">
+          <div className="list-text">
+            <strong>
+              {c.firstName ?? "Créateur"} · @{c.tiktokUsername}
+            </strong>
+            <span>
+              {count(c.followers)} abonnés · {countryName(c.country)}
+            </span>
+            <Examples links={c.exampleLinks} />
+          </div>
+          <button className="small" onClick={() => onInvite(c.id)}>
+            Inviter
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -459,13 +627,14 @@ function ManualLead({
   board,
   busy,
   act,
+  onDone,
 }: {
   board: LiveBoard;
   busy: boolean;
   act: Act;
+  onDone: () => void;
 }) {
   const live = board.sessions.filter((s) => s.status === "RUNNING");
-  const [open, setOpen] = useState(false);
   const [user, setUser] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [productId, setProductId] = useState("");
@@ -476,31 +645,22 @@ function ManualLead({
     const ok = await act(() =>
       liveApi.addLead(board.live.id, {
         tiktokUser: user,
-        sessionId: sessionId || live[0]?.id,
+        sessionId: sessionId || undefined,
         items: productId
           ? [{ productId, quantity: Number(quantity) || 1 }]
           : undefined,
       }),
     );
-    if (ok) {
-      setOpen(false);
-      setUser("");
-      setProductId("");
-      setQuantity("1");
-    }
+    if (ok) onDone();
   }
 
-  if (!open) {
-    return (
-      <button className="secondary" onClick={() => setOpen(true)}>
-        Ajouter un acheteur à la main
-      </button>
-    );
-  }
   return (
-    <form className="row" onSubmit={submit}>
+    <form className="stack" onSubmit={submit}>
+      <p className="muted">
+        Pour quelqu’un que la lecture des commentaires a manqué.
+      </p>
       <label>
-        Compte TikTok
+        Son compte TikTok
         <input
           value={user}
           onChange={(e) => setUser(e.target.value)}
@@ -526,30 +686,32 @@ function ManualLead({
           </select>
         </label>
       )}
-      <label>
-        Produit
-        <select
-          value={productId}
-          onChange={(e) => setProductId(e.target.value)}
-        >
-          <option value="">Aucun pour l’instant</option>
-          {board.products.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} · {formatFcfa(p.price)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Quantité
-        <input
-          type="number"
-          min={1}
-          max={999}
-          value={quantity}
-          onChange={(e) => setQuantity(e.target.value)}
-        />
-      </label>
+      <div className="fields two">
+        <label>
+          Produit
+          <select
+            value={productId}
+            onChange={(e) => setProductId(e.target.value)}
+          >
+            <option value="">Aucun pour l’instant</option>
+            {board.products.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} · {formatFcfa(p.price)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Quantité
+          <input
+            inputMode="numeric"
+            value={quantity}
+            onChange={(e) =>
+              setQuantity(e.target.value.replace(/\D/g, "").slice(0, 3))
+            }
+          />
+        </label>
+      </div>
       <button disabled={busy}>Ajouter</button>
     </form>
   );

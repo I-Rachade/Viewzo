@@ -2219,6 +2219,7 @@ span.hint.warn {
   color: var(--pending-on-tint);
 }
 
+a.button.on-dark,
 button.on-dark {
   background: #2c2a38;
   color: #fff;
@@ -3875,4 +3876,97 @@ table.rights {
   input[type="checkbox"] {
     color-scheme: dark;
   }
+}
+
+/* ---- Shop: the QR code to print ---------------------------------------- */
+
+.poster {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+  color: #16141f;
+  text-align: center;
+}
+
+.poster > strong {
+  font: 800 1.5rem/1.2 var(--display);
+}
+
+.poster .qr {
+  width: min(100%, 230px);
+  height: auto;
+}
+
+.poster small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+@media print {
+  body:has(.poster) * {
+    visibility: hidden;
+  }
+
+  body:has(.poster) .poster,
+  body:has(.poster) .poster * {
+    visibility: visible;
+  }
+
+  .poster {
+    position: fixed;
+    inset: 0;
+    align-content: center;
+    border: 0;
+    zoom: 1.6;
+  }
+}
+
+/* ---- Shop and lives ---------------------------------------------------- */
+
+.with-thumb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.with-thumb > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+ol.steps-text {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 8px;
+}
+
+.steps-text li::marker {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+a.back-link {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+a.back-link:hover {
+  color: var(--accent);
+}
+
+.panel.sums {
+  background: var(--surface);
 }

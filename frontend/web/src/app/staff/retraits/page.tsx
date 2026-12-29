@@ -19,7 +19,7 @@ import { Empty, Row } from "../../_ui/parts";
 import { countryName } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 import { Toast } from "../../toast";
-import { useAsk } from "../_sections/ask";
+import { useAsk } from "../../_ui/ask";
 import { Facts, Initials, Passed } from "../_sections/parts";
 import { MonthPicker } from "../_sections/month";
 import { useQueue } from "../_sections/use-queue";

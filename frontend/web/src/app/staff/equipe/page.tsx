@@ -19,7 +19,7 @@ import { Empty } from "../../_ui/parts";
 import { countryName, CountryMultiSelect } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 import { Toast } from "../../toast";
-import { useAsk } from "../_sections/ask";
+import { useAsk } from "../../_ui/ask";
 import { Initials } from "../_sections/parts";
 import { useQueue } from "../_sections/use-queue";
 import { useMember } from "../_sections/use-staff";

@@ -10,53 +10,53 @@ import {
   LiveProduct,
   LiveSaleRow,
   liveApi,
+  sellerMarketApi,
 } from "@/lib/api";
-import { day, dayTime } from "@/lib/format";
+import { capital, count, day, nearDayTime, plural } from "@/lib/format";
+import { PickProducts } from "../boutique/lives";
 import { CountryMultiSelect } from "../country-select";
 import { LoadingCard } from "../loading-card";
+import { Icon } from "../_shell/icons";
 import { useRequireUser } from "../_shell/session";
+import { Modal } from "../_ui/modal";
+import { PageHead } from "../_ui/page-head";
+import { Empty, Row } from "../_ui/parts";
 import { isUnavailable, UNAVAILABLE } from "./unavailable";
-
+import styles from "./live.module.css";
 
 // "datetime-local" value for a time from now, in the browser's time zone.
 function local(hoursFromNow: number) {
   const d = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
-  d.setMinutes(0, 0, 0);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
 }
 
-/** One line on who sells the offer and when. */
-function sellers(s: LiveSaleRow) {
-  if (s.mode === "SELF") {
-    const own = s.sessions[0];
-    return `Ton live @${own?.tiktokUsername ?? "?"} · ${dayTime(s.startsAt)}`;
-  }
-  if (s.mode === "BOOKING") {
-    const booked = s.sessions[0];
-    return `Live réservé avec @${booked?.tiktokUsername ?? "?"} · ${dayTime(s.startsAt)}`;
-  }
-  const taken = s.sessions.filter((x) =>
-    ["INVITED", "ACCEPTED", "RUNNING", "ENDED"].includes(x.status),
-  );
-  const running = s.sessions.filter((x) => x.status === "RUNNING").length;
-  return [
-    `${day(s.startsAt)} → ${s.endsAt ? day(s.endsAt) : "?"}`,
-    `${taken.length}/${s.slots} créateur${s.slots > 1 ? "s" : ""}`,
-    running ? `${running} en direct` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
+const TAKEN = ["INVITED", "ACCEPTED", "RUNNING", "ENDED"];
 
-// Seller's side of "Vente en live TikTok": the catalogue and the offers.
+const isRunning = (s: LiveSaleRow) =>
+  s.sessions.some((x) => x.status === "RUNNING");
+
+/** When it is sold: a period, or the hour of one live. */
+const when = (s: LiveSaleRow) =>
+  s.mode === "CREATORS"
+    ? `${day(s.startsAt)} au ${s.endsAt ? day(s.endsAt) : "?"}`
+    : capital(nearDayTime(s.startsAt));
+
+const creators = (s: LiveSaleRow) =>
+  s.mode === "CREATORS"
+    ? `${s.sessions.filter((x) => TAKEN.includes(x.status)).length} sur ${s.slots}`
+    : s.mode === "SELF"
+      ? "Toi"
+      : `@${s.sessions[0]?.tiktokUsername ?? "?"}`;
+
+// Seller's side of the live sales: the two weeks to come and every live.
 export default function LivePage() {
   const user = useRequireUser();
-  const [products, setProducts] = useState<LiveProduct[] | null>(null);
+  const [products, setProducts] = useState<LiveProduct[]>([]);
   const [sales, setSales] = useState<LiveSaleRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const reload = useCallback(
     () =>
@@ -76,115 +76,247 @@ export default function LivePage() {
     if (user) reload();
   }, [user, reload]);
 
-  async function act(action: () => Promise<unknown>) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      await reload();
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!user) return <LoadingCard />;
-  if (off) {
+  if (off || !user.profiles.some((p) => p.type === "ADVERTISER")) {
     return (
-      <div className="card">
-        <h1>Ventes en live</h1>
-        <p>{UNAVAILABLE}</p>
-        <Link className="button secondary" href="/dashboard">
-          Tableau de bord
-        </Link>
-      </div>
-    );
-  }
-  if (!user.profiles.some((p) => p.type === "ADVERTISER")) {
-    return (
-      <div className="card">
-        <h1>Ventes en live</h1>
-        <p>Active le profil Annonceur pour vendre en live sur TikTok.</p>
-        <Link className="button" href="/dashboard">
-          Activer le profil
-        </Link>
+      <div className="page">
+        <PageHead title="Ventes en live" />
+        <Empty
+          icon="live"
+          title={off ? UNAVAILABLE : "Vendre demande le profil Annonceur"}
+        >
+          <Link className="button small" href="/dashboard">
+            {off ? "Retour à l’accueil" : "Activer le profil"}
+          </Link>
+        </Empty>
       </div>
     );
   }
 
   return (
-    <>
-      <div className="card wide">
-        <h1>Ventes en live</h1>
-        <p className="hint">
-          Des créateurs TikTok vendent tes produits dans leurs lives. Viewzo lit
-          les commentaires, repère les acheteurs et leur dit de t’écrire sur
-          WhatsApp avec leur code. Tu livres et tu encaisses toi-même.
+    <div className="page">
+      <PageHead
+        title="Ventes en live"
+        hint="Des créateurs vendent tes produits pendant leurs lives TikTok"
+      >
+        <button className="coral" onClick={() => setCreating(true)}>
+          <Icon name="plus" size={18} />
+          Annoncer un live
+        </button>
+      </PageHead>
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
         </p>
-        {error && <p className="error">{error}</p>}
-        <NewLive
-          products={products ?? []}
-          country={user.country}
-          busy={busy}
-          act={act}
-        />
-        {sales === null && !error && <div className="skeleton" />}
-        {sales?.length === 0 && <p>Aucune offre pour l’instant.</p>}
-        <div className="stagger" style={{ display: "grid", gap: 12 }}>
-          {sales?.map((s) => (
-            <article key={s.id} className="campaign">
-              <header>
-                <strong>{s.title}</strong>
-                <span className={`pill ${LIVE_STATUS_TONES[s.status]}`}>
-                  {LIVE_STATUS_LABELS[s.status]}
-                </span>
-              </header>
-              <p>
-                {sellers(s)}
-                {s.demo ? " · démo" : ""} · {s._count.leads} intéressé
-                {s._count.leads > 1 ? "s" : ""}
-              </p>
-              {s.mode === "CREATORS" && (
-                <p className="hint">
-                  Budget {formatFcfa(s.budget)}
-                  {s.spent > 0 ? ` · ${formatFcfa(s.spent)} payés` : ""}
-                  {s.refunded > 0
-                    ? ` · ${formatFcfa(s.refunded)} remboursés`
-                    : ""}
-                </p>
-              )}
-              {s.statusReason && <p className="error">{s.statusReason}</p>}
-              <Link className="button secondary" href={`/live/${s.id}`}>
-                {s.status === "PENDING_PAYMENT"
-                  ? "Payer l’offre"
-                  : s.sessions.some((x) => x.status === "RUNNING")
-                    ? "Suivre le live"
-                    : "Ouvrir"}
-              </Link>
-            </article>
-          ))}
-        </div>
+      )}
+      {sales === null && !error && <div className="skeleton" />}
+      {sales?.length === 0 && (
+        <Empty icon="live" title="Aucun live pour l’instant">
+          <p>
+            Viewzo lit les commentaires, repère les acheteurs et les envoie sur
+            ton WhatsApp avec leur code. Tu livres et tu encaisses toi-même.
+          </p>
+        </Empty>
+      )}
+      {!!sales?.length && (
+        <>
+          <TwoWeeks sales={sales} />
+          <SalesTable sales={sales} />
+        </>
+      )}
+      <div className="panel">
+        <ul className="list">
+          <Row
+            icon="shop"
+            title="Tes produits se gèrent dans « Ma boutique »"
+            detail="Un seul catalogue, un seul stock."
+          >
+            <Link
+              className="button secondary small"
+              href="/boutique?tab=produits"
+            >
+              Ouvrir mes produits
+            </Link>
+          </Row>
+        </ul>
       </div>
-      <Catalogue products={products} busy={busy} act={act} />
-    </>
+      {creating && (
+        <Modal title="Annoncer un live" onClose={() => setCreating(false)}>
+          <NewLive
+            products={products.filter((p) => p.active)}
+            country={user.country}
+            onDone={() => {
+              setCreating(false);
+              void reload();
+            }}
+          />
+        </Modal>
+      )}
+    </div>
   );
 }
 
-interface Act {
-  busy: boolean;
-  act: (action: () => Promise<unknown>) => Promise<boolean>;
+const DAYS = 14;
+const LETTERS = ["D", "L", "M", "M", "J", "V", "S"];
+
+/** The days to come, with a bar for each live that is not over. */
+function TwoWeeks({ sales }: { sales: LiveSaleRow[] }) {
+  const [start] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  });
+  const at = (i: number) =>
+    new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+  // The column of a time: before 0 it already started.
+  const column = (iso: string) => {
+    const d = new Date(iso);
+    const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    return Math.round((midnight.getTime() - start.getTime()) / 86_400_000);
+  };
+  const hours = sales
+    .flatMap((s) => s.sessions)
+    .filter((x) => x.scheduledAt && ["ACCEPTED", "RUNNING"].includes(x.status))
+    .map((x) => column(x.scheduledAt!));
+  const bars = sales
+    .filter((s) =>
+      ["PENDING_PAYMENT", "PENDING_REVIEW", "ACTIVE"].includes(s.status),
+    )
+    .map((s) => ({
+      s,
+      from: column(s.startsAt),
+      to: column(s.endsAt ?? s.startsAt),
+    }))
+    .filter((b) => b.to >= 0 && b.from < DAYS)
+    .sort((a, b) => a.from - b.from);
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Les deux semaines à venir</h2>
+        <span className="muted">
+          {day(at(0))} au {day(at(DAYS - 1))}
+        </span>
+      </div>
+      <div className={styles.weeks}>
+        {Array.from({ length: DAYS }, (_, i) => {
+          const lives = hours.filter((h) => h === i).length;
+          return (
+            <div key={i} className={i === 0 ? styles.today : undefined}>
+              <small>{LETTERS[at(i).getDay()]}</small>
+              <b>{at(i).getDate()}</b>
+              {lives > 0 && <em>{plural(lives, "live")}</em>}
+            </div>
+          );
+        })}
+        {bars.map(({ s, from, to }, n) => (
+          <Link
+            key={s.id}
+            href={`/live/${s.id}`}
+            className={styles[`tone${n % 4}`]}
+            style={{
+              gridColumn: `${Math.max(0, from) + 1} / ${Math.min(DAYS, to + 1) + 1}`,
+            }}
+            title={`${s.title}, ${when(s)}`}
+          >
+            {s.title}
+          </Link>
+        ))}
+      </div>
+      {bars.length === 0 && (
+        <p className="muted">Rien de prévu : annonce ton prochain live.</p>
+      )}
+    </section>
+  );
+}
+
+function SalesTable({ sales }: { sales: LiveSaleRow[] }) {
+  return (
+    <div className="panel table-panel">
+      <div className="table-scroll">
+        <table className="lines">
+          <thead>
+            <tr>
+              <th scope="col">Live</th>
+              <th scope="col">État</th>
+              <th scope="col">Créateurs</th>
+              <th scope="col">Budget</th>
+              <th scope="col">Intéressés</th>
+              <th scope="col">
+                <span className="sr-only">Action</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {sales.map((s) => {
+              const waits =
+                s.mode === "BOOKING" && s.sessions[0]?.status === "INVITED";
+              const main = isRunning(s) || s.status === "PENDING_PAYMENT";
+              return (
+                <tr key={s.id}>
+                  <th scope="row">
+                    {s.title}
+                    <small className="under">
+                      {when(s)}
+                      {s.demo ? " · essai" : ""}
+                    </small>
+                    {s.statusReason && (
+                      <small className="under error">{s.statusReason}</small>
+                    )}
+                  </th>
+                  <td data-label="État">
+                    <span
+                      className={`pill ${isRunning(s) ? "refused" : waits ? "pending" : LIVE_STATUS_TONES[s.status]}`}
+                    >
+                      {isRunning(s)
+                        ? "En direct"
+                        : waits
+                          ? "Attend sa réponse"
+                          : LIVE_STATUS_LABELS[s.status]}
+                    </span>
+                  </td>
+                  <td data-label="Créateurs">{creators(s)}</td>
+                  <td data-label="Budget">
+                    {s.mode === "SELF" ? (
+                      "Aucun"
+                    ) : (
+                      <>
+                        {s.spent > 0 && <b>{count(s.spent)} sur </b>}
+                        {formatFcfa(s.budget)}
+                      </>
+                    )}
+                  </td>
+                  <td data-label="Intéressés">{count(s._count.leads)}</td>
+                  <td className="end">
+                    <Link
+                      className={`button small${main ? "" : " secondary"}`}
+                      href={`/live/${s.id}`}
+                    >
+                      {s.status === "PENDING_PAYMENT"
+                        ? "Payer"
+                        : isRunning(s)
+                          ? "Suivre"
+                          : "Voir"}
+                    </Link>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function NewLive({
   products,
   country,
-  busy,
-  act,
-}: Act & { products: LiveProduct[]; country: string }) {
-  const [open, setOpen] = useState(false);
+  onDone,
+}: {
+  products: LiveProduct[];
+  country: string;
+  onDone: () => void;
+}) {
   const [mode, setMode] = useState<LiveMode>("CREATORS");
   const [title, setTitle] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
@@ -196,12 +328,27 @@ function NewLive({
   const [username, setUsername] = useState("");
   const [demo, setDemo] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
-  const active = products.filter((p) => p.active);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const perPlace =
     Number(slots) > 0 ? Math.floor(Number(budget) / Number(slots)) : 0;
 
+  // The shop already knows its WhatsApp and its TikTok account.
+  useEffect(() => {
+    sellerMarketApi.shop().then(
+      ({ shop }) => {
+        if (!shop) return;
+        setWhatsapp((v) => v || shop.whatsapp);
+        setUsername((v) => v || (shop.tiktok ?? ""));
+      },
+      () => {},
+    );
+  }, []);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
+    setBusy(true);
+    setError(null);
     const base = {
       title,
       mode,
@@ -210,8 +357,8 @@ function NewLive({
       demo,
       productIds: chosen,
     };
-    const ok = await act(() =>
-      liveApi.create(
+    try {
+      await liveApi.create(
         mode === "SELF"
           ? { ...base, tiktokUsername: username }
           : {
@@ -221,71 +368,58 @@ function NewLive({
               budget: Number(budget),
               countries,
             },
-      ),
-    );
-    if (ok) {
-      setOpen(false);
-      setTitle("");
-      setChosen([]);
+      );
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
     }
   }
 
-  if (!open) {
-    return (
-      <button className="coral" onClick={() => setOpen(true)}>
-        Annoncer un live
-      </button>
-    );
-  }
+  const number = (value: string, set: (v: string) => void) => ({
+    inputMode: "numeric" as const,
+    value,
+    required: true,
+    onChange: (e: { target: { value: string } }) =>
+      set(e.target.value.replace(/\D/g, "").slice(0, 9)),
+  });
   return (
-    <form className="summary" onSubmit={submit}>
-      <div className="chips" role="radiogroup" aria-label="Qui fait le live">
-        <button
-          type="button"
-          className={`chip${mode === "CREATORS" ? " selected" : ""}`}
-          aria-pressed={mode === "CREATORS"}
-          onClick={() => setMode("CREATORS")}
-        >
-          Des créateurs vendent pour moi
-        </button>
-        <button
-          type="button"
-          className={`chip${mode === "SELF" ? " selected" : ""}`}
-          aria-pressed={mode === "SELF"}
-          onClick={() => setMode("SELF")}
-        >
-          Je fais mon propre live
-        </button>
+    <form className="stack" onSubmit={submit}>
+      <div className="choices two" role="group" aria-label="Qui fait le live">
+        {(
+          [
+            ["CREATORS", "Des créateurs", "Ils vendent pour toi"],
+            ["SELF", "Moi", "Sur ton compte TikTok"],
+          ] as const
+        ).map(([key, label, detail]) => (
+          <button
+            key={key}
+            type="button"
+            className="choice"
+            aria-pressed={mode === key}
+            onClick={() => setMode(key)}
+          >
+            <span>
+              <strong>{label}</strong>
+              <small>{detail}</small>
+            </span>
+          </button>
+        ))}
       </div>
       <label>
         Titre
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Vente pagnes du samedi"
+          placeholder="Vente de pagnes du samedi"
           minLength={3}
           maxLength={80}
           required
         />
       </label>
-      <label>
-        Ton numéro WhatsApp
-        <input
-          type="tel"
-          value={whatsapp}
-          onChange={(e) => setWhatsapp(e.target.value)}
-          placeholder="+228 90 00 00 00"
-          pattern="\+?[\d\s.\-]{8,20}"
-          required
-        />
-        <small className="hint">
-          Les acheteurs t’écrivent ici avec leur code. Tu livres et tu encaisses
-          toi-même.
-        </small>
-      </label>
       {mode === "CREATORS" ? (
         <>
-          <div className="row">
+          <div className="fields two">
             <label>
               Du
               <input
@@ -308,31 +442,20 @@ function NewLive({
           <p className="hint">
             Chaque créateur choisit son heure dans cette période.
           </p>
-          <div className="row">
+          <div className="fields two">
             <label>
               Nombre de créateurs
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={50}
-                value={slots}
-                onChange={(e) => setSlots(e.target.value)}
-                required
-              />
+              <input {...number(slots, setSlots)} />
             </label>
             <label>
               Budget (FCFA)
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1000}
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                required
-              />
+              <input {...number(budget, setBudget)} />
             </label>
           </div>
+          <p className="note">
+            Au plus {formatFcfa(perPlace)} par créateur, selon ses spectateurs.
+            Ce qui n’est pas dépensé revient sur ton solde.
+          </p>
           <label>
             Pays des créateurs
             <CountryMultiSelect
@@ -341,193 +464,68 @@ function NewLive({
               required
             />
           </label>
-          <p className="hint">
-            Le budget est mis en séquestre. Chaque créateur est payé selon le
-            nombre de spectateurs au plus fort de son live, au plus{" "}
-            {formatFcfa(perPlace)}. Ce qui n’est pas dépensé revient sur ton
-            solde.
-          </p>
         </>
       ) : (
         <>
-          <label>
-            Ton compte TikTok
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="@maboutique"
-              pattern="@?[A-Za-z0-9._]{2,24}"
-              required
-            />
-          </label>
-          <label>
-            Date et heure
-            <input
-              type="datetime-local"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              required
-            />
-          </label>
+          <div className="fields two">
+            <label>
+              Date et heure
+              <input
+                type="datetime-local"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Ton compte TikTok
+              <input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="@maboutique"
+                pattern="@?[A-Za-z0-9._]{2,24}"
+                required
+              />
+            </label>
+          </div>
           <p className="hint">
-            Viewzo lit les commentaires de ton live pour un forfait, pris sur
-            ton solde au début du live.
+            Viewzo lit les commentaires pour un forfait, pris sur ton solde au
+            début du live.
           </p>
         </>
       )}
-      {active.length > 0 && (
-        <fieldset>
-          <legend>Produits du live (aucun coché : tout le catalogue)</legend>
-          <div className="chips">
-            {active.map((p) => (
-              <button
-                type="button"
-                key={p.id}
-                className={`chip${chosen.includes(p.id) ? " selected" : ""}`}
-                aria-pressed={chosen.includes(p.id)}
-                onClick={() =>
-                  setChosen((c) =>
-                    c.includes(p.id)
-                      ? c.filter((x) => x !== p.id)
-                      : [...c, p.id],
-                  )
-                }
-              >
-                {p.name}
-                <small>{formatFcfa(p.price)}</small>
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      )}
+      <label>
+        WhatsApp où les acheteurs t’écrivent
+        <input
+          type="tel"
+          value={whatsapp}
+          onChange={(e) => setWhatsapp(e.target.value)}
+          placeholder="+228 90 00 00 00"
+          pattern="\+?[\d\s.\-]{8,20}"
+          required
+        />
+      </label>
+      <PickProducts products={products} chosen={chosen} onChange={setChosen} />
       <label className="check">
         <input
           type="checkbox"
           checked={demo}
           onChange={(e) => setDemo(e.target.checked)}
         />
-        Live de démonstration (commentaires d’exemple, rien n’est payé)
+        <span>Pour essayer : commentaires d’exemple, rien n’est payé</span>
       </label>
-      <div className="actions">
-        <button disabled={busy}>
-          {mode === "CREATORS" ? "Créer l’offre" : "Planifier mon live"}
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => setOpen(false)}
-        >
-          Annuler
-        </button>
-      </div>
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      <button disabled={busy}>
+        {busy
+          ? "Enregistrement…"
+          : mode === "CREATORS"
+            ? "Créer l’offre"
+            : "Annoncer mon live"}
+      </button>
     </form>
-  );
-}
-
-function Catalogue({
-  products,
-  busy,
-  act,
-}: Act & { products: LiveProduct[] | null }) {
-  const [name, setName] = useState("");
-  const [price, setPrice] = useState("");
-  const [stock, setStock] = useState("");
-
-  async function add(e: FormEvent) {
-    e.preventDefault();
-    const ok = await act(() =>
-      liveApi.addProduct({
-        name,
-        price: Number(price),
-        stock: stock === "" ? null : Number(stock),
-      }),
-    );
-    if (ok) {
-      setName("");
-      setPrice("");
-      setStock("");
-    }
-  }
-
-  return (
-    <div className="card wide">
-      <h2>Mon catalogue</h2>
-      <p className="hint">
-        Les acheteurs citent ces produits dans les commentaires ; le stock
-        baisse à chaque panier.
-      </p>
-      <form className="row" onSubmit={add}>
-        <label>
-          Produit
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Pagne wax 6 yards"
-            minLength={2}
-            maxLength={120}
-            required
-          />
-        </label>
-        <label>
-          Prix (FCFA)
-          <input
-            type="number"
-            inputMode="numeric"
-            min={0}
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-            required
-          />
-        </label>
-        <label>
-          Stock (vide : illimité)
-          <input
-            type="number"
-            inputMode="numeric"
-            min={0}
-            value={stock}
-            onChange={(e) => setStock(e.target.value)}
-          />
-        </label>
-        <button disabled={busy}>Ajouter</button>
-      </form>
-      {products === null && <div className="skeleton" />}
-      {products?.length === 0 && <p>Aucun produit pour l’instant.</p>}
-      {products?.map((p) => (
-        <div className="line" key={p.id}>
-          <span>
-            {p.name}
-            {!p.active && <span className="pill neutral">Masqué</span>}
-            <br />
-            <small>
-              {formatFcfa(p.price)} ·{" "}
-              {p.stock == null ? "stock illimité" : `${p.stock} en stock`}
-            </small>
-          </span>
-          <span className="actions">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                act(() => liveApi.updateProduct(p.id, { active: !p.active }))
-              }
-            >
-              {p.active ? "Masquer" : "Afficher"}
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                if (window.confirm(`Supprimer « ${p.name} » ?`)) {
-                  act(() => liveApi.deleteProduct(p.id));
-                }
-              }}
-            >
-              Supprimer
-            </button>
-          </span>
-        </div>
-      ))}
-    </div>
   );
 }

@@ -2080,15 +2080,6 @@ export const LEAD_STATUS_LABELS: Record<LiveLeadStatus, string> = {
   CANCELLED: "Annulé",
 };
 
-export const INTENT_LABELS: Record<LiveIntent, string> = {
-  achat: "Achat",
-  question_prix: "Prix",
-  question_produit: "Question",
-  question_livraison: "Livraison",
-  annulation: "Annulation",
-  autre: "Autre",
-};
-
 export interface LiveProduct {
   id: string;
   name: string;
@@ -2171,6 +2162,8 @@ export interface LiveLead {
   intent: LiveIntent;
   items: LiveLeadItem[];
   total: number | null;
+  // Their last words in the live.
+  comment: string | null;
   // Ends by sending the buyer to the shop's WhatsApp with their code.
   reply: string | null;
   whatsappLink: string | null;
@@ -2203,6 +2196,7 @@ export interface LiveStats {
 
 export type LiveBoardProduct = Omit<LiveProduct, "active"> & {
   left: number | null;
+  imageUrl: string | null;
 };
 
 export interface LiveBoard {
@@ -2235,21 +2229,19 @@ export interface LiveCandidate {
   country: string;
   tiktokUsername: string;
   followers: number;
+  exampleLinks: string[];
 }
 
 export type LiveSaleRow = LiveSale & {
-  sessions: Pick<LiveSession, "status" | "tiktokUsername" | "scheduledAt">[];
+  sessions: Pick<
+    LiveSession,
+    "id" | "status" | "tiktokUsername" | "scheduledAt" | "startedAt"
+  >[];
   _count: { leads: number };
 };
 
 export const liveApi = {
   products: () => call<LiveProduct[]>("/me/live/products"),
-  addProduct: (input: Omit<LiveProduct, "id" | "active">) =>
-    call<LiveProduct>("/me/live/products", post(input)),
-  updateProduct: (id: string, input: Partial<Omit<LiveProduct, "id">>) =>
-    call<LiveProduct>(`/me/live/products/${id}`, patch(input)),
-  deleteProduct: (id: string) =>
-    call<void>(`/me/live/products/${id}`, { method: "DELETE" }),
   sales: () => call<LiveSaleRow[]>("/me/live/sales"),
   create: (input: LiveInput) =>
     call<{ id: string; status: LiveSaleStatus }>("/me/live/sales", post(input)),
@@ -2297,7 +2289,7 @@ export interface LiveOfferForCreator {
   // What the creator earns per 100 viewers at the peak, and at most.
   ratePer100: number;
   maxEarning: number;
-  products: { name: string; price: number }[];
+  products: { name: string; price: number; imageUrl: string | null }[];
   placesLeft?: number;
 }
 
@@ -2356,6 +2348,7 @@ export interface BookableCreator {
   tiktokUsername: string;
   followers: number;
   specialties: string[];
+  exampleLinks: string[];
   livesDone: number;
   hourlyRate: number;
   windows: BookingWindow[];
@@ -2561,6 +2554,9 @@ export interface MarketLiveBadge {
   sessionId: string;
   status: "LIVE" | "SCHEDULED";
   at: string;
+  title: string;
+  // The creator who sells, when it is not the shop itself.
+  with: string | null;
   tiktokUrl: string;
 }
 
@@ -2581,7 +2577,23 @@ export interface MarketLiveCard {
   products: MarketProduct[];
 }
 
+/** What a shop writes to its buyers. */
+export interface ShopTerms {
+  hours: string | null;
+  deliveryInfo: string | null;
+  deliveryDelay: string | null;
+  exchangePolicy: string | null;
+}
+
+export interface MarketStats {
+  shops: number;
+  products: number;
+  verifiedShops: number;
+  cities: string[];
+}
+
 export interface MarketProductPage extends MarketProduct {
+  terms: ShopTerms;
   live: MarketLiveBadge | null;
   // The shop delivers in Lomé with Zedeka.
   zedeka: boolean;
@@ -2608,6 +2620,7 @@ export interface MarketShopPage extends MarketShopCard {
   live: MarketLiveBadge | null;
   description: string | null;
   address: string | null;
+  terms: ShopTerms;
   zedeka: boolean;
   whatsappUrl: string;
   products: MarketProduct[];
@@ -2642,7 +2655,7 @@ export interface MarketOrder {
   whatsappUrl: string;
 }
 
-export interface OwnShop {
+export interface OwnShop extends ShopTerms {
   id: string;
   slug: string;
   name: string;
@@ -2674,7 +2687,7 @@ export interface OwnShopStats {
   views: number;
 }
 
-export interface ShopInput {
+export interface ShopInput extends Partial<ShopTerms> {
   name: string;
   slug?: string;
   tagline?: string | null;
@@ -2756,8 +2769,17 @@ export interface DeliveryInput {
   longitude: number;
 }
 
+export type OrderState =
+  | "TO_CONFIRM"
+  | "DELIVERING"
+  | "WHATSAPP"
+  | "DELIVERED"
+  | "CANCELLED";
+
 export interface MarketInquiry {
   id: string;
+  state: OrderState;
+  imageUrl: string | null;
   code: string;
   productId: string | null;
   name: string;
@@ -2770,6 +2792,10 @@ export interface MarketInquiry {
   deliveryAddress: string | null;
   deliveryLatitude: number | null;
   deliveryLongitude: number | null;
+  handedOverAt: string | null;
+  cancelledAt: string | null;
+  // The live it came from.
+  sessionId: string | null;
   delivery: MarketDelivery | null;
 }
 
@@ -2782,6 +2808,8 @@ export interface TrackedOrder {
   address: string | null;
   shop: { name: string; slug: string; whatsapp: string };
   createdAt: string;
+  handedOverAt: string | null;
+  cancelledAt: string | null;
   delivery: MarketDelivery | null;
 }
 
@@ -2804,10 +2832,7 @@ const query = (q: object) => {
 
 export const marketApi = {
   categories: () => call<MarketCategory[]>("/market/categories"),
-  stats: () =>
-    call<{ shops: number; products: number; verifiedShops: number }>(
-      "/market/stats",
-    ),
+  stats: () => call<MarketStats>("/market/stats"),
   products: (q: MarketQuery = {}) =>
     call<Paged<MarketProduct>>(`/market/products${query(q)}`),
   product: (id: string) => call<MarketProductPage>(`/market/products/${id}`),
@@ -2865,6 +2890,8 @@ export const sellerMarketApi = {
   remove: (id: string) =>
     call<void>(`/me/market/products/${id}`, { method: "DELETE" }),
   orders: () => call<MarketInquiry[]>("/me/market/orders"),
+  setOrder: (orderId: string, state: "DELIVERED" | "CANCELLED" | "OPEN") =>
+    call<MarketInquiry>(`/me/market/orders/${orderId}`, patch({ state })),
   sendDelivery: (orderId: string) =>
     call<MarketDelivery>(`/me/market/orders/${orderId}/delivery`, post({})),
   cancelDelivery: (orderId: string) =>

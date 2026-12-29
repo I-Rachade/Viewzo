@@ -11,20 +11,18 @@ import {
   SESSION_STATUS_LABELS,
   SESSION_STATUS_TONES,
 } from "@/lib/api";
-import { count } from "@/lib/format";
-import { LoadingCard } from "../../loading-card";
-import { useRequireUser } from "../../_shell/session";
-import {
-  Comments,
-  DATE,
-  LeadCard,
-  POLL_MS,
-  Products,
-  Stats,
-} from "../../live/board-parts";
+import { capital, count, dayTime, nearDayTime, plural } from "@/lib/format";
+import { DirectMode, itemName, POLL_MS, ProductList } from "../../live/parts";
 import { isUnavailable, UNAVAILABLE } from "../../live/unavailable";
+import { LoadingCard } from "../../loading-card";
+import { Icon } from "../../_shell/icons";
+import { useRequireUser } from "../../_shell/session";
+import { useAsk } from "../../_ui/ask";
+import { PageHead } from "../../_ui/page-head";
+import { Empty, Kpi, Row } from "../../_ui/parts";
+import { Prepare } from "../prepare";
 
-// A creator's own live: start it, read out the answers, end it.
+// A creator's own live: get ready, answer one buyer at a time, then the result.
 export default function CreatorLiveScreen() {
   const { id } = useParams<{ id: string }>();
   const user = useRequireUser();
@@ -32,6 +30,7 @@ export default function CreatorLiveScreen() {
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { ask, dialog } = useAsk();
   // When the board was last read, to know if the live may start yet.
   const [readAt, setReadAt] = useState(0);
 
@@ -55,14 +54,15 @@ export default function CreatorLiveScreen() {
   }, [user, reload]);
 
   const running = board?.session.status === "RUNNING";
+  const waiting = board?.session.status === "ACCEPTED";
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(reload, POLL_MS);
+    if (!running && !waiting) return;
+    // Before the live, only to open the button when the hour comes.
+    const timer = setInterval(reload, running ? POLL_MS : 60_000);
     return () => clearInterval(timer);
-  }, [running, reload]);
+  }, [running, waiting, reload]);
 
-  async function act(action: () => Promise<unknown>, ask?: string) {
-    if (ask && !window.confirm(ask)) return;
+  async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
@@ -75,125 +75,191 @@ export default function CreatorLiveScreen() {
     }
   }
 
-  if (off) {
-    return (
-      <div className="card">
-        <h1>Lives de vente</h1>
-        <p>{UNAVAILABLE}</p>
-      </div>
-    );
-  }
-  if (!user || (!board && !error)) return <LoadingCard />;
+  if (!user || (!board && !error && !off)) return <LoadingCard />;
   if (!board) {
     return (
-      <div className="card">
-        <p className="error">{error}</p>
-        <Link className="button secondary" href="/lives">
-          Mes lives
-        </Link>
+      <div className="page">
+        <PageHead title="Lives de vente" />
+        <Empty icon="live" title={off ? UNAVAILABLE : (error ?? "")}>
+          <Link className="button small" href="/lives">
+            Mes lives
+          </Link>
+        </Empty>
       </div>
     );
   }
 
-  const { live, session } = board;
-  const detached = running && !board.running;
-  const opensAt = new Date(new Date(live.startsAt).getTime() - 30 * 60_000);
-
-  return (
+  const { live, session, stats } = board;
+  const note = (
     <>
-      <div className="card wide">
-        <Link href="/lives" className="hint">
-          ← Mes lives
-        </Link>
-        <h1>{live.title}</h1>
-        <p>
-          <span className={`pill ${SESSION_STATUS_TONES[session.status]}`}>
-            {SESSION_STATUS_LABELS[session.status]}
-          </span>{" "}
-          @{session.tiktokUsername}
-          {live.shop ? ` · pour ${live.shop}` : ""}
-          {session.scheduledAt && session.status === "ACCEPTED"
-            ? ` · prévu ${DATE.format(new Date(session.scheduledAt))}`
-            : ""}
-          {running && session.viewers != null
-            ? ` · ${session.viewers} spectateurs (max ${session.peakViewers})`
-            : ""}
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
         </p>
-        <p className="hint">
-          Lance ton live sur TikTok, puis appuie sur « Commencer ». Viewzo lit
-          les commentaires et te propose la réponse à donner à chaque acheteur,
-          avec le code à envoyer à la boutique sur WhatsApp.
+      )}
+      {session.sourceMessage && session.status !== "ENDED" && (
+        <p
+          className={`note ${session.sourceState === "error" ? "refused" : "pending"}`}
+        >
+          {session.sourceMessage}
         </p>
-        {session.sourceMessage && session.status !== "ENDED" && (
-          <p className={session.sourceState === "error" ? "error" : "hint"}>
-            {session.sourceMessage}
-          </p>
-        )}
-        {session.status === "ENDED" && (
-          <p>
-            {count(session.peakViewers)} spectateurs au plus
-            fort · {PAYOUT_LABELS[session.payout]}
-            {session.earned > 0 ? ` · ${formatFcfa(session.earned)}` : ""}
-            {session.payoutReason ? ` · ${session.payoutReason}` : ""}
-          </p>
-        )}
-        {error && <p className="error">{error}</p>}
-        <div className="actions">
-          {session.status === "ACCEPTED" &&
-            (readAt < opensAt.getTime() ? (
-              <p className="hint">
-                Tu pourras commencer à partir du {DATE.format(opensAt)}.
-              </p>
-            ) : (
-              <button
-                className="coral"
-                disabled={busy}
-                onClick={() => act(() => creatorLiveApi.start(session.id))}
-              >
-                Commencer
+      )}
+    </>
+  );
+
+  if (running) {
+    const stop = async () => {
+      const yes = await ask({
+        title: "Terminer ton live ?",
+        text: "Ton gain est calculé maintenant.",
+        action: "Terminer",
+      });
+      if (yes !== null) await act(() => creatorLiveApi.stop(session.id));
+    };
+    return (
+      <>
+        <DirectMode
+          title={live.title}
+          session={session}
+          leads={board.leads}
+          products={board.products}
+          stats={stats}
+          note={note}
+          actions={
+            <>
+              {!board.running && (
+                <button
+                  className="coral"
+                  disabled={busy}
+                  onClick={() => act(() => creatorLiveApi.start(session.id))}
+                >
+                  Reprendre la lecture
+                </button>
+              )}
+              <button className="secondary" disabled={busy} onClick={stop}>
+                Terminer
               </button>
-            ))}
-          {detached && (
+            </>
+          }
+        />
+        {dialog}
+      </>
+    );
+  }
+
+  const starts = session.scheduledAt ?? live.startsAt;
+  const opensAt = new Date(new Date(live.startsAt).getTime() - 30 * 60_000);
+  const early = readAt < opensAt.getTime();
+  return (
+    <div className="page">
+      <Link href="/lives" className="back-link">
+        <Icon name="back" size={18} />
+        Lives de vente
+      </Link>
+      <PageHead
+        title={
+          <span className="with-pill">
+            {live.title}
+            <span className={`pill ${SESSION_STATUS_TONES[session.status]}`}>
+              {SESSION_STATUS_LABELS[session.status]}
+            </span>
+          </span>
+        }
+        hint={[
+          live.shop && `Pour ${live.shop}`,
+          `@${session.tiktokUsername}`,
+          session.startedAt
+            ? dayTime(session.startedAt)
+            : capital(nearDayTime(starts)),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      />
+      {note}
+      {waiting && (
+        <div className="split wide-left">
+          <section className="panel stack">
+            <h2>Avant le live</h2>
+            <Prepare session={session.id} products={board.products.length} />
+            <h2>À l’heure dite</h2>
+            <ol className="steps-text">
+              <li>Lance ton live sur TikTok.</li>
+              <li>Reviens ici et appuie sur « Commencer ».</li>
+              <li>
+                Viewzo lit les commentaires et te dit quoi répondre à chaque
+                acheteur.
+              </li>
+            </ol>
             <button
               className="coral"
-              disabled={busy}
+              disabled={busy || early}
               onClick={() => act(() => creatorLiveApi.start(session.id))}
             >
-              Reprendre la lecture
+              Commencer
             </button>
-          )}
-          {running && (
-            <button
-              disabled={busy}
-              onClick={() =>
-                act(
-                  () => creatorLiveApi.stop(session.id),
-                  "Terminer ton live ? Ton gain est calculé maintenant.",
-                )
-              }
-            >
-              Terminer le live
-            </button>
-          )}
+            {early && (
+              <p className="hint">
+                Le bouton s’ouvre {nearDayTime(opensAt)}, 30 minutes avant.
+              </p>
+            )}
+          </section>
+          <ProductList products={board.products} />
         </div>
-        <Stats stats={board.stats} />
-      </div>
-
-      <div className="card wide">
-        <h2>Acheteurs</h2>
-        {board.leads.length === 0 && (
-          <p>
-            {running ? "En attente des premiers acheteurs…" : "Aucun acheteur."}
-          </p>
-        )}
-        <div className="stagger" style={{ display: "grid", gap: 12 }}>
-          {board.leads.map((l) => (
-            <LeadCard key={l.id} lead={l} />
-          ))}
-        </div>
-      </div>
-      <Products products={board.products} />
-      <Comments comments={board.comments} />
-    </>
+      )}
+      {session.startedAt && (
+        <>
+          <div className="kpis">
+            <Kpi
+              dark
+              label="Tu as gagné"
+              value={formatFcfa(session.earned)}
+              hint={session.payoutReason ?? PAYOUT_LABELS[session.payout]}
+            />
+            <Kpi
+              label="Spectateurs au plus fort"
+              value={count(session.peakViewers)}
+            />
+            <Kpi
+              label="Acheteurs"
+              value={count(stats.interested)}
+              hint={`${count(stats.buyers)} avec un panier`}
+            />
+            <Kpi label="Ventes prévues" value={formatFcfa(stats.forecast)} />
+          </div>
+          <div className="split even">
+            <section className="panel">
+              <h2>Acheteurs</h2>
+              {board.leads.length === 0 && (
+                <p className="muted">Personne n’a commandé cette fois.</p>
+              )}
+              <ul className="list">
+                {board.leads.map((l) => (
+                  <Row
+                    key={l.id}
+                    icon="user"
+                    title={l.nickname}
+                    detail={
+                      l.items.length
+                        ? l.items
+                            .map((i) => `${i.quantity} × ${itemName(i)}`)
+                            .join(", ")
+                        : "Sans panier"
+                    }
+                  >
+                    {l.total != null && <strong>{formatFcfa(l.total)}</strong>}
+                  </Row>
+                ))}
+              </ul>
+              {stats.comments > 0 && (
+                <p className="hint">
+                  {plural(stats.comments, "commentaire")} pendant le live.
+                </p>
+              )}
+            </section>
+            <ProductList products={board.products} />
+          </div>
+        </>
+      )}
+    </div>
   );
 }

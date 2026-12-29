@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, ReactNode, useCallback, useState } from "react";
-import { Modal } from "../../_ui/modal";
+import { Modal } from "./modal";
 
 interface Question {
   title: string;

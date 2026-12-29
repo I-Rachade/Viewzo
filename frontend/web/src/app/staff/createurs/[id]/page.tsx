@@ -27,7 +27,7 @@ import { Kpi, Row, Tone } from "../../../_ui/parts";
 import { countryName } from "../../../country-select";
 import { LoadingCard } from "../../../loading-card";
 import { Toast } from "../../../toast";
-import { useAsk } from "../../_sections/ask";
+import { useAsk } from "../../../_ui/ask";
 import { Facts, StaffSearch } from "../../_sections/parts";
 import { useMember } from "../../_sections/use-staff";
 

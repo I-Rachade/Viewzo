@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CONDITION_LABELS,
   formatFcfa,
@@ -10,19 +10,21 @@ import {
   MarketProductPage,
   marketApi,
 } from "@/lib/api";
-import { countryName } from "../../../country-select";
+import { Icon } from "../../../_shell/icons";
+import { CopyBox } from "../../../_ui/copy";
+import { Modal } from "../../../_ui/modal";
 import {
   isOff,
   MarketFrame,
+  Picture,
   ProductCard,
   ReportButton,
   ShareButton,
-  ShopLogo,
   styles,
   Unavailable,
   Verified,
 } from "../../market-parts";
-import { LiveBanner } from "../../live-parts";
+import { LiveBanner, useReminders } from "../../live-parts";
 import {
   DeliveryDraft,
   DeliveryFields,
@@ -44,7 +46,11 @@ export default function ProductPage() {
   const [busy, setBusy] = useState(false);
   const [order, setOrder] = useState<MarketOrder | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  // The buyer tapped "Commander" before choosing: say what is missing.
+  const [asked, setAsked] = useState(false);
   const [deliver, setDeliver] = useState(false);
+  const options = useRef<HTMLDivElement>(null);
+  const reminders = useReminders();
   const [draft, setDraft] = useState<DeliveryDraft>({
     name: "",
     phone: "",
@@ -63,6 +69,8 @@ export default function ProductPage() {
         setShown(0);
         setChoice({});
         setQty(1);
+        setAsked(false);
+        setOrderError(null);
         setDeliver(r.zedeka);
         setDraft(savedDelivery());
       })
@@ -109,16 +117,39 @@ export default function ProductPage() {
   const withDelivery = p.zedeka && deliver;
   const delivery = withDelivery ? deliveryInput(draft) : null;
   const incomplete = typeof delivery === "string" ? delivery : null;
+  const problem =
+    missing.length > 0
+      ? `Choisis d’abord : ${missing.map((v) => v.name.toLowerCase()).join(", ")}.`
+      : incomplete && `${incomplete}.`;
+  const facts = [
+    {
+      label: "Livraison",
+      value:
+        p.terms.deliveryInfo ??
+        (p.zedeka ? "À Lomé avec Zedeka, payée à la réception" : null),
+    },
+    { label: "Délai", value: p.terms.deliveryDelay },
+    { label: "Échange", value: p.terms.exchangePolicy },
+  ].filter((f) => f.value);
 
   async function buy() {
-    if (!p) return;
+    if (!p || busy) return;
+    setAsked(true);
+    if (problem) {
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      options.current?.scrollIntoView({
+        block: "center",
+        behavior: reduced ? "auto" : "smooth",
+      });
+      return;
+    }
     setBusy(true);
     setOrderError(null);
     try {
       const variant = p.variants
         .map((v) => `${v.name} : ${choice[v.name]}`)
         .join(", ");
-      // "Acheter" on a live's card: the order counts for that live.
+      // Coming from a live's page: the order counts for that live.
       const fromLive = new URLSearchParams(window.location.search).get("live");
       const drop = withDelivery ? deliveryInput(draft) : undefined;
       if (typeof drop === "string") return;
@@ -140,26 +171,27 @@ export default function ProductPage() {
     }
   }
 
+  const orderButton = (short: boolean) => (
+    <button className={styles.whatsapp} disabled={busy || out} onClick={buy}>
+      {!out && !busy && <Icon name={withDelivery ? "truck" : "chat"} />}
+      {out
+        ? "Épuisé"
+        : busy
+          ? "Un instant…"
+          : short
+            ? "Commander"
+            : withDelivery
+              ? "Commander avec livraison"
+              : "Commander sur WhatsApp"}
+    </button>
+  );
+
   return (
     <MarketFrame>
-      <nav className={styles.small} aria-label="Fil d’Ariane">
-        <Link href="/marche">Marché</Link>
-        {p.category && (
-          <Link href={`/marche?categorie=${p.category.id}`}>
-            {p.category.emoji} {p.category.name}
-          </Link>
-        )}
-      </nav>
-
       <div className={styles.productPage}>
         <div className={styles.gallery}>
           <div className={styles.main}>
-            {p.images[shown] ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={p.images[shown]} alt={p.name} />
-            ) : (
-              "🛍️"
-            )}
+            <Picture url={p.images[shown]} alt={p.name} />
           </div>
           {p.images.length > 1 && (
             <div className={styles.thumbs}>
@@ -171,8 +203,7 @@ export default function ProductPage() {
                   aria-label={`Photo ${i + 1}`}
                   onClick={() => setShown(i)}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={src} alt="" />
+                  <Picture url={src} />
                 </button>
               ))}
             </div>
@@ -180,47 +211,64 @@ export default function ProductPage() {
         </div>
 
         <div className={styles.buy}>
-          {p.live && <LiveBanner live={p.live} shopName={p.shop.name} />}
-          <h1>{p.name}</h1>
-          <span className={styles.bigPrice}>{formatFcfa(p.price)}</span>
-          <div className={styles.facts}>
-            {p.condition && (
-              <span className="pill neutral">
-                {CONDITION_LABELS[p.condition]}
-              </span>
+          <p className={styles.crumbs}>
+            {p.category && (
+              <>
+                <Link href={`/marche?categorie=${p.category.id}`}>
+                  {p.category.name}
+                </Link>{" "}
+                ·{" "}
+              </>
             )}
-            {out ? (
-              <span className="pill refused">Épuisé</span>
-            ) : p.stock !== null && p.stock <= 10 ? (
-              <span className="pill pending">Plus que {p.stock} en stock</span>
-            ) : null}
-          </div>
-
-          {p.variants.map((v) => (
-            <div key={v.name} className={styles.option}>
-              <span>{v.name}</span>
-              <div className="chips">
-                {v.values.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={`chip${choice[v.name] === value ? " selected" : ""}`}
-                    aria-pressed={choice[v.name] === value}
-                    onClick={() =>
-                      setChoice((c) => ({ ...c, [v.name]: value }))
-                    }
-                  >
-                    {value}
-                  </button>
-                ))}
-              </div>
+            <Link href={`/b/${p.shop.slug}`}>{p.shop.name}</Link>
+            {p.shop.verified && <Verified />}
+          </p>
+          <h1>{p.name}</h1>
+          <strong className={styles.bigPrice}>{formatFcfa(p.price)}</strong>
+          {(p.condition || out || (p.stock !== null && p.stock <= 10)) && (
+            <div className={styles.pills}>
+              {out ? (
+                <span className="pill refused">Épuisé</span>
+              ) : p.stock !== null && p.stock <= 10 ? (
+                <span className="pill pending">Plus que {p.stock}</span>
+              ) : null}
+              {p.condition && (
+                <span className="pill neutral">
+                  {CONDITION_LABELS[p.condition]}
+                </span>
+              )}
             </div>
-          ))}
+          )}
 
-          {!out && (
-            <div className={styles.option}>
-              <span>Quantité</span>
-              <div className={styles.qty}>
+          <div className={styles.options} ref={options}>
+            {p.variants.map((v) => (
+              <div
+                key={v.name}
+                className={styles.option}
+                role="group"
+                aria-label={v.name}
+                data-missing={(asked && !choice[v.name]) || undefined}
+              >
+                <strong>{v.name}</strong>
+                <div>
+                  {v.values.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={choice[v.name] === value}
+                      onClick={() =>
+                        setChoice((c) => ({ ...c, [v.name]: value }))
+                      }
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {!out && (
+              <div className={styles.qty} role="group" aria-label="Quantité">
+                <strong>Quantité</strong>
                 <button
                   type="button"
                   aria-label="Moins"
@@ -239,155 +287,147 @@ export default function ProductPage() {
                   +
                 </button>
               </div>
-            </div>
-          )}
-
-          {p.zedeka && !out && (
-            <div className={styles.option}>
-              <span>Réception</span>
-              <div className="chips">
-                <button
-                  type="button"
-                  className={`chip${deliver ? " selected" : ""}`}
-                  aria-pressed={deliver}
-                  onClick={() => setDeliver(true)}
-                >
-                  Livré par Zedeka à Lomé
-                </button>
-                <button
-                  type="button"
-                  className={`chip${!deliver ? " selected" : ""}`}
-                  aria-pressed={!deliver}
-                  onClick={() => setDeliver(false)}
-                >
-                  Voir avec la boutique
-                </button>
+            )}
+            {p.zedeka && !out && (
+              <div
+                className={styles.option}
+                role="group"
+                aria-label="Comment le recevoir"
+              >
+                <strong>Comment le recevoir</strong>
+                <div>
+                  <button
+                    type="button"
+                    aria-pressed={deliver}
+                    onClick={() => setDeliver(true)}
+                  >
+                    Livré à Lomé
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!deliver}
+                    onClick={() => setDeliver(false)}
+                  >
+                    Voir avec la boutique
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-          {withDelivery && !out && (
-            <DeliveryFields value={draft} onChange={setDraft} />
-          )}
+            )}
+            {withDelivery && !out && (
+              <DeliveryFields value={draft} onChange={setDraft} />
+            )}
+          </div>
 
-          {orderError && <p className="error">{orderError}</p>}
-          <button
-            className={styles.whatsapp}
-            disabled={busy || out || missing.length > 0 || Boolean(incomplete)}
-            onClick={buy}
-          >
-            {out
-              ? "Épuisé"
-              : missing.length
-                ? `Choisis : ${missing.map((v) => v.name.toLowerCase()).join(", ")}`
-                : incomplete
-                  ? incomplete
-                  : busy
-                    ? "Un instant…"
-                    : withDelivery
-                      ? `Commander avec livraison · ${formatFcfa(p.price * qty)}`
-                      : `Commander sur WhatsApp · ${formatFcfa(p.price * qty)}`}
-          </button>
-          <p className="hint">
-            {withDelivery
-              ? "La boutique confirme ta commande, puis un livreur Zedeka te l’apporte. Tu paies le produit et la livraison en espèces au livreur ; le prix de la livraison dépend de la distance et s’affiche dans ton suivi dès que la boutique confirme."
-              : "Tu reçois un code, puis tu écris directement à la boutique sur WhatsApp. Tu paies et tu reçois ton produit selon ce que vous convenez ensemble."}
-          </p>
-
-          <Link className={styles.shopRow} href={`/b/${p.shop.slug}`}>
-            <ShopLogo name={p.shop.name} url={p.shop.logoUrl} />
-            <div>
-              <strong>
-                {p.shop.name} {p.shop.verified && <Verified />}
-              </strong>
-              <p>
-                {[p.shop.city, countryName(p.shop.country)]
-                  .filter(Boolean)
-                  .join(", ")}
+          {asked && problem && (
+            <p className="note pending" role="alert">
+              {problem}
+            </p>
+          )}
+          {orderError && (
+            <p className="note refused" role="alert">
+              {orderError}
+            </p>
+          )}
+          <div className={styles.order}>
+            {orderButton(false)}
+            {!out && (
+              <p className="hint">
+                {qty > 1 && (
+                  <>
+                    Total : <strong>{formatFcfa(p.price * qty)}</strong>.{" "}
+                  </>
+                )}
+                {withDelivery
+                  ? "Tu paies en espèces au livreur. Le prix de la livraison dépend de la distance : il s’affiche dans ton suivi dès que la boutique confirme."
+                  : "Tu reçois un code, puis tu écris à la boutique."}
               </p>
-            </div>
-            <span aria-hidden="true">›</span>
-          </Link>
+            )}
+          </div>
 
+          {facts.length > 0 && (
+            <dl className={`panel sums ${styles.terms}`}>
+              {facts.map((f) => (
+                <div key={f.label}>
+                  <dt>{f.label}</dt>
+                  <dd>{f.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {p.live && (
+            <LiveBanner
+              live={p.live}
+              shopName={p.shop.name}
+              reminders={reminders}
+            />
+          )}
           {p.description && <p className={styles.desc}>{p.description}</p>}
-
           <div className={styles.small}>
-            <ShareButton title={p.name} className={styles.linkButton} />
+            <ShareButton title={p.name} className="link" />
             <ReportButton productId={p.id} />
           </div>
         </div>
       </div>
 
-      {p.more.length > 0 && (
-        <section className={styles.section}>
-          <div className={styles.sectionHead}>
-            <h2>Aussi chez {p.shop.name}</h2>
-            <Link href={`/b/${p.shop.slug}`}>Voir la boutique</Link>
-          </div>
+      <section className={styles.section}>
+        <div className={styles.sectionHead}>
+          <h2>Chez {p.shop.name}</h2>
+          <Link href={`/b/${p.shop.slug}`}>Voir la boutique</Link>
+        </div>
+        {p.more.length > 0 && (
           <div className={styles.grid}>
             {p.more.map((m) => (
               <ProductCard key={m.id} p={m} />
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </section>
+
+      <div className={styles.buyBar}>
+        <strong>{formatFcfa(p.price * qty)}</strong>
+        {orderButton(true)}
+      </div>
 
       {order && (
-        <div
-          className={styles.scrim}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Ta commande"
-          onClick={(e) => e.target === e.currentTarget && setOrder(null)}
-        >
-          <div className={styles.sheet}>
-            <h2>Ton code de commande</h2>
-            <div className={styles.code}>{order.code}</div>
-            {order.delivery ? (
-              <ol className={styles.steps}>
-                <li>{p.shop.name} vérifie ta commande et la confirme.</li>
-                <li>
-                  Un livreur Zedeka récupère le colis et te l’apporte. Tu le
-                  paies en espèces : {formatFcfa(order.total)} plus la
-                  livraison.
-                </li>
-                <li>
-                  Suis ta livraison avec ton code et ton numéro. Une question ?
-                  Écris à la boutique.
-                </li>
-              </ol>
-            ) : (
-              <ol className={styles.steps}>
-                <li>
-                  Ouvre WhatsApp : le message est déjà écrit avec ton code.
-                </li>
-                <li>Envoie-le à {p.shop.name}.</li>
-                <li>
-                  La boutique te confirme le prix total (
-                  {formatFcfa(order.total)}), la livraison et le paiement.
-                </li>
-              </ol>
-            )}
-            {order.delivery && (
-              <Link
-                className="button"
-                href={`/marche/suivi?code=${encodeURIComponent(order.code)}`}
-              >
-                Suivre ma livraison
-              </Link>
-            )}
-            <a
-              className={`button ${order.delivery ? "secondary" : styles.whatsapp}`}
-              href={order.whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+        <Modal title="Ton code de commande" onClose={() => setOrder(null)}>
+          <CopyBox text={order.code} />
+          {order.delivery ? (
+            <ol className={styles.steps}>
+              <li>{p.shop.name} vérifie ta commande et la confirme.</li>
+              <li>
+                Un livreur Zedeka te l’apporte. Tu le paies en espèces :{" "}
+                {formatFcfa(order.total)} plus la livraison.
+              </li>
+              <li>Suis ta livraison avec ton code et ton numéro.</li>
+            </ol>
+          ) : (
+            <ol className={styles.steps}>
+              <li>Ouvre WhatsApp : le message est déjà écrit avec ton code.</li>
+              <li>Envoie-le à {p.shop.name}.</li>
+              <li>
+                La boutique te confirme le total ({formatFcfa(order.total)}), la
+                livraison et le paiement.
+              </li>
+            </ol>
+          )}
+          {order.delivery && (
+            <Link
+              className="button"
+              href={`/marche/suivi?code=${encodeURIComponent(order.code)}`}
             >
-              {order.delivery ? "Écrire à la boutique" : "Ouvrir WhatsApp"}
-            </a>
-            <button className="secondary" onClick={() => setOrder(null)}>
-              Fermer
-            </button>
-          </div>
-        </div>
+              Suivre ma commande
+            </Link>
+          )}
+          <a
+            className={`button ${order.delivery ? "secondary" : styles.whatsapp}`}
+            href={order.whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Icon name="chat" />
+            {order.delivery ? "Écrire à la boutique" : "Ouvrir WhatsApp"}
+          </a>
+        </Modal>
       )}
     </MarketFrame>
   );

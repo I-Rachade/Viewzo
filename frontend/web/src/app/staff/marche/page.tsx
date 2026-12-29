@@ -19,7 +19,7 @@ import { Tabs } from "../../_ui/tabs";
 import { countryName } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 import { DeliveryLine } from "../../marche/delivery-parts";
-import { useAsk } from "../_sections/ask";
+import { useAsk } from "../../_ui/ask";
 import { Desk, Facts, StaffSearch, Waiting } from "../_sections/parts";
 import { useQueue } from "../_sections/use-queue";
 import { useMember } from "../_sections/use-staff";

@@ -13,7 +13,7 @@ import { count, dayTime } from "@/lib/format";
 import { PageHead } from "../../_ui/page-head";
 import { countryName } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
-import { Reason, useAsk } from "../_sections/ask";
+import { Reason, useAsk } from "../../_ui/ask";
 import { Desk, StaffSearch, Waiting } from "../_sections/parts";
 import { useQueue } from "../_sections/use-queue";
 import { useMember } from "../_sections/use-staff";

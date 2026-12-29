@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useState } from "react";
 import {
   BookingWindow,
   CreatorLiveHome,
@@ -14,11 +14,28 @@ import {
   SESSION_STATUS_TONES,
   WEEKDAYS,
 } from "@/lib/api";
-import { count, day, dayTime, hour, stop } from "@/lib/format";
-import { LoadingCard } from "../loading-card";
-import { useRequireUser } from "../_shell/session";
+import {
+  capital,
+  count,
+  day,
+  dayTime,
+  nearDayTime,
+  plural,
+} from "@/lib/format";
 import { isUnavailable, UNAVAILABLE } from "../live/unavailable";
-
+import { Thumb } from "../live/parts";
+import { LoadingCard } from "../loading-card";
+import { Icon } from "../_shell/icons";
+import { useRequireUser } from "../_shell/session";
+import { useAsk } from "../_ui/ask";
+import { Menu } from "../_ui/menu";
+import { Modal } from "../_ui/modal";
+import { PageHead } from "../_ui/page-head";
+import { Empty, Row } from "../_ui/parts";
+import { Switch } from "../_ui/switch";
+import { Tabs } from "../_ui/tabs";
+import { Prepare } from "./prepare";
+import styles from "../live/live.module.css";
 
 // "datetime-local" value of a date, in the browser's time zone.
 function toLocal(d: Date) {
@@ -34,15 +51,20 @@ function firstHour(offer: LiveOfferForCreator) {
   return toLocal(d);
 }
 
-type Act = (action: () => Promise<unknown>, ask?: string) => Promise<boolean>;
+type Tab = "repondre" | "prevus" | "offres" | "agenda";
+type Act = (action: () => Promise<unknown>) => Promise<boolean>;
+type Rules = CreatorLiveHome["rules"];
 
-// Creators' side of live selling: offers to accept and their own lives.
+// Creators' side of live selling: bookings and invitations to answer, their
+// own lives, the open offers, and when shops can book them.
 export default function CreatorLivesPage() {
   const user = useRequireUser();
   const [home, setHome] = useState<CreatorLiveHome | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [chosen, setChosen] = useState<Tab | null>(null);
+  const [help, setHelp] = useState(false);
 
   const reload = useCallback(
     () =>
@@ -57,8 +79,7 @@ export default function CreatorLivesPage() {
     if (user) reload();
   }, [user, reload]);
 
-  const act: Act = async (action, ask) => {
-    if (ask && !window.confirm(ask)) return false;
+  const act: Act = async (action) => {
     setBusy(true);
     setError(null);
     try {
@@ -73,361 +94,292 @@ export default function CreatorLivesPage() {
     }
   };
 
-  if (off) {
-    return (
-      <div className="card">
-        <h1>Lives de vente</h1>
-        <p>{UNAVAILABLE}</p>
-        <Link className="button secondary" href="/dashboard">
-          Tableau de bord
-        </Link>
-      </div>
-    );
-  }
-  if (!user || (!home && !error)) return <LoadingCard />;
+  if (!user || (!home && !error && !off)) return <LoadingCard />;
   if (!home) {
     return (
-      <div className="card">
-        <h1>Lives de vente</h1>
-        <p className="error">{error}</p>
+      <div className="page">
+        <PageHead title="Lives de vente" />
+        <Empty icon="live" title={off ? UNAVAILABLE : (error ?? "")}>
+          <Link className="button small" href="/dashboard">
+            Retour à l’accueil
+          </Link>
+        </Empty>
       </div>
     );
   }
 
-  const { eligibility, rules } = home;
-  const invitations = home.sessions.filter((s) => s.status === "INVITED");
-  const planned = home.sessions.filter(
-    (s) => s.status === "ACCEPTED" || s.status === "RUNNING",
-  );
+  const { eligibility, rules, offers } = home;
+  const asked = home.sessions.filter((s) => s.status === "INVITED");
+  const planned = home.sessions
+    .filter((s) => s.status === "ACCEPTED" || s.status === "RUNNING")
+    .sort((a, b) => startOf(a).localeCompare(startOf(b)));
   const past = home.sessions.filter(
     (s) => !["INVITED", "ACCEPTED", "RUNNING"].includes(s.status),
   );
+  const tab: Tab =
+    chosen ??
+    (asked.length
+      ? "repondre"
+      : planned.length || !offers.length
+        ? "prevus"
+        : "offres");
+  const next = planned[0];
 
   return (
-    <>
-      <div className="card wide">
-        <h1>Lives de vente</h1>
-        <p className="hint">
-          Vends les produits d’une boutique pendant ton live TikTok. Tu es payé
-          selon le nombre de spectateurs au plus fort de ton live (à partir de{" "}
-          {rules.minMinutes} minutes). Les acheteurs écrivent à la boutique sur
-          WhatsApp : tu n’as rien à livrer.
-        </p>
-        <p className="hint">
-          Tu peux te retirer avant le début du live, mais tu ne pourras plus
-          accepter de live pendant {rules.blockDays} jours. Après{" "}
-          {rules.banAfter} retraits de suite, tu ne peux plus faire de lives. Un
-          live accepté et pas fait compte comme un retrait.
-        </p>
-        {eligibility.tiktok && (
-          <p>
-            Ton compte : <b>@{eligibility.tiktok.username}</b> ·{" "}
-            {count(eligibility.tiktok.followers)} abonnés
-          </p>
-        )}
-        {!eligibility.eligible && (
-          <div className="summary">
-            <p>{eligibility.reason}</p>
-            <div className="actions">
-              <Link className="button secondary" href="/comptes">
-                Mes comptes
-              </Link>
-            </div>
+    <div className="page">
+      <PageHead
+        title="Lives de vente"
+        hint={
+          eligibility.tiktok
+            ? `@${eligibility.tiktok.username} · ${count(eligibility.tiktok.followers)} abonnés`
+            : "Vends les produits d’une boutique pendant ton live TikTok"
+        }
+      >
+        <button className="secondary" onClick={() => setHelp(true)}>
+          Comment ça marche
+        </button>
+      </PageHead>
+      {!eligibility.eligible && (
+        <div className="panel alert">
+          <p>{eligibility.reason}</p>
+          <div className="actions">
+            <Link className="button small" href="/comptes">
+              Mes comptes
+            </Link>
           </div>
-        )}
-        {error && <p className="error">{error}</p>}
-      </div>
+        </div>
+      )}
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      <Tabs
+        label="Lives de vente"
+        value={tab}
+        onChange={setChosen}
+        tabs={[
+          { key: "repondre", label: "À répondre", count: asked.length },
+          { key: "prevus", label: "Prévus", count: planned.length },
+          { key: "offres", label: "Offres", count: offers.length },
+          ...(eligibility.eligible
+            ? [{ key: "agenda" as const, label: "Mon agenda" }]
+            : []),
+        ]}
+      />
 
-      {invitations.length > 0 && (
-        <div className="card wide">
-          <h2>Invitations</h2>
-          {invitations.map((s) =>
-            s.booking ? (
-              <BookingRequest key={s.id} session={s} busy={busy} act={act} />
-            ) : (
-            <OfferCard
-              key={s.id}
-              offer={s.offer}
-              busy={busy}
-              canAccept={eligibility.eligible}
-              acceptLabel="Accepter l’invitation"
-              onAccept={(at) =>
-                act(() => creatorLiveApi.respond(s.id, true, at))
-              }
-              onDecline={() =>
-                act(
-                  () => creatorLiveApi.respond(s.id, false),
-                  "Refuser cette invitation ? Cela ne compte pas comme un retrait.",
-                )
-              }
-            />
-            ),
+      {tab === "repondre" && (
+        <div className="split wide-left">
+          <div className="col">
+            {asked.length === 0 && (
+              <Empty icon="check" title="Tu as répondu à tout le monde">
+                <p>
+                  Quand une boutique te réserve ou t’invite, sa demande arrive
+                  ici.
+                </p>
+              </Empty>
+            )}
+            {asked.map((s) =>
+              s.booking ? (
+                <Booking key={s.id} session={s} busy={busy} act={act} />
+              ) : (
+                <Offer
+                  key={s.id}
+                  offer={s.offer}
+                  busy={busy}
+                  canAccept={eligibility.eligible}
+                  title={`${s.offer.shop ?? "Une boutique"} t’invite`}
+                  onAccept={(at) =>
+                    act(() => creatorLiveApi.respond(s.id, true, at))
+                  }
+                  onDecline={() =>
+                    act(() => creatorLiveApi.respond(s.id, false))
+                  }
+                />
+              ),
+            )}
+          </div>
+          <div className="col">
+            {next && (
+              <Planned
+                session={next}
+                title="Ton prochain live"
+                rules={rules}
+                busy={busy}
+                act={act}
+              />
+            )}
+            {offers.slice(0, 2).map((o) => (
+              <section key={o.id} className="panel">
+                <div className="panel-head">
+                  <h2>{o.title}</h2>
+                  <span className="pill neutral">
+                    {plural(o.placesLeft, "place")}
+                  </span>
+                </div>
+                <p className="muted">{pay(o)}</p>
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => setChosen("offres")}
+                >
+                  Voir l’offre
+                </button>
+              </section>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "prevus" && (
+        <>
+          {planned.length === 0 && (
+            <Empty icon="live" title="Aucun live prévu">
+              <p>
+                {offers.length
+                  ? "Choisis une offre : tu fixes toi-même l’heure de ton live."
+                  : "Tu reçois une notification dès qu’une boutique te cherche."}
+              </p>
+              {offers.length > 0 && (
+                <button className="small" onClick={() => setChosen("offres")}>
+                  Voir les offres
+                </button>
+              )}
+            </Empty>
           )}
-        </div>
-      )}
-
-      {planned.length > 0 && (
-        <div className="card wide">
-          <h2>Mes lives prévus</h2>
-          {planned.map((s) => (
-            <PlannedCard key={s.id} session={s} busy={busy} act={act} />
-          ))}
-        </div>
-      )}
-
-      {eligibility.eligible && <Agenda />}
-
-      <div className="card wide">
-        <h2>Offres ouvertes</h2>
-        {home.offers.length === 0 && (
-          <p>
-            {eligibility.eligible
-              ? "Aucune offre pour l’instant. Tu reçois une notification dès qu’une offre s’ouvre."
-              : "Les offres s’affichent ici dès que ton profil remplit les conditions."}
-          </p>
-        )}
-        {home.offers.map((o) => (
-          <OfferCard
-            key={o.id}
-            offer={o}
-            busy={busy}
-            canAccept={eligibility.eligible}
-            acceptLabel="Accepter"
-            onAccept={(at) => act(() => creatorLiveApi.accept(o.id, at))}
-          />
-        ))}
-      </div>
-
-      {past.length > 0 && (
-        <div className="card wide">
-          <h2>Historique</h2>
-          {past.map((s) => (
-            <div className="line" key={s.id}>
-              <span>
-                <b>{s.offer.title}</b>{" "}
-                <span className={`pill ${SESSION_STATUS_TONES[s.status]}`}>
-                  {SESSION_STATUS_LABELS[s.status]}
-                </span>
-                <br />
-                <small>
-                  {s.startedAt ? dayTime(s.startedAt) : ""}
-                  {s.status === "ENDED"
-                    ? ` · ${count(s.peakViewers)} spectateurs · ${PAYOUT_LABELS[s.payout]}`
-                    : ""}
-                  {s.payoutReason ? ` · ${s.payoutReason}` : ""}
-                </small>
-              </span>
-              <span>
-                {s.earned > 0 && <strong>{formatFcfa(s.earned)}</strong>}
-                {s.startedAt && (
-                  <>
-                    <br />
-                    <Link href={`/lives/${s.id}`}>Bilan</Link>
-                  </>
-                )}
-              </span>
+          {planned.length > 0 && (
+            <div className="split even">
+              {planned.map((s) => (
+                <Planned
+                  key={s.id}
+                  session={s}
+                  rules={rules}
+                  busy={busy}
+                  act={act}
+                />
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+          <Past sessions={past} />
+        </>
       )}
+
+      {tab === "offres" &&
+        (offers.length === 0 ? (
+          <Empty icon="live" title="Aucune offre pour l’instant">
+            <p>
+              {eligibility.eligible
+                ? "Tu reçois une notification dès qu’une offre s’ouvre."
+                : "Les offres s’affichent ici dès que ton profil est prêt."}
+            </p>
+          </Empty>
+        ) : (
+          <div className="split even">
+            {offers.map((o) => (
+              <Offer
+                key={o.id}
+                offer={o}
+                busy={busy}
+                canAccept={eligibility.eligible}
+                onAccept={(at) => act(() => creatorLiveApi.accept(o.id, at))}
+              />
+            ))}
+          </div>
+        ))}
+
+      {tab === "agenda" && <Agenda />}
+
+      {help && (
+        <Modal title="Comment ça marche" onClose={() => setHelp(false)}>
+          <Help rules={rules} />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+const startOf = (s: CreatorLiveSession) =>
+  s.booking?.startsAt ?? s.scheduledAt ?? s.offer.startsAt;
+
+const pay = (o: LiveOfferForCreator) =>
+  o.demo
+    ? "Pour essayer : rien n’est payé."
+    : `${formatFcfa(o.ratePer100)} par 100 spectateurs au plus fort, jusqu’à ${formatFcfa(o.maxEarning)}`;
+
+function Help({ rules }: { rules: Rules }) {
+  return (
+    <>
+      <ol className="steps-text">
+        <li>
+          Une boutique te réserve à l’heure, ou tu choisis une offre ouverte.
+        </li>
+        <li>
+          Tu montres ses produits pendant ton live TikTok. Viewzo lit les
+          commentaires et te dit quoi répondre à chaque acheteur.
+        </li>
+        <li>
+          Les acheteurs écrivent à la boutique avec leur code. Tu n’as rien à
+          livrer.
+        </li>
+      </ol>
+      <ul className="list">
+        <Row
+          icon="wallet"
+          title="Live réservé"
+          detail="Un prix fixe, payé si au moins 80 % du temps est en direct sur TikTok."
+        />
+        <Row
+          icon="users"
+          title="Offre ouverte"
+          detail={`Payée selon tes spectateurs au plus fort, à partir de ${rules.minMinutes} minutes.`}
+        />
+        <Row
+          icon="alert"
+          tone="pending"
+          title="Si tu te retires"
+          detail={`Plus de nouveau live pendant ${rules.blockDays} jours. Après ${rules.banAfter} retraits de suite, plus de lives du tout. Un live accepté et pas fait compte comme un retrait.`}
+        />
+      </ul>
     </>
   );
 }
 
-function OfferCard({
-  offer,
-  busy,
-  canAccept,
-  acceptLabel,
-  onAccept,
-  onDecline,
-}: {
-  offer: LiveOfferForCreator;
-  busy: boolean;
-  canAccept: boolean;
-  acceptLabel: string;
-  onAccept: (scheduledAt: string) => Promise<boolean>;
-  onDecline?: () => void;
-}) {
-  const [when, setWhen] = useState(() => firstHour(offer));
-  const [min] = useState(() =>
-    toLocal(new Date(Math.max(Date.now(), new Date(offer.startsAt).getTime()))),
-  );
-  const max = offer.endsAt ? toLocal(new Date(offer.endsAt)) : undefined;
+/** What is to sell: a picture, the name and the price. */
+function Wares({ products }: { products: LiveOfferForCreator["products"] }) {
+  if (!products.length) return null;
   return (
-    <article className="campaign">
-      <header>
-        <strong>{offer.title}</strong>
-        {offer.placesLeft != null && (
-          <span className="pill pending">
-            {offer.placesLeft} place{offer.placesLeft > 1 ? "s" : ""}
-          </span>
-        )}
-      </header>
-      <p>
-        {offer.shop ? `${offer.shop} · ` : ""}
-        {day(offer.startsAt)} →{" "}
-        {offer.endsAt ? day(offer.endsAt) : "?"}
-        {offer.demo ? " · démo" : ""}
-      </p>
-      <p>
-        {offer.demo ? (
-          "Live de démonstration : pas de paiement."
-        ) : (
-          <>
-            <b>{formatFcfa(offer.ratePer100)}</b> par 100 spectateurs au plus
-            fort, jusqu’à <b>{formatFcfa(offer.maxEarning)}</b>
-          </>
-        )}
-      </p>
-      {offer.products.length > 0 && (
-        <p className="hint">
-          {offer.products
-            .slice(0, 6)
-            .map((p) => `${p.name} (${formatFcfa(p.price)})`)
-            .join(" · ")}
-          {offer.products.length > 6 ? " …" : ""}
-        </p>
+    <ul className={styles.wares}>
+      {products.slice(0, 4).map((p, i) => (
+        <li key={i}>
+          <Thumb url={p.imageUrl} />
+          <div>
+            <strong>{p.name}</strong>
+            <small>{formatFcfa(p.price)}</small>
+          </div>
+        </li>
+      ))}
+      {products.length > 4 && (
+        <li className="muted">et {plural(products.length - 4, "autre")}</li>
       )}
-      {canAccept && (
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void onAccept(new Date(when).toISOString());
-          }}
-        >
-          <label>
-            Heure de mon live
-            <input
-              type="datetime-local"
-              value={when}
-              min={min}
-              max={max}
-              onChange={(e) => setWhen(e.target.value)}
-              required
-            />
-          </label>
-          <button disabled={busy}>{acceptLabel}</button>
-          {onDecline && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={onDecline}
-            >
-              Refuser
-            </button>
-          )}
-        </form>
-      )}
-    </article>
+    </ul>
   );
 }
 
-function PlannedCard({
-  session,
-  busy,
-  act,
-}: {
-  session: CreatorLiveSession;
-  busy: boolean;
-  act: Act;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [when, setWhen] = useState(() =>
-    session.scheduledAt ? toLocal(new Date(session.scheduledAt)) : "",
-  );
-  const running = session.status === "RUNNING";
+function Deal({ items }: { items: [string, ReactNode, boolean?][] }) {
   return (
-    <article className="campaign">
-      <header>
-        <strong>{session.offer.title}</strong>
-        <span className={`pill ${SESSION_STATUS_TONES[session.status]}`}>
-          {SESSION_STATUS_LABELS[session.status]}
-        </span>
-      </header>
-      {session.booking ? (
-        <p>
-          Réservé par {session.offer.shop ?? "une boutique"} ·{" "}
-          {dayTime(session.booking.startsAt)}
-          {session.booking.endsAt
-            ? ` → ${hour(session.booking.endsAt)}`
-            : ""}{" "}
-          · <b>{formatFcfa(session.booking.earning)}</b> pour toi à partir de 80
-          % du temps en live
-        </p>
-      ) : (
-        <p>
-          {session.scheduledAt
-            ? `Prévu ${dayTime(session.scheduledAt)}`
-            : ""}
-          {session.offer.endsAt
-            ? ` · au plus tard le ${dayTime(session.offer.endsAt)}`
-            : ""}
-        </p>
-      )}
-      {editing && (
-        <form
-          className="row"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (
-              await act(() =>
-                creatorLiveApi.reschedule(
-                  session.id,
-                  new Date(when).toISOString(),
-                ),
-              )
-            ) {
-              setEditing(false);
-            }
-          }}
-        >
-          <label>
-            Nouvelle heure
-            <input
-              type="datetime-local"
-              value={when}
-              onChange={(e) => setWhen(e.target.value)}
-              required
-            />
-          </label>
-          <button disabled={busy}>Enregistrer</button>
-        </form>
-      )}
-      <div className="actions">
-        <Link className="button coral" href={`/lives/${session.id}`}>
-          {running ? "Suivre mon live" : "Ouvrir pour commencer"}
-        </Link>
-        {!running && !editing && !session.booking && (
-          <button className="secondary" onClick={() => setEditing(true)}>
-            Changer l’heure
-          </button>
-        )}
-        {!running && (
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() =>
-              act(
-                () => creatorLiveApi.withdraw(session.id),
-                session.booking
-                  ? "Te retirer de ce live réservé ? La boutique est remboursée et tu ne pourras plus accepter de live pendant 10 jours."
-                  : "Te retirer de ce live ? Tu ne pourras plus accepter de live pendant 10 jours.",
-              )
-            }
-          >
-            Me retirer
-          </button>
-        )}
-      </div>
-    </article>
+    <dl className={styles.deal}>
+      {items.map(([label, value, gain]) => (
+        <div key={label} className={gain ? styles.gain : undefined}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 // A shop booked the creator's live: fixed hour and price, 12 hours to answer.
-function BookingRequest({
+function Booking({
   session,
   busy,
   act,
@@ -437,59 +389,307 @@ function BookingRequest({
   act: Act;
 }) {
   const b = session.booking!;
+  const { ask, dialog } = useAsk();
   const hours = b.endsAt
     ? Math.round(
         (new Date(b.endsAt).getTime() - new Date(b.startsAt).getTime()) /
           3_600_000,
       )
     : 0;
+  async function decline() {
+    const yes = await ask({
+      title: "Refuser cette réservation ?",
+      text: "La boutique est remboursée. Cela ne compte pas comme un retrait.",
+      action: "Refuser",
+      danger: true,
+    });
+    if (yes !== null) {
+      await act(() => creatorLiveApi.respond(session.id, false));
+    }
+  }
   return (
-    <article className="campaign">
-      <header>
-        <strong>{session.offer.title}</strong>
-        <span className="pill pending">Réservation</span>
-      </header>
-      <p>
-        {session.offer.shop ?? "Une boutique"} réserve ton live le{" "}
-        <b>{dayTime(b.startsAt)}</b> pendant {hours} h.
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>{session.offer.shop ?? "Une boutique"} réserve ton live</h2>
+          <span className="muted">{session.offer.title}</span>
+        </div>
+        {b.respondBy && (
+          <span className="pill pending">
+            Réponds avant {nearDayTime(b.respondBy)}
+          </span>
+        )}
+      </div>
+      <Deal
+        items={[
+          ["Quand", capital(nearDayTime(b.startsAt))],
+          ["Durée", plural(hours, "heure")],
+          ["Tu reçois", formatFcfa(b.earning), true],
+        ]}
+      />
+      <Wares products={session.offer.products} />
+      <p className="muted">
+        Payé si au moins 80 % du temps est en direct sur TikTok.
       </p>
-      <p>
-        <b>{formatFcfa(b.earning)}</b> pour toi ({formatFcfa(b.hourlyRate)} de
-        l’heure, part Viewzo déduite), versés après le live si au moins 80 % du
-        temps est lu sur TikTok.
-        {b.respondBy
-          ? ` Réponds avant le ${stop(dayTime(b.respondBy))}`
-          : ""}
-      </p>
-      {session.offer.products.length > 0 && (
-        <p className="hint">
-          {session.offer.products
-            .slice(0, 6)
-            .map((p) => `${p.name} (${formatFcfa(p.price)})`)
-            .join(" · ")}
-        </p>
-      )}
-      <div className="actions">
+      <div className="choices two">
         <button
           disabled={busy}
           onClick={() => act(() => creatorLiveApi.respond(session.id, true))}
         >
           Accepter
         </button>
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() =>
-            act(
-              () => creatorLiveApi.respond(session.id, false),
-              "Refuser cette réservation ? La boutique est remboursée, cela ne compte pas comme un retrait.",
-            )
-          }
-        >
+        <button className="secondary" disabled={busy} onClick={decline}>
           Refuser
         </button>
       </div>
-    </article>
+      {dialog}
+    </section>
+  );
+}
+
+// An open offer or an invitation: the creator picks the hour.
+function Offer({
+  offer,
+  title,
+  busy,
+  canAccept,
+  onAccept,
+  onDecline,
+}: {
+  offer: LiveOfferForCreator;
+  title?: string;
+  busy: boolean;
+  canAccept: boolean;
+  onAccept: (scheduledAt: string) => Promise<boolean>;
+  onDecline?: () => void;
+}) {
+  const [when, setWhen] = useState(() => firstHour(offer));
+  const [min] = useState(() =>
+    toLocal(new Date(Math.max(Date.now(), new Date(offer.startsAt).getTime()))),
+  );
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>{title ?? offer.title}</h2>
+          <span className="muted">{title ? offer.title : offer.shop}</span>
+        </div>
+        {offer.placesLeft != null && (
+          <span className="pill neutral">
+            {plural(offer.placesLeft, "place")}
+          </span>
+        )}
+      </div>
+      {offer.demo ? (
+        <p className="note">{pay(offer)}</p>
+      ) : (
+        <Deal
+          items={[
+            [
+              "Période",
+              `${day(offer.startsAt)} au ${offer.endsAt ? day(offer.endsAt) : "?"}`,
+            ],
+            ["Par 100 spectateurs", formatFcfa(offer.ratePer100)],
+            ["Jusqu’à", formatFcfa(offer.maxEarning), true],
+          ]}
+        />
+      )}
+      <Wares products={offer.products} />
+      {canAccept && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onAccept(new Date(when).toISOString());
+          }}
+        >
+          <label>
+            L’heure de ton live
+            <input
+              type="datetime-local"
+              value={when}
+              min={min}
+              max={offer.endsAt ? toLocal(new Date(offer.endsAt)) : undefined}
+              onChange={(e) => setWhen(e.target.value)}
+              required
+            />
+          </label>
+          <div className={onDecline ? "choices two" : "stack"}>
+            <button disabled={busy}>Accepter</button>
+            {onDecline && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={onDecline}
+              >
+                Refuser
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+// A live to come: what to prepare, and the way to its screen.
+function Planned({
+  session: s,
+  title,
+  rules,
+  busy,
+  act,
+}: {
+  session: CreatorLiveSession;
+  title?: string;
+  rules: Rules;
+  busy: boolean;
+  act: Act;
+}) {
+  const [moving, setMoving] = useState(false);
+  const [when, setWhen] = useState(() =>
+    s.scheduledAt ? toLocal(new Date(s.scheduledAt)) : "",
+  );
+  const { ask, dialog } = useAsk();
+  const running = s.status === "RUNNING";
+  async function withdraw() {
+    const yes = await ask({
+      title: "Te retirer de ce live ?",
+      text: `${s.booking ? "La boutique est remboursée. " : ""}Tu ne pourras plus accepter de live pendant ${rules.blockDays} jours.`,
+      action: "Me retirer",
+      danger: true,
+    });
+    if (yes !== null) await act(() => creatorLiveApi.withdraw(s.id));
+  }
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>{title ?? s.offer.title}</h2>
+          <span className="muted">
+            {title
+              ? s.offer.title
+              : s.offer.shop
+                ? `Pour ${s.offer.shop}`
+                : null}
+          </span>
+        </div>
+        <span className="head-end">
+          <span className={`pill${running ? " refused" : ""}`}>
+            {running ? "En direct" : capital(nearDayTime(startOf(s)))}
+          </span>
+          {!running && (
+            <Menu label={`Autres actions pour ${s.offer.title}`}>
+              {!s.booking && (
+                <button type="button" onClick={() => setMoving(true)}>
+                  Changer l’heure
+                </button>
+              )}
+              <button
+                type="button"
+                className="danger-link"
+                disabled={busy}
+                onClick={withdraw}
+              >
+                Me retirer
+              </button>
+            </Menu>
+          )}
+        </span>
+      </div>
+      {s.booking && (
+        <Deal
+          items={[["Tu reçois", formatFcfa(s.booking.earning), true]]}
+        />
+      )}
+      {!running && (
+        <Prepare session={s.id} products={s.offer.products.length} />
+      )}
+      <Link
+        className={`button${running ? " coral" : " secondary"}`}
+        href={`/lives/${s.id}`}
+      >
+        {running ? "Suivre mon live" : "Préparer mon live"}
+      </Link>
+      {moving && (
+        <Modal title="Changer l’heure" onClose={() => setMoving(false)}>
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const at = new Date(when).toISOString();
+              if (await act(() => creatorLiveApi.reschedule(s.id, at))) {
+                setMoving(false);
+              }
+            }}
+          >
+            <label>
+              Nouvelle heure
+              <input
+                type="datetime-local"
+                value={when}
+                max={
+                  s.offer.endsAt ? toLocal(new Date(s.offer.endsAt)) : undefined
+                }
+                onChange={(e) => setWhen(e.target.value)}
+                required
+              />
+              {s.offer.endsAt && (
+                <small className="hint">
+                  Au plus tard : {dayTime(s.offer.endsAt)}
+                </small>
+              )}
+            </label>
+            <button disabled={busy}>Enregistrer</button>
+          </form>
+        </Modal>
+      )}
+      {dialog}
+    </section>
+  );
+}
+
+function Past({ sessions }: { sessions: CreatorLiveSession[] }) {
+  if (!sessions.length) return null;
+  return (
+    <section className="panel">
+      <h2>Déjà faits</h2>
+      <ul className="list">
+        {sessions.map((s) => (
+          <Row
+            key={s.id}
+            icon="live"
+            tone="neutral"
+            title={s.offer.title}
+            detail={[
+              s.startedAt && dayTime(s.startedAt),
+              s.status === "ENDED" &&
+                `${plural(s.peakViewers, "spectateur")} au plus fort`,
+              s.status === "ENDED" && !s.earned && PAYOUT_LABELS[s.payout],
+              s.payoutReason,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          >
+            {s.earned > 0 ? (
+              <strong className="amount">{formatFcfa(s.earned)}</strong>
+            ) : (
+              s.status !== "ENDED" && (
+                <span className={`pill ${SESSION_STATUS_TONES[s.status]}`}>
+                  {SESSION_STATUS_LABELS[s.status]}
+                </span>
+              )
+            )}
+            {s.startedAt && (
+              <Link className="link" href={`/lives/${s.id}`}>
+                Bilan
+              </Link>
+            )}
+          </Row>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -541,117 +741,139 @@ function Agenda() {
     }
   }
 
-  const rateNumber = Number(rate) || 0;
+  if (!limits) {
+    return error ? (
+      <p className="note refused">{error}</p>
+    ) : (
+      <div className="skeleton" />
+    );
+  }
+  const n = Number(rate) || 0;
+  const mine = n - Math.ceil((n * limits.commission) / 100);
   return (
-    <div className="card wide">
-      <h2>Agenda de réservation</h2>
-      <p className="hint">
-        Les boutiques du Marché peuvent réserver ton live à l’heure, au moins 24
-        heures à l’avance, pendant tes créneaux. Tu acceptes ou refuses chaque
-        réservation sous 12 heures. Les heures sont celles de ton pays.
-      </p>
-      {limits === null && !error && <div className="skeleton" />}
-      {limits && (
-        <form className="stack" onSubmit={save}>
+    <form className="split wide-left" onSubmit={save}>
+      <section className="panel stack">
+        <div>
+          <h2>Mes créneaux</h2>
+          <p className="muted">
+            Les boutiques te réservent dans ces heures, au moins 24 heures à
+            l’avance. Ce sont les heures de ton pays.
+          </p>
+        </div>
+        {windows.length === 0 && (
+          <p className="note pending">
+            Sans créneau, aucune boutique ne peut te réserver.
+          </p>
+        )}
+        {windows.map((w, i) => (
+          <div className={styles.slot} key={i}>
+            <label>
+              Jour
+              <select
+                value={w.day}
+                onChange={(e) => change(i, { day: Number(e.target.value) })}
+              >
+                {WEEKDAYS.map((d, k) => (
+                  <option key={d} value={k}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              De
+              <input
+                type="time"
+                value={w.from}
+                onChange={(e) => change(i, { from: e.target.value })}
+                required
+              />
+            </label>
+            <label>
+              À
+              <input
+                type="time"
+                value={w.to === "24:00" ? "23:59" : w.to}
+                onChange={(e) => change(i, { to: e.target.value })}
+                required
+              />
+            </label>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={`Retirer le créneau du ${WEEKDAYS[w.day].toLowerCase()}`}
+              onClick={() => setWindows((ws) => ws.filter((_, j) => j !== i))}
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+        ))}
+        {windows.length < 21 && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() =>
+              setWindows((ws) => [...ws, { day: 5, from: "18:00", to: "22:00" }])
+            }
+          >
+            <Icon name="plus" size={18} />
+            Ajouter un créneau
+          </button>
+        )}
+      </section>
+      <div className="col">
+        <section className="panel stack">
+          <h2>Mon tarif</h2>
           <label>
-            Prix de l’heure (FCFA)
+            Prix d’une heure (FCFA)
             <input
-              type="number"
-              min={limits.min}
-              max={limits.max}
-              step={500}
+              inputMode="numeric"
               value={rate}
-              onChange={(e) => setRate(e.target.value)}
+              onChange={(e) =>
+                setRate(e.target.value.replace(/\D/g, "").slice(0, 7))
+              }
               required
             />
-            <small>
+            <small className="hint">
               Entre {formatFcfa(limits.min)} et {formatFcfa(limits.max)}.
-              {rateNumber > 0 &&
-                ` Tu reçois ${formatFcfa(rateNumber - Math.ceil((rateNumber * limits.commission) / 100))} par heure (part Viewzo ${limits.commission} %).`}
             </small>
           </label>
-          <fieldset className="slots">
-            <legend>Mes créneaux</legend>
-            {windows.length === 0 && <p>Aucun créneau pour l’instant.</p>}
-            {windows.map((w, i) => (
-              <div className="slot" key={i}>
-                <label>
-                  Jour
-                  <select
-                    value={w.day}
-                    onChange={(e) => change(i, { day: Number(e.target.value) })}
-                  >
-                    {WEEKDAYS.map((d, n) => (
-                      <option key={d} value={n}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  De
-                  <input
-                    type="time"
-                    value={w.from}
-                    onChange={(e) => change(i, { from: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  À
-                  <input
-                    type="time"
-                    value={w.to === "24:00" ? "23:59" : w.to}
-                    onChange={(e) => change(i, { to: e.target.value })}
-                    required
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="secondary"
-                  aria-label={`Retirer le créneau du ${WEEKDAYS[w.day]}`}
-                  title="Retirer"
-                  onClick={() =>
-                    setWindows((ws) => ws.filter((_, j) => j !== i))
-                  }
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            {windows.length < 21 && (
-              <div className="actions">
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() =>
-                    setWindows((ws) => [
-                      ...ws,
-                      { day: 5, from: "18:00", to: "22:00" },
-                    ])
-                  }
-                >
-                  Ajouter un créneau
-                </button>
-              </div>
-            )}
-          </fieldset>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={active}
-              onChange={(e) => setActive(e.target.checked)}
+          {n > 0 && (
+            <Deal
+              items={[
+                ["Tu reçois, par heure", formatFcfa(mine), true],
+                ["Part Viewzo", `${limits.commission} %`],
+              ]}
             />
-            Les boutiques peuvent me réserver
-          </label>
-          {error && <p className="error">{error}</p>}
-          {saved && <p className="hint">Agenda enregistré.</p>}
-          <div className="actions">
-            <button disabled={busy}>Enregistrer</button>
+          )}
+          <div className="switch-line">
+            <div>
+              <strong>Ouvert aux réservations</strong>
+              <small className="muted">
+                Tu acceptes ou refuses chaque demande sous 12 heures.
+              </small>
+            </div>
+            <Switch
+              label="Ouvert aux réservations"
+              checked={active}
+              onChange={setActive}
+            />
           </div>
-        </form>
-      )}
-      {limits === null && error && <p className="error">{error}</p>}
-    </div>
+          {error && (
+            <p className="note refused" role="alert">
+              {error}
+            </p>
+          )}
+          {saved && (
+            <p className="note paid" role="status">
+              Agenda enregistré.
+            </p>
+          )}
+          <button disabled={busy}>
+            {busy ? "Enregistrement…" : "Enregistrer"}
+          </button>
+        </section>
+      </div>
+    </form>
   );
 }

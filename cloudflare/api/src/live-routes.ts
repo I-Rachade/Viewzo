@@ -172,7 +172,7 @@ sellerLive.post("/sales", async (c) => {
 });
 
 sellerLive.get("/sales/:id", async (c) => {
-  const board = await dashboard(prismaFor(c.env), c.var.userId, uuidParam(c.req.param("id")));
+  const board = await dashboard(c.env, c.var.userId, uuidParam(c.req.param("id")));
   return c.json({
     ...board,
     sessions: await Promise.all(board.sessions.map(async (s) => ({ ...s, running: await reading(c.env, s.id) }))),
@@ -230,7 +230,7 @@ sellerLive.patch("/sales/:id/leads/:leadId", async (c) => {
 export const creatorLive = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 creatorLive.use("*", requireAuth, requireModule("LIVE_SALES"));
 
-creatorLive.get("/", async (c) => c.json(await creatorHome(prismaFor(c.env), c.var.userId)));
+creatorLive.get("/", async (c) => c.json(await creatorHome(c.env, c.var.userId)));
 
 creatorLive.get("/availability", async (c) => c.json(await availability(prismaFor(c.env), c.var.userId)));
 

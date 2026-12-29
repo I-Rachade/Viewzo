@@ -10,6 +10,8 @@ import { sniffFile } from "./file-types";
 import type { LiveSaleStatus, Prisma, ProductCondition } from "./generated/prisma/client";
 import {
   cleanVariants,
+  imageIds as ids,
+  imageUrl,
   isReservedSlug,
   newOrderCode,
   normalizeTiktok,
@@ -154,15 +156,11 @@ export const PRODUCT_FIELDS = {
 export type ProductRow = Prisma.LiveProductGetPayload<{ select: typeof PRODUCT_FIELDS }>;
 export type ShopCardRow = Prisma.ShopGetPayload<{ select: typeof SHOP_CARD }>;
 
-const ids = (value: Prisma.JsonValue): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 const variantsOf = (value: Prisma.JsonValue): Variant[] => (Array.isArray(value) ? (value as unknown as Variant[]) : []);
 const isUnique = (e: unknown) => isUniqueViolation(e) || /UNIQUE constraint failed/.test(String(e));
 
 // --- Pictures ------------------------------------------------------------------
 
-export const imageUrl = (env: Env, id: string | null | undefined) =>
-  id ? `${env.API_PUBLIC_URL ?? "http://localhost:3001"}/files/shop/${id}` : null;
 
 async function assertOwnImages(db: Db, ownerId: string, list: (string | null | undefined)[]) {
   const wanted = [...new Set(list.filter((v): v is string => !!v))];
@@ -801,7 +799,10 @@ async function orderSession(db: Db, sessionId: string | undefined, sellerId: str
  * pages. Empty while the live module is off.
  */
 export async function liveBadges(db: Db, sellerIds: string[]) {
-  const badges = new Map<string, { sessionId: string; status: "LIVE" | "SCHEDULED"; at: Date; tiktokUrl: string }>();
+  const badges = new Map<
+    string,
+    { sessionId: string; status: "LIVE" | "SCHEDULED"; at: Date; title: string; with: string | null; tiktokUrl: string }
+  >();
   if (!sellerIds.length || !(await isModuleEnabled(db, "LIVE_SALES"))) return badges;
   const now = Date.now();
   const sessions = await db.liveSession.findMany({
@@ -814,7 +815,7 @@ export async function liveBadges(db: Db, sellerIds: string[]) {
     },
     // As PostgreSQL's DESC: sessions not started yet first.
     orderBy: [{ startedAt: { sort: "desc", nulls: "first" } }, { scheduledAt: "asc" }],
-    select: { id: true, status: true, scheduledAt: true, startedAt: true, tiktokUsername: true, live: { select: { sellerId: true } } },
+    select: { id: true, status: true, scheduledAt: true, startedAt: true, tiktokUsername: true, live: { select: { sellerId: true, title: true } }, creator: { select: { firstName: true } } },
   });
   for (const s of sessions) {
     const current = badges.get(s.live.sellerId);
@@ -824,6 +825,9 @@ export async function liveBadges(db: Db, sellerIds: string[]) {
       sessionId: s.id,
       status: running ? "LIVE" : "SCHEDULED",
       at: (running ? s.startedAt : s.scheduledAt) ?? new Date(),
+      title: s.live.title,
+      // The creator who sells, when it is not the shop itself.
+      with: s.creator?.firstName ?? null,
       tiktokUrl: tiktokLiveUrl(s.tiktokUsername),
     });
   }
