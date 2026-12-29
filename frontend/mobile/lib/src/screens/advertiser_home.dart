@@ -214,21 +214,12 @@ class CampaignProgress extends StatelessWidget {
       trailing: Pill(campaign.status.label, tone: campaign.status.tone),
       onTap: onTap,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          spacing: 10,
-          children: [
-            Expanded(
-              child: BigAmount(
-                '${count(campaign.verifiedViews)} vues',
-                size: 24,
-                color: ShadTheme.of(context).colorScheme.foreground,
-              ),
-            ),
-            if (cost != null)
-              Flexible(child: Hint('${formatFcfa(cost)} pour 1 000 vues')),
-          ],
+        BigAmount(
+          '${count(campaign.verifiedViews)} vues',
+          size: 24,
+          color: ShadTheme.of(context).colorScheme.foreground,
         ),
+        if (cost != null) Hint('${formatFcfa(cost)} pour 1 000 vues'),
         Meter(campaign.used, label: 'Budget dépensé'),
         Row(
           spacing: 10,

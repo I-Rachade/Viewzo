@@ -50,6 +50,8 @@ class _CreatorHomeState extends State<CreatorHome> {
       store.unread,
     ]),
     builder: (context, _) {
+      // Neither profile yet: nothing to read before choosing one.
+      if (!store.has(ProfileType.creator)) return BecomeCreator(store: store);
       final work = store.work.value;
       final starting = work != null && work.posts.isEmpty;
       final name = store.user.firstName;

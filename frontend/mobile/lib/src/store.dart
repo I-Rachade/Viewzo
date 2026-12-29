@@ -222,6 +222,7 @@ class AppStore extends ChangeNotifier {
 
   /// Reads what the home of the open side shows.
   void openHome() {
+    if (user.profiles.isEmpty) return;
     money.ensure();
     if (mode == Mode.creator) {
       work.ensure();

@@ -92,7 +92,10 @@ class Panel extends StatelessWidget {
         children: [
           if (title != null || trailing != null)
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              // A link brings its own room to tap above and below.
+              crossAxisAlignment: trailing is VzLink
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
               spacing: 10,
               children: [
                 Expanded(child: Text(title ?? '', style: theme.textTheme.h4)),
@@ -544,9 +547,17 @@ class Chevron extends StatelessWidget {
 
 /// Rows with a hairline between them.
 class RowList extends StatelessWidget {
-  const RowList({super.key, required this.children, this.indent = 52});
+  const RowList({super.key, required this.children, this.indent});
   final List<Widget> children;
-  final double indent;
+
+  /// Where the lines between the rows start; under the texts by default.
+  final double? indent;
+
+  static double _textOf(Widget row) => switch (row) {
+    RowItem(:final icon, :final leading) when icon != null || leading != null =>
+      52,
+    _ => 0,
+  };
 
   @override
   Widget build(BuildContext context) => Column(
@@ -557,7 +568,7 @@ class RowList extends StatelessWidget {
           Divider(
             height: 1,
             thickness: 1,
-            indent: indent,
+            indent: indent ?? _textOf(child),
             color: ShadTheme.of(context).colorScheme.border,
           ),
         child,

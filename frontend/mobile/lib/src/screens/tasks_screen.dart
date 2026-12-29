@@ -92,7 +92,7 @@ class _TasksTabState extends State<TasksTab> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([store, store.work]),
     builder: (context, _) {
-      if (!store.has(ProfileType.creator)) return _BecomeCreator(store: store);
+      if (!store.has(ProfileType.creator)) return BecomeCreator(store: store);
       final work = store.work.value;
       return TabPage(
         onRefresh: store.work.load,
@@ -556,15 +556,15 @@ List<({String label, String name, String url, IconData icon})> filesOf(
   ];
 }
 
-class _BecomeCreator extends StatefulWidget {
-  const _BecomeCreator({required this.store});
+class BecomeCreator extends StatefulWidget {
+  const BecomeCreator({super.key, required this.store});
   final AppStore store;
 
   @override
-  State<_BecomeCreator> createState() => _BecomeCreatorState();
+  State<BecomeCreator> createState() => _BecomeCreatorState();
 }
 
-class _BecomeCreatorState extends State<_BecomeCreator> {
+class _BecomeCreatorState extends State<BecomeCreator> {
   bool _busy = false;
   String? _error;
 
@@ -576,7 +576,7 @@ class _BecomeCreatorState extends State<_BecomeCreator> {
     try {
       final store = widget.store;
       store.setUser(await store.api.activateProfile(ProfileType.creator));
-      store.work.load();
+      store.openHome();
       store.refreshTodo();
     } catch (e) {
       if (mounted) {
