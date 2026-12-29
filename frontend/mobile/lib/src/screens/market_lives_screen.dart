@@ -161,7 +161,7 @@ class _MarketLivesScreenState extends State<MarketLivesScreen> {
         if (l.live) OnAir(viewers: l.viewers),
         if (l.products.isNotEmpty)
           SizedBox(
-            height: 152,
+            height: 110 + MediaQuery.textScalerOf(context).scale(42),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: l.products.length,

@@ -11,6 +11,7 @@ import 'package:viewzo/src/api_client.dart';
 import 'package:viewzo/src/screens/home_screen.dart';
 import 'package:viewzo/src/session.dart';
 
+import 'backend.dart' show says;
 import 'memory_store.dart';
 
 Map<String, dynamic> userJson({
@@ -158,6 +159,14 @@ Future<void> reachPasswordStep(WidgetTester tester) async {
   expect(find.text('Ton mot de passe'), findsOneWidget);
 }
 
+/// From the profile to "Mes informations".
+Future<void> openDetails(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Mes informations'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Mes informations'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -176,7 +185,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(login, {'identifier': '+22890123456', 'password': 'secret123'});
-    expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
+    expect(find.text('Profil'), findsOneWidget);
     expect(session.api.token, 'token');
   });
 
@@ -205,7 +214,7 @@ void main() {
         'email': 'kofi@exemple.com',
         'acceptTerms': true,
       });
-      expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
+      expect(find.text('Profil'), findsOneWidget);
       expect(session.api.token, 'token');
     },
   );
@@ -277,12 +286,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(login, {'identifier': 'ama@exemple.com', 'password': 'secret123'});
-    expect(find.text('Tu es inscrit n° 237 (TG)'), findsOneWidget);
-    expect(find.text('Badge Fondateur'), findsOneWidget);
     await tester.tap(find.text('Profil'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('n° 237'), findsOneWidget);
+    expect(find.text('Fondateur'), findsOneWidget);
+    await openDetails(tester);
     expect(find.text('ama@exemple.com'), findsOneWidget);
-    expect(find.text('Ajouter un numéro'), findsOneWidget);
+    expect(find.text('Non renseigné'), findsWidgets);
     final store = session.store as MemoryStore;
     expect(store.values['viewzo.access'], 'token');
     expect(store.values['viewzo.refresh'], 'refresh');
@@ -329,10 +339,11 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Profil'));
     await tester.pumpAndSettle();
-    expect(find.text('kofi@exemple.com'), findsOneWidget);
-    expect(find.text('À confirmer'), findsOneWidget);
+    await openDetails(tester);
+    expect(find.text('kofi@exemple.com (à confirmer)'), findsOneWidget);
     await tester.tap(find.text('Confirmer'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Recevoir un code'));
@@ -363,11 +374,13 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Profil'));
     await tester.pumpAndSettle();
-    expect(find.text('Non renseigné'), findsOneWidget);
-    await tester.tap(find.text('Ajouter un numéro'));
+    await openDetails(tester);
+    await tester.tap(find.text('Numéro'));
     await tester.pumpAndSettle();
+    expect(find.text('Ajouter un numéro'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('contact')), '+22890123456');
     await tester.tap(find.text('Recevoir un code'));
     await tester.pumpAndSettle();
@@ -376,8 +389,7 @@ void main() {
     await tester.tap(find.text('Valider'));
     await tester.pumpAndSettle();
 
-    expect(find.text('+22890123456'), findsOneWidget);
-    expect(find.text('Non renseigné'), findsNothing);
+    expect(says('+228 90'), findsOneWidget);
   });
 
   testWidgets('asks a creator signed up by e-mail for a phone first', (
@@ -409,7 +421,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ajoute ton numéro'), findsOneWidget);
     expect(find.text('Profil'), findsNothing);
-    expect(find.text('Voir les campagnes'), findsOneWidget);
+    expect(find.text('Voir les tâches ouvertes'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('phone')), '90123456');
     await tester.tap(find.text('Recevoir un code'));

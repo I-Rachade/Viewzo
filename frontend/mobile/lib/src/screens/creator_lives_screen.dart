@@ -522,14 +522,17 @@ class _PrepareLiveState extends State<PrepareLive> {
         ('prices', 'Je connais les prix et le stock'),
         ('told', 'J’ai annoncé le live sur mon compte'),
       ])
-        CheckboxListTile(
-          value: _done.contains(key),
-          onChanged: (_) => _toggle(key),
-          title: Text(label, style: const TextStyle(fontSize: 15)),
-          controlAffinity: ListTileControlAffinity.leading,
-          contentPadding: EdgeInsets.zero,
-          visualDensity: VisualDensity.compact,
-          activeColor: VzColors.violet,
+        Material(
+          type: MaterialType.transparency,
+          child: CheckboxListTile(
+            value: _done.contains(key),
+            onChanged: (_) => _toggle(key),
+            title: Text(label, style: const TextStyle(fontSize: 15)),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            activeColor: VzColors.violet,
+          ),
         ),
     ],
   );
