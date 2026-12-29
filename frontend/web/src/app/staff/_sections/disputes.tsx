@@ -11,6 +11,7 @@ import {
   StaffDispute,
   staffDisputesApi,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { confirmed } from "./confirm";
 import { DATE, useQueue } from "./use-queue";
 
@@ -96,7 +97,7 @@ function DisputeCard({
         {DATE.format(new Date(d.createdAt))} : « {d.reason} »
       </p>
       <p className="hint">
-        {REVIEW_STATUS_LABELS[p.reviewStatus]} · {p.validViews.toLocaleString("fr-FR")} vues
+        {REVIEW_STATUS_LABELS[p.reviewStatus]} · {count(p.validViews)} vues
         validées · {formatFcfa(p.earned)} gelés ·{" "}
         <Link href={`/staff/publications/${p.id}`}>Ouvrir le dossier</Link>
         {p.postUrl && (

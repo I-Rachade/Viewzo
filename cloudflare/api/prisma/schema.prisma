@@ -60,6 +60,9 @@ model User {
   // The terms the person agreed to last, being 18 or older (src/terms.ts).
   termsVersion     String?
   termsAcceptedAt  DateTime?
+  // What the person wants to hear about and where, as JSON; null: the
+  // defaults of src/notification-settings.ts.
+  notificationSettings String?
   // Account deleted by its owner: the row stays, without anything that names
   // the person, because the wallet history points to it (src/account-deletion.ts).
   deletedAt        DateTime?
@@ -857,10 +860,13 @@ model Notification {
   // Path inside the web or app the notification leads to.
   link      String?
   readAt    DateTime?
+  // Waits to go out by e-mail too (src/notification-mails.ts).
+  emailDue  Boolean          @default(false)
   createdAt DateTime         @default(now())
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+  @@index([emailDue, createdAt])
 }
 
 // A creator's login on a platform, so Viewzo can read their posts' views.

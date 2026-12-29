@@ -20,6 +20,7 @@ import {
   sessionVersion,
   StaffOverview,
   staffApi,
+  Todo,
   UserView,
 } from "@/lib/api";
 
@@ -43,6 +44,10 @@ interface Session {
   mode: Mode;
   setMode: (mode: Mode) => void;
   unread: number;
+  // What waits for this person, most urgent first.
+  todo: Todo[];
+  todoReady: boolean;
+  // Counters and list, after something was read or done.
   refreshUnread: () => void;
   // Back-office counters for the menu, staff only.
   staff: StaffOverview | null;
@@ -78,6 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [user, setUser] = useState<UserView | null | undefined>(undefined);
   const [unread, setUnread] = useState(0);
+  const [todo, setTodo] = useState<Todo[] | null>(null);
   const [staff, setStaff] = useState<StaffOverview | null>(null);
   const [modules, setModules] = useState<ModuleKey[]>([]);
   const chosenMode = useSyncExternalStore(
@@ -89,6 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refreshUnread = useCallback(() => {
     notificationsApi.unread().then((r) => setUnread(r.unread), () => {});
+    notificationsApi.todo().then(setTodo, () => {});
   }, []);
   const refreshStaff = useCallback(() => {
     staffApi.overview().then(setStaff, () => {});
@@ -155,6 +162,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void endSession();
     loaded.current = sessionVersion();
     setUser(null);
+    // The next person on this device must not see them.
+    setUnread(0);
+    setTodo(null);
+    setStaff(null);
   }
 
   return (
@@ -164,6 +175,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         mode,
         setMode,
         unread,
+        todo: todo ?? [],
+        todoReady: todo !== null,
         refreshUnread,
         staff,
         refreshStaff,
@@ -178,12 +191,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// The logged-in user; sends visitors who aren't logged in to the login page.
+/** Where to go after signing in: the page asked for, never another site. */
+export function pageAfterLogin(wanted: string | null) {
+  return wanted && /^\/[a-z]/.test(wanted) ? wanted : "/dashboard";
+}
+
+/** The login page, leading back to the current one. */
+export function loginHere() {
+  const here = window.location.pathname + window.location.search;
+  return here === "/dashboard"
+    ? "/login"
+    : `/login?suite=${encodeURIComponent(here)}`;
+}
+
+// The logged-in user; sends visitors who aren't logged in to the login page,
+// and back here once they are.
 export function useRequireUser() {
   const router = useRouter();
   const { user } = useSession();
   useEffect(() => {
-    if (user === null) router.replace("/login");
+    if (user === null) router.replace(loginHere());
   }, [user, router]);
   return user ?? null;
 }

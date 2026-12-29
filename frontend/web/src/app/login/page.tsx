@@ -4,13 +4,17 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { authApi, setToken } from "@/lib/api";
-import { LoadingCard } from "../loading-card";
 import { AuthScreen } from "../_auth/auth-screen";
+import { CodeField } from "../_auth/code-field";
+import { ContactField, showContact, useContact } from "../_auth/contact-field";
 import { PasswordInput } from "../_auth/password-input";
-import { fullNumber, PhoneField } from "../_auth/phone-field";
 import { useAction } from "../_auth/use-action";
+import { useResend } from "../_auth/use-resend";
+import { Icon } from "../_shell/icons";
+import { pageAfterLogin } from "../_shell/session";
+import { LoadingCard } from "../loading-card";
 
-type Kind = "phone" | "email";
+const PROMISE = "Content de te revoir.";
 
 export default function LoginPage() {
   return (
@@ -20,92 +24,190 @@ export default function LoginPage() {
   );
 }
 
-// Number or e-mail with the password.
+// A code on WhatsApp (or by e-mail), or the password.
 function Login() {
   const router = useRouter();
-  const [kind, setKind] = useState<Kind>(
-    useSearchParams().get("mode") === "email" ? "email" : "phone",
+  const params = useSearchParams();
+  const contact = useContact(
+    params.get("identifiant") ?? "",
+    params.get("mode") === "email" ? "email" : "phone",
   );
-  const [country, setCountry] = useState("TG");
-  const [number, setNumber] = useState("");
-  const [email, setEmail] = useState("");
+  const [step, setStep] = useState<"contact" | "password" | "code">("contact");
   const [password, setPassword] = useState("");
-  const { busy, error, run } = useAction();
+  const [code, setCode] = useState("");
+  const { busy, error, run, setError } = useAction();
+  const resend = useResend();
 
-  const identifier = kind === "phone" ? fullNumber(country, number) : email;
+  function enter(token: string) {
+    setToken(token);
+    router.push(pageAfterLogin(params.get("suite")));
+  }
 
-  function login(e: FormEvent) {
+  function sendCode(channel?: "whatsapp" | "sms") {
+    run(async () => {
+      await authApi.codeStart(contact.value, channel);
+      resend.markSent();
+      setCode("");
+      setStep("code");
+    });
+  }
+
+  function withPassword(e: FormEvent) {
     e.preventDefault();
     run(
-      async () => {
-        const res = await authApi.login(identifier, password);
-        setToken(res.accessToken);
-        router.push("/dashboard");
-      },
+      async () =>
+        enter((await authApi.login(contact.value, password)).accessToken),
       (err) => {
         // Accounts from the code-only login set their password first.
         if (err.code !== "PASSWORD_NOT_SET") return false;
         router.push(
-          `/mot-de-passe-oublie?premier=1&identifiant=${encodeURIComponent(identifier)}`,
+          `/mot-de-passe-oublie?premier=1&identifiant=${encodeURIComponent(contact.value)}`,
         );
         return true;
       },
     );
   }
 
-  return (
-    <AuthScreen title="Connexion">
-      <form className="stack" onSubmit={login}>
-        <div className="segmented" role="tablist">
-          {(["phone", "email"] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              aria-selected={kind === k}
-              className={kind === k ? "selected" : ""}
-              onClick={() => setKind(k)}
-            >
-              {k === "phone" ? "Téléphone" : "E-mail"}
-            </button>
-          ))}
-        </div>
-        {kind === "phone" ? (
-          <PhoneField
-            country={country}
-            onCountry={setCountry}
-            value={number}
-            onChange={setNumber}
+  function withCode(e: FormEvent) {
+    e.preventDefault();
+    run(
+      async () =>
+        enter((await authApi.codeLogin(contact.value, code)).accessToken),
+      (err) => {
+        // The team signs in with a password only.
+        if (err.code === "PASSWORD_LOGIN_REQUIRED") setStep("password");
+        return false;
+      },
+    );
+  }
+
+  if (step === "code") {
+    return (
+      <AuthScreen
+        title="Entre le code reçu"
+        promise={PROMISE}
+        onBack={() => {
+          setError(null);
+          setStep("contact");
+        }}
+        hint={
+          <>
+            Si un compte existe, le code est envoyé à{" "}
+            <b>{showContact(contact.value)}</b>.
+          </>
+        }
+      >
+        <form className="stack" onSubmit={withCode}>
+          <CodeField
+            value={code}
+            onChange={setCode}
+            waitMs={resend.waitMs}
+            busy={busy}
+            onResend={() => sendCode()}
+            other={
+              contact.kind === "phone" && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy}
+                  onClick={() => sendCode("sms")}
+                >
+                  Le recevoir par SMS
+                </button>
+              )
+            }
           />
-        ) : (
-          <label>
-            Ton adresse e-mail
-            <input
-              type="email"
-              autoComplete="email"
-              placeholder="toi@exemple.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </label>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button disabled={busy || code.length < 6}>Continuer</button>
+        </form>
+        <div className="auth-links">
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setError(null);
+              setStep("password");
+            }}
+          >
+            Utiliser mon mot de passe
+          </button>
+          <Link href="/inscription">Créer un compte</Link>
+        </div>
+      </AuthScreen>
+    );
+  }
+
+  const byPassword = step === "password";
+  return (
+    <AuthScreen title="Se connecter" promise={PROMISE}>
+      <form
+        className="stack"
+        onSubmit={
+          byPassword
+            ? withPassword
+            : (e) => {
+                e.preventDefault();
+                sendCode();
+              }
+        }
+      >
+        <ContactField contact={contact} />
+        {byPassword && (
+          <PasswordInput
+            label="Mot de passe"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+          />
         )}
-        <PasswordInput
-          label="Mot de passe"
-          value={password}
-          onChange={setPassword}
-          autoComplete="current-password"
-        />
-        <Link className="auth-forgot" href="/mot-de-passe-oublie">
-          Mot de passe oublié ?
-        </Link>
-        <button disabled={busy}>Se connecter</button>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {byPassword ? (
+          <>
+            <button disabled={busy || !contact.ready || !password}>
+              Se connecter
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setStep("contact")}
+            >
+              Recevoir plutôt un code
+            </button>
+          </>
+        ) : (
+          <>
+            <button disabled={busy || !contact.ready}>
+              {contact.kind === "phone" ? (
+                <>
+                  <Icon name="chat" />
+                  Recevoir un code sur WhatsApp
+                </>
+              ) : (
+                "Recevoir un code par e-mail"
+              )}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setStep("password")}
+            >
+              Utiliser mon mot de passe
+            </button>
+          </>
+        )}
       </form>
-      {error && <p className="error">{error}</p>}
-      <p className="auth-foot">
-        Pas encore de compte ?{" "}
-        <Link href="/inscription">Commencer avec ton numéro</Link>
-      </p>
+      <div className="auth-links">
+        <Link href="/mot-de-passe-oublie">Mot de passe oublié</Link>
+        <Link href="/inscription">Créer un compte</Link>
+      </div>
     </AuthScreen>
   );
 }

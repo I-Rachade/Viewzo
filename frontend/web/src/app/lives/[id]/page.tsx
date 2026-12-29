@@ -11,6 +11,7 @@ import {
   SESSION_STATUS_LABELS,
   SESSION_STATUS_TONES,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { LoadingCard } from "../../loading-card";
 import { useRequireUser } from "../../_shell/session";
 import {
@@ -130,7 +131,7 @@ export default function CreatorLiveScreen() {
         )}
         {session.status === "ENDED" && (
           <p>
-            {session.peakViewers.toLocaleString("fr-FR")} spectateurs au plus
+            {count(session.peakViewers)} spectateurs au plus
             fort · {PAYOUT_LABELS[session.payout]}
             {session.earned > 0 ? ` · ${formatFcfa(session.earned)}` : ""}
             {session.payoutReason ? ` · ${session.payoutReason}` : ""}

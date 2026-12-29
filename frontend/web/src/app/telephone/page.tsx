@@ -3,10 +3,11 @@
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { authApi } from "@/lib/api";
-import { countryName, flagOf } from "../country-select";
+import { countryName } from "../country-select";
 import { useRequireUser, useSession } from "../_shell/session";
 import { AuthScreen } from "../_auth/auth-screen";
 import { CodeField } from "../_auth/code-field";
+import { fullNumber, PhoneField, showNumber } from "../_auth/phone-field";
 import { useAction } from "../_auth/use-action";
 import { useResend } from "../_auth/use-resend";
 
@@ -16,10 +17,11 @@ export default function PhonePage() {
   const router = useRouter();
   const user = useRequireUser();
   const { updateUser, setMode, logout } = useSession();
+  const [country, setCountry] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState("");
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
   const resend = useResend();
 
   useEffect(() => {
@@ -27,10 +29,11 @@ export default function PhonePage() {
   }, [user, router]);
 
   if (!user) return null;
+  const number = fullNumber(country ?? user.country, phone);
 
   function sendCode() {
     run(async () => {
-      const res = await authApi.contactRequest(phone);
+      const res = await authApi.contactRequest(number);
       resend.markSent();
       setSentTo(res.sentTo);
       setCode("");
@@ -45,67 +48,74 @@ export default function PhonePage() {
   function submitCode(e: FormEvent) {
     e.preventDefault();
     run(async () => {
-      updateUser(await authApi.contactVerify(phone, code));
+      updateUser(await authApi.contactVerify(number, code));
       router.replace("/dashboard");
     });
   }
 
+  const problem = error && (
+    <p className="error" role="alert">
+      {error}
+    </p>
+  );
   const isAdvertiser = user.profiles.some((p) => p.type === "ADVERTISER");
 
   return (
-    <AuthScreen title="Ajoute ton numéro">
-      <p>
-        Pour accepter des campagnes et être payé, confirme ton numéro de
-        téléphone. Tu recevras un code par SMS.
-      </p>
-
+    <AuthScreen
+      title={sentTo === null ? "Ajoute ton numéro" : "Entre le code reçu"}
+      hint={
+        sentTo === null ? (
+          <>
+            Pays de ton compte : {countryName(user.country)}. Le numéro doit
+            être de ce pays.
+          </>
+        ) : (
+          <>
+            Envoyé par SMS au <b>{showNumber(sentTo)}</b>.
+          </>
+        )
+      }
+      promise="Une dernière étape."
+      text="Ton numéro sert à te connecter et à recevoir ton argent."
+      onBack={
+        sentTo === null
+          ? undefined
+          : () => {
+              setError(null);
+              setSentTo(null);
+            }
+      }
+    >
       {sentTo === null ? (
         <form className="stack" onSubmit={submitPhone}>
-          <p className="hint">
-            Pays de ton compte : {flagOf(user.country)}{" "}
-            {countryName(user.country)}. Le numéro doit être de ce pays.
-          </p>
-          <label>
-            Numéro de téléphone
-            <input
-              type="tel"
-              autoComplete="tel"
-              placeholder={user.country === "TG" ? "+228 90 12 34 56" : "Ton numéro"}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              required
-            />
-          </label>
-          <button disabled={busy}>Recevoir un code</button>
+          <PhoneField
+            country={country ?? user.country}
+            onCountry={setCountry}
+            value={phone}
+            onChange={setPhone}
+          />
+          {problem}
+          <button disabled={busy || !phone.trim()}>Recevoir un code</button>
         </form>
       ) : (
         <form className="stack" onSubmit={submitCode}>
           <CodeField
-            sentTo={sentTo}
             value={code}
             onChange={setCode}
             waitMs={resend.waitMs}
             busy={busy}
             onResend={sendCode}
           />
-          <button disabled={busy}>Valider</button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setSentTo(null)}
-          >
-            Modifier le numéro
-          </button>
+          {problem}
+          <button disabled={busy || code.length < 6}>Continuer</button>
         </form>
       )}
 
-      {error && <p className="error">{error}</p>}
-
-      <div className="stack">
+      <div className="auth-links">
         {isAdvertiser && (
           <button
             type="button"
-            className="secondary"
+            className="link"
             onClick={() => {
               setMode("ADVERTISER");
               router.replace("/dashboard");
@@ -116,7 +126,7 @@ export default function PhonePage() {
         )}
         <button
           type="button"
-          className="secondary"
+          className="link"
           onClick={() => {
             logout();
             router.replace("/login");

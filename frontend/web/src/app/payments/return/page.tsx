@@ -39,7 +39,7 @@ function PaymentStatus() {
     return () => clearTimeout(timer);
   }, [reference]);
 
-  const back = payment?.campaignId ? "/campaigns" : "/wallet";
+  const back = payment?.campaignId ? "/campaigns" : "/portefeuille";
 
   return (
     <div className="card">

@@ -5,14 +5,14 @@ export type Role = "CREATOR" | "ADVERTISER";
 const ROLES: { role: Role; title: string; hint: string; icon: IconName }[] = [
   {
     role: "CREATOR",
-    title: "Créateur",
-    hint: "Gagner avec mes vues",
-    icon: "trend",
+    title: "Gagner avec mes vues",
+    hint: "Je publie pour des marques",
+    icon: "play",
   },
   {
     role: "ADVERTISER",
-    title: "Annonceur",
-    hint: "Faire connaître ma marque",
+    title: "Promouvoir ma marque",
+    hint: "Je lance une campagne",
     icon: "megaphone",
   },
 ];
@@ -26,7 +26,7 @@ export function RolePicker({
   onChange: (role: Role) => void;
 }) {
   return (
-    <div className="role-pick" role="radiogroup" aria-label="Ton profil">
+    <div className="role-pick" role="radiogroup" aria-label="Que veux-tu faire ?">
       {ROLES.map((r) => (
         <button
           key={r.role}
@@ -43,6 +43,7 @@ export function RolePicker({
             <strong>{r.title}</strong>
             <small>{r.hint}</small>
           </span>
+          {value === r.role && <Icon name="check" />}
         </button>
       ))}
     </div>

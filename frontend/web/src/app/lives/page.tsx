@@ -14,16 +14,11 @@ import {
   SESSION_STATUS_TONES,
   WEEKDAYS,
 } from "@/lib/api";
+import { count, day, dayTime, hour } from "@/lib/format";
 import { LoadingCard } from "../loading-card";
 import { useRequireUser } from "../_shell/session";
 import { isUnavailable, UNAVAILABLE } from "../live/unavailable";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-const DAY = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
-const HOUR = new Intl.DateTimeFormat("fr-FR", { timeStyle: "short" });
 
 // "datetime-local" value of a date, in the browser's time zone.
 function toLocal(d: Date) {
@@ -127,7 +122,7 @@ export default function CreatorLivesPage() {
         {eligibility.tiktok && (
           <p>
             Ton compte : <b>@{eligibility.tiktok.username}</b> ·{" "}
-            {eligibility.tiktok.followers.toLocaleString("fr-FR")} abonnés
+            {count(eligibility.tiktok.followers)} abonnés
           </p>
         )}
         {!eligibility.eligible && (
@@ -215,9 +210,9 @@ export default function CreatorLivesPage() {
                 </span>
                 <br />
                 <small>
-                  {s.startedAt ? DATE.format(new Date(s.startedAt)) : ""}
+                  {s.startedAt ? dayTime(s.startedAt) : ""}
                   {s.status === "ENDED"
-                    ? ` · ${s.peakViewers.toLocaleString("fr-FR")} spectateurs · ${PAYOUT_LABELS[s.payout]}`
+                    ? ` · ${count(s.peakViewers)} spectateurs · ${PAYOUT_LABELS[s.payout]}`
                     : ""}
                   {s.payoutReason ? ` · ${s.payoutReason}` : ""}
                 </small>
@@ -271,8 +266,8 @@ function OfferCard({
       </header>
       <p>
         {offer.shop ? `${offer.shop} · ` : ""}
-        {DAY.format(new Date(offer.startsAt))} →{" "}
-        {offer.endsAt ? DAY.format(new Date(offer.endsAt)) : "?"}
+        {day(offer.startsAt)} →{" "}
+        {offer.endsAt ? day(offer.endsAt) : "?"}
         {offer.demo ? " · démo" : ""}
       </p>
       <p>
@@ -355,9 +350,9 @@ function PlannedCard({
       {session.booking ? (
         <p>
           Réservé par {session.offer.shop ?? "une boutique"} ·{" "}
-          {DATE.format(new Date(session.booking.startsAt))}
+          {dayTime(session.booking.startsAt)}
           {session.booking.endsAt
-            ? ` → ${HOUR.format(new Date(session.booking.endsAt))}`
+            ? ` → ${hour(session.booking.endsAt)}`
             : ""}{" "}
           · <b>{formatFcfa(session.booking.earning)}</b> pour toi à partir de 80
           % du temps en live
@@ -365,10 +360,10 @@ function PlannedCard({
       ) : (
         <p>
           {session.scheduledAt
-            ? `Prévu ${DATE.format(new Date(session.scheduledAt))}`
+            ? `Prévu ${dayTime(session.scheduledAt)}`
             : ""}
           {session.offer.endsAt
-            ? ` · au plus tard le ${DATE.format(new Date(session.offer.endsAt))}`
+            ? ` · au plus tard le ${dayTime(session.offer.endsAt)}`
             : ""}
         </p>
       )}
@@ -456,14 +451,14 @@ function BookingRequest({
       </header>
       <p>
         {session.offer.shop ?? "Une boutique"} réserve ton live le{" "}
-        <b>{DATE.format(new Date(b.startsAt))}</b> pendant {hours} h.
+        <b>{dayTime(b.startsAt)}</b> pendant {hours} h.
       </p>
       <p>
         <b>{formatFcfa(b.earning)}</b> pour toi ({formatFcfa(b.hourlyRate)} de
         l’heure, part Viewzo déduite), versés après le live si au moins 80 % du
         temps est lu sur TikTok.
         {b.respondBy
-          ? ` Réponds avant le ${DATE.format(new Date(b.respondBy))}.`
+          ? ` Réponds avant le ${dayTime(b.respondBy)}.`
           : ""}
       </p>
       {session.offer.products.length > 0 && (

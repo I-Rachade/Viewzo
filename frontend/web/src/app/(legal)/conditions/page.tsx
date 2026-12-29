@@ -4,7 +4,7 @@ import { MIN_PAID_VIEWS } from "@/lib/api";
 import { LegalPage, Publisher } from "../legal-page";
 
 export const metadata: Metadata = {
-  title: "Conditions d’utilisation · Viewzo",
+  title: "Conditions d’utilisation",
   description: "Les règles entre Viewzo, les créateurs et les annonceurs.",
 };
 

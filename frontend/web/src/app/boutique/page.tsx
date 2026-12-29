@@ -27,6 +27,7 @@ import {
   BookingWindow,
   WEEKDAYS,
 } from "@/lib/api";
+import { count, dayTime } from "@/lib/format";
 import { CountrySelect } from "../country-select";
 import { LoadingCard } from "../loading-card";
 import { isOff, OFF_TEXT } from "../marche/market-parts";
@@ -37,10 +38,6 @@ import styles from "./boutique.module.css";
 
 type Tab = "boutique" | "produits" | "lives" | "commandes";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 export default function BoutiquePage() {
   return (
@@ -1005,7 +1002,7 @@ function Orders() {
                 {o.variant ? ` (${o.variant})` : ""}
               </p>
               <small className="hint">
-                {DATE.format(new Date(o.createdAt))}
+                {dayTime(o.createdAt)}
               </small>
               <OrderDelivery
                 o={o}
@@ -1240,7 +1237,7 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
               <p className="hint">
                 {formatFcfa(l.booking.price)} en séquestre
                 {l.sessions[0]?.status === "INVITED" && l.booking.respondBy
-                  ? ` · réponse du créateur attendue avant le ${DATE.format(new Date(l.booking.respondBy))}`
+                  ? ` · réponse du créateur attendue avant le ${dayTime(l.booking.respondBy)}`
                   : ""}
                 {l.booking.cost > 0
                   ? ` · ${formatFcfa(l.booking.cost)} payés au créateur`
@@ -1264,7 +1261,7 @@ function Lives({ defaultTiktok }: { defaultTiktok: string }) {
                 <div key={s.id} className={styles.liveSession}>
                   <span className={`pill ${tone}`}>{label}</span>
                   <span>
-                    {at ? DATE.format(new Date(at)) : "Heure à choisir"} ·{" "}
+                    {at ? dayTime(at) : "Heure à choisir"} ·{" "}
                     <a href={s.tiktokUrl} target="_blank" rel="noreferrer">
                       @{s.tiktokUsername}
                     </a>
@@ -1531,7 +1528,7 @@ function BookCreator({
                 <span>{formatFcfa(c.hourlyRate)} / heure</span>
               </header>
               <p className="hint">
-                {c.followers.toLocaleString("fr-FR")} abonnés ·{" "}
+                {count(c.followers)} abonnés ·{" "}
                 {c.livesDone} live{c.livesDone > 1 ? "s" : ""} fait
                 {c.livesDone > 1 ? "s" : ""}
               </p>

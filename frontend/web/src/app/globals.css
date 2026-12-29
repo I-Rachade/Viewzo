@@ -296,10 +296,6 @@ button.coral:hover:not(:disabled),
   color: var(--muted);
 }
 
-.container:has(.wide) {
-  max-width: 720px;
-}
-
 h2 {
   margin: 8px 0 0;
   font-size: 1.15rem;
@@ -619,69 +615,118 @@ a.chip {
   animation: vz-shimmer 1.2s linear infinite;
 }
 
-/* Sign-in screens: dark Viewzo header, the form on a sheet below. */
 .stack {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
+/* Sign-in screens: the promise on the left, the form on the right; on a phone
+   only the form. */
 .auth {
-  display: flex;
-  flex-direction: column;
-  border-radius: 24px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  animation: vz-rise var(--wide) var(--ease-out) backwards;
-}
-
-.auth-head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 32px 24px 54px;
-  text-align: center;
-  color: #f1f0f7;
-  background: radial-gradient(120% 90% at 50% 0%, #3a2a7a 0%, var(--ink) 70%);
-}
-
-.auth-head strong {
-  font-family: var(--display);
-  font-size: 1.6rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.auth-head p {
-  color: #a3a1b5;
-  font-size: 0.9rem;
-}
-
-.auth-sheet {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: -26px;
-  padding: 26px 20px 20px;
-  border-radius: 26px 26px 0 0;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   background: var(--surface);
 }
 
+.auth-side {
+  display: flex;
+  flex-direction: column;
+  padding: 44px clamp(32px, 4.2vw, 60px);
+  color: #fff;
+  background: radial-gradient(circle at 30% 20%, #3a2b8f, #16151d 62%);
+}
+
+.auth-promise {
+  margin: auto 0;
+  padding-bottom: 44px;
+  max-width: 560px;
+}
+
+.auth-promise strong {
+  display: block;
+  font-family: var(--display);
+  font-size: clamp(2.1rem, 3.1vw, 2.75rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.auth-promise p {
+  margin-top: 14px;
+  color: #d8d5e6;
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.auth-promise ul {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.auth-promise li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #d8d5e6;
+}
+
+.auth-promise li svg {
+  flex: none;
+  color: #7be0b0;
+}
+
+.auth-form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 44px 24px;
+}
+
+.auth-sheet {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: vz-rise var(--wide) var(--ease-out) backwards;
+}
+
+.auth-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.auth-top .auth-mark {
+  display: none;
+}
+
+.auth-top > strong {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .auth-sheet h1 {
-  font-size: 1.6rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+.auth-sheet h1 + p {
+  margin-top: -8px;
 }
 
 .auth input,
 .auth select {
-  min-height: 50px;
-  background: var(--field);
-}
-
-.auth input:focus,
-.auth select:focus {
-  background: var(--surface);
+  min-height: 52px;
 }
 
 .auth .segmented {
@@ -695,61 +740,84 @@ a.chip {
   min-height: 40px;
   border-radius: 10px;
   color: var(--muted);
+  font-size: 0.92rem;
 }
 
 .auth .segmented button.selected {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
-}
-
-.auth .chip {
-  border-radius: 14px;
-  padding: 14px;
-  background: var(--field);
-}
-
-a.auth-forgot {
-  align-self: flex-end;
-  margin-top: -6px;
-  font-size: 0.9rem;
-}
-
-.auth-foot {
-  margin-top: auto;
-  padding-top: 8px;
-  text-align: center;
-}
-
-/* The landing screen. */
-.hero {
   background: var(--ink);
-  color: #f1f0f7;
-  border-radius: 24px;
-  padding: 48px 24px 32px;
+  color: #fff;
+}
+
+.auth-links {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 20px;
+}
+
+.auth-links a,
+.auth-links button.link {
+  display: inline-flex;
   align-items: center;
-  text-align: center;
-  gap: 24px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
 }
 
-.hero h1 {
-  font-size: 2.5rem;
-  font-weight: 800;
-  letter-spacing: -0.03em;
+/* Six boxes drawn behind one real field, so that a code can be pasted or
+   filled in by the phone. */
+.code-field {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
 }
 
-.hero p {
-  color: #a3a1b5;
+.code-field span {
+  display: grid;
+  place-items: center;
+  height: 58px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font: 800 1.4rem var(--display);
 }
 
-.hero .promise {
-  font-size: 1.05rem;
+.code-field span.filled,
+.code-field input:focus ~ span.next {
+  border-color: var(--accent);
 }
 
-.hero .button {
+.auth .code-field input,
+.code-field input {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+  cursor: text;
+}
+
+@media (max-width: 860px) {
+  .auth {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-side {
+    display: none;
+  }
+
+  .auth-form {
+    align-items: flex-start;
+    padding: max(20px, env(safe-area-inset-top)) 20px
+      max(28px, env(safe-area-inset-bottom));
+  }
+
+  .auth-top .auth-mark {
+    display: inline-flex;
+  }
 }
 
 .rise {
@@ -1014,12 +1082,11 @@ a.nav-item.active {
   text-align: center;
 }
 
-a.nav-item.profile {
+.nav-group.foot {
   margin-top: auto;
 }
 
 button.nav-item.logout {
-  margin-top: -14px;
   color: var(--muted);
 }
 
@@ -1042,11 +1109,12 @@ button.nav-item.logout {
   flex-direction: column;
 }
 
+/* Phones only: the menu holds all of it on a wide screen. */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 5;
-  display: flex;
+  display: none;
   align-items: center;
   gap: 10px;
   padding: max(10px, env(safe-area-inset-top)) 24px 10px;
@@ -1059,16 +1127,11 @@ button.nav-item.logout {
   flex: 1;
 }
 
-a.topbar-brand,
-button.icon-button.menu-button {
-  display: none;
-}
-
 .icon-button,
 button.icon-button {
   position: relative;
-  min-height: 40px;
-  width: 40px;
+  min-height: 44px;
+  width: 44px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -1113,12 +1176,23 @@ a.avatar {
 
 .shell .container {
   width: 100%;
-  padding-top: 32px;
+  max-width: 1192px;
+  padding: 28px 36px 48px;
 }
 
-/* Wide pages (back-office tables, reports) use the room they get. */
-.container:has(.full) {
-  max-width: 1120px;
+/* A single sheet in the frame: a form or a list, not wider than it reads. */
+.shell .container > .card {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+.shell .container > .card.wide {
+  max-width: 760px;
+}
+
+/* Wide pages (tables, reports) use the room they get. */
+.shell .container > .card.full {
+  max-width: none;
 }
 
 .tabbar {
@@ -1156,17 +1230,12 @@ a.avatar {
   }
 
   .topbar {
+    display: flex;
     padding: 8px 16px;
   }
 
-  a.topbar-brand,
-  button.icon-button.menu-button {
-    display: flex;
-  }
-
   .shell .container {
-    padding-top: 20px;
-    padding-bottom: 96px;
+    padding: 20px 16px 104px;
   }
 
   .tabbar {
@@ -1174,8 +1243,8 @@ a.avatar {
     inset: auto 0 0 0;
     z-index: 5;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    gap: 2px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
     background: var(--surface);
     border-top: 1px solid var(--border);
   }
@@ -1185,21 +1254,30 @@ a.avatar {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
+    justify-content: center;
+    gap: 3px;
+    min-height: 54px;
     padding: 4px 0;
+    border-radius: 16px;
     color: var(--muted);
-    font-size: 0.68rem;
+    font-size: 0.7rem;
     font-weight: 600;
     text-decoration: none;
   }
 
   .tabbar a.active {
-    color: var(--accent);
+    background: var(--accent-tint);
+    color: var(--on-accent-tint);
   }
 
   .tabbar .dot {
-    right: calc(50% - 20px);
-    top: 0;
+    right: calc(50% - 22px);
+    top: 2px;
+  }
+
+  a.nav-item,
+  button.nav-item {
+    min-height: 46px;
   }
 }
 
@@ -1586,12 +1664,8 @@ a.notification {
   min-width: 0;
 }
 
-/* Phones: the page itself is the surface, edge to edge, like the app. */
+/* Phones: edge to edge, like the app. */
 @media (max-width: 600px) {
-  body {
-    background: var(--surface);
-  }
-
   /* Signed-out pages; the app frame pads its own content. */
   body > .container {
     min-height: 100dvh;
@@ -1613,37 +1687,6 @@ a.notification {
   /* The page reaches under the notch, so the top bar keeps clear of it. */
   .topbar {
     padding-top: max(8px, env(safe-area-inset-top));
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
-  }
-
-  /* Sign-in screens fill the phone the same way. */
-  .auth {
-    min-height: 100dvh;
-    margin: calc(-1 * max(24px, env(safe-area-inset-top))) -16px
-      calc(-1 * max(32px, env(safe-area-inset-bottom)));
-    border: none;
-    border-radius: 0;
-  }
-
-  .auth-head {
-    padding-top: max(28px, calc(env(safe-area-inset-top) + 12px));
-  }
-
-  .auth-sheet {
-    padding-bottom: max(20px, env(safe-area-inset-bottom));
-  }
-
-  /* The landing screen covers its page's padding instead of the page
-     reacting to it: pages left behind stay in the DOM, hidden, so a
-     :has(.hero) rule would also darken the next page. */
-  .hero {
-    min-height: 100dvh;
-    margin: calc(-1 * max(24px, env(safe-area-inset-top))) -16px
-      calc(-1 * max(32px, env(safe-area-inset-bottom)));
-    border-radius: 0;
-    justify-content: center;
-    padding: max(48px, env(safe-area-inset-top)) 24px
-      max(32px, env(safe-area-inset-bottom));
   }
 }
 
@@ -1671,8 +1714,7 @@ a.notification {
 }
 
 .auth .country-trigger {
-  min-height: 50px;
-  background: var(--field);
+  min-height: 52px;
 }
 
 .country-flags {
@@ -1788,61 +1830,33 @@ ul.files {
   gap: 12px;
 }
 
-/* Way in: phone first, recap of what was given, profile cards, Google. */
-.signup-recap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--accent-tint);
-  color: var(--text);
-  font-weight: 600;
-  font-size: 0.9rem;
-}
-
-.signup-recap svg {
-  flex: none;
-  color: var(--accent);
-}
-
-.signup-recap span {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-
-.signup-recap .link {
-  min-height: 0;
-  padding: 0;
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-weight: 600;
-}
-
+/* Way in: the two profiles to start with, and the number. */
 .role-pick {
   display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
 
 .role-card {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  min-height: 0;
-  padding: 14px;
-  border-radius: 16px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
   border: 1.5px solid var(--border);
-  background: var(--field);
+  background: var(--surface);
   color: var(--text);
   text-align: left;
 }
 
 .role-card.selected {
   border-color: var(--accent);
-  background: var(--accent-tint);
+  background: color-mix(in srgb, var(--accent-tint) 45%, var(--surface));
+}
+
+.role-card > svg:last-child {
+  margin-left: auto;
+  color: var(--accent);
 }
 
 .role-icon {
@@ -1853,10 +1867,6 @@ ul.files {
   border-radius: 12px;
   background: var(--accent-tint);
   color: var(--accent);
-}
-
-.role-card.selected .role-icon {
-  background: var(--surface);
 }
 
 .role-text {
@@ -1890,8 +1900,8 @@ ul.files {
   display: flex;
   align-items: center;
   border: 1.5px solid var(--border);
-  border-radius: 12px;
-  background: var(--field);
+  border-radius: 14px;
+  background: var(--surface);
 }
 
 .phone-input:focus-within {

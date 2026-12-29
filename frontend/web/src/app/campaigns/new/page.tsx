@@ -38,8 +38,10 @@ import {
   UploadCancelled,
   UploadProgress,
 } from "@/lib/campaign-upload";
+import { count } from "@/lib/format";
 import { CountryMultiSelect } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
+import { loginHere } from "../../_shell/session";
 
 // Content types that post the advertiser's ready content, or reuse material.
 const NEEDS_READY: ContentType[] = ["PROVIDED_ASSETS"];
@@ -173,7 +175,7 @@ function CampaignForm() {
 
   useEffect(() => {
     if (!hasSession()) {
-      router.replace("/login");
+      router.replace(loginHere());
       return;
     }
     api
@@ -187,7 +189,7 @@ function CampaignForm() {
         setUser(u);
       })
       .catch((e) =>
-        editId ? setError((e as Error).message) : router.replace("/login"),
+        editId ? setError((e as Error).message) : router.replace(loginHere()),
       );
   }, [router, editId]);
 
@@ -758,7 +760,7 @@ function CampaignForm() {
         </p>
         {quote && quote.estimatedViews > 0 && (
           <p>
-            Environ {quote.estimatedViews.toLocaleString("fr-FR")} vues
+            Environ {count(quote.estimatedViews)} vues
             (éléments fournis, moins avec une création)
           </p>
         )}

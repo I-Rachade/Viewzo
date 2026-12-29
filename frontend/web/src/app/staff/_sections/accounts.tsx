@@ -11,6 +11,7 @@ import {
   StaffAccount,
   staffApi,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { DATE, useQueue } from "./use-queue";
 
 type Decision = Exclude<AccountStatus, "PENDING">;
@@ -178,14 +179,14 @@ function AccountCard({
       {a.statusReason && <p className="hint">{a.statusReason}</p>}
       <p className="hint">
         {saved !== null
-          ? `${saved.toLocaleString("fr-FR")} ${unit}${
+          ? `${count(saved)} ${unit}${
               a.followersSource
                 ? ` (${FOLLOWERS_SOURCE_LABELS[a.followersSource]})`
                 : ""
             }`
           : "Nombre non vérifié"}
         {a.declaredFollowers !== null &&
-          ` · déclaré par le créateur : ${a.declaredFollowers.toLocaleString("fr-FR")}`}
+          ` · déclaré par le créateur : ${count(a.declaredFollowers)}`}
         {a.notAnonymousConfirmed &&
           " · le créateur confirme que le compte n’est pas anonyme"}
       </p>

@@ -298,6 +298,35 @@ auth.post("/login", limit("CHECK_LIMIT"), async (c) => {
   return sendSession(c, await session(c, user));
 });
 
+// --- Login with a code, on WhatsApp by default. ----------------------------
+
+// Answers the same whether or not the account exists.
+auth.post("/code/start", limit("SEND_CODE_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string; channel?: "whatsapp" | "sms" }>(c, {
+    identifier,
+    channel: { optional: true, rules: [oneOf(["whatsapp", "sms"])] },
+  });
+  const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
+  if (await findByContact(prismaFor(c.env), id)) await sendCode(c.env, id, dto.channel ?? "whatsapp");
+  return c.json({ sentTo: id.value });
+});
+
+auth.post("/code/login", limit("CHECK_LIMIT"), async (c) => {
+  const dto = await body<{ identifier: string; code: string }>(c, {
+    identifier,
+    code: sixDigits("Le code contient 6 chiffres"),
+  });
+  const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
+  const user = await findByContact(prismaFor(c.env), id);
+  if (!user) fail(401, "Code expiré, demande un nouveau code");
+  await verifyCode(c.env, id, dto.code);
+  // The team approves payments: a borrowed phone is not enough.
+  if (user.role === "STAFF" && user.passwordHash) {
+    fail(403, "Un compte de l’équipe se connecte avec son mot de passe", "PASSWORD_LOGIN_REQUIRED");
+  }
+  return sendSession(c, await session(c, user));
+});
+
 // --- Sessions. -------------------------------------------------------------
 
 const refreshSpec = { refreshToken: { optional: true, rules: [isString, length(0, 200)] } };

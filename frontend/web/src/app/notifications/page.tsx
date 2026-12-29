@@ -2,81 +2,270 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { notificationsApi, NotificationView } from "@/lib/api";
-import { LoadingCard } from "../loading-card";
+import {
+  NotificationGroup,
+  notificationsApi,
+  NotificationSettings,
+  NotificationView,
+} from "@/lib/api";
+import {
+  daysFromToday,
+  hour,
+  nearDay,
+  plural,
+} from "@/lib/format";
+import { IconName } from "../_shell/icons";
+import { webLink } from "../_shell/links";
 import { useRequireUser, useSession } from "../_shell/session";
+import { PageHead } from "../_ui/page-head";
+import { Empty, Row, Tone } from "../_ui/parts";
+import { Switch } from "../_ui/switch";
+import { TodoRow } from "../_ui/todo-row";
+import { LoadingCard } from "../loading-card";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-// Notification links name app screens; these are their web pages.
-const WEB_LINKS: Record<string, string> = {
-  "/taches": "/resultats",
-  "/resultats": "/resultats",
-  "/wallet": "/wallet",
-  "/comptes": "/comptes",
-  "/identite": "/identite",
-  "/campaigns": "/campaigns",
-  "/lives": "/lives",
+const NEWS_LOOK: Record<string, [IconName, Tone]> = {
+  NEW_TASK: ["megaphone", "accent"],
+  PROOF_REMINDER: ["photo", "pending"],
+  POST_VALIDATED: ["check", "paid"],
+  POST_NEEDS_FIX: ["photo", "refused"],
+  POST_REJECTED: ["alert", "refused"],
+  WITHDRAWAL_UPDATED: ["card", "paid"],
+  ACCOUNT_REVIEWED: ["at", "accent"],
+  IDENTITY_REVIEWED: ["shield", "accent"],
+  CAMPAIGN_COMPLETED: ["chart", "paid"],
+  LIVE_UPDATED: ["live", "accent"],
+  LIVE_REMINDER: ["live", "pending"],
+  MARKET_DELIVERY: ["truck", "accent"],
+  OPS_ALERT: ["alert", "refused"],
 };
 
-function webLink(link: string | null) {
-  if (!link) return null;
-  if (link.startsWith("/campaigns/")) return link;
-  return WEB_LINKS[link] ?? null;
+function groupOf(n: NotificationView) {
+  const ago = -daysFromToday(n.createdAt);
+  return ago <= 0 ? "Aujourd’hui" : ago < 7 ? "Cette semaine" : "Plus ancien";
 }
+
+const when = (iso: string) =>
+  daysFromToday(iso) === 0 ? hour(iso) : nearDay(iso);
 
 export default function NotificationsPage() {
   const user = useRequireUser();
-  const { refreshUnread } = useSession();
+  const { todo, todoReady, mode, refreshUnread } = useSession();
   const [items, setItems] = useState<NotificationView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
-    void (async () => {
-      try {
-        const list = await notificationsApi.list();
-        setItems(list.items);
-        // Opening the page reads them all; the dots stay until the next visit.
-        if (list.unread) {
-          await notificationsApi.read();
-          refreshUnread();
-        }
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    })();
+    refreshUnread();
+    notificationsApi.list().then(
+      (list) => setItems(list.items),
+      (e) => setError((e as Error).message),
+    );
   }, [user, refreshUnread]);
 
-  if (!items) return error ? <p className="error">{error}</p> : <LoadingCard />;
+  async function markRead(ids?: string[]) {
+    const now = new Date().toISOString();
+    setItems(
+      (all) =>
+        all?.map((n) =>
+          !n.readAt && (!ids || ids.includes(n.id)) ? { ...n, readAt: now } : n,
+        ) ?? null,
+    );
+    try {
+      await notificationsApi.read(ids);
+      refreshUnread();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  if (!items || !todoReady) {
+    return error ? <p className="error">{error}</p> : <LoadingCard />;
+  }
+
+  // Their side of Viewzo first, the other one after it.
+  const waiting = [...todo].sort(
+    (a, b) => Number(b.side === mode) - Number(a.side === mode),
+  );
+  const groups = new Map<string, NotificationView[]>();
+  for (const n of items) {
+    groups.set(groupOf(n), [...(groups.get(groupOf(n)) ?? []), n]);
+  }
+  return (
+    <div className="page">
+      <PageHead
+        title="Notifications"
+        hint={
+          waiting.length ? `${plural(waiting.length, "action")} à faire` : "Rien à faire pour l’instant"
+        }
+      >
+        {items.some((n) => !n.readAt) && (
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => markRead()}
+          >
+            Tout marquer comme lu
+          </button>
+        )}
+      </PageHead>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="split">
+        <div className="col">
+          {waiting.length > 0 && (
+            <section className="panel">
+              <h2>À faire</h2>
+              <ul className="list">
+                {waiting.map((t) => (
+                  <TodoRow key={t.id} todo={t} />
+                ))}
+              </ul>
+            </section>
+          )}
+          <section className="panel">
+            <h2>Pour info</h2>
+            {items.length === 0 && (
+              <Empty icon="bell" title="Rien de nouveau">
+                <p>
+                  Les nouvelles tâches, les validations et tes retraits
+                  s’affichent ici.
+                </p>
+              </Empty>
+            )}
+            {[...groups].map(([name, list]) => (
+              <div key={name}>
+                <p className="group-title">{name}</p>
+                <ul className="list">
+                  {list.map((n) => {
+                    const [icon, tone] = NEWS_LOOK[n.type] ?? ["bell", "accent"];
+                    const href = webLink(n.link);
+                    return (
+                      <Row
+                        key={n.id}
+                        icon={icon}
+                        tone={tone}
+                        unread={!n.readAt}
+                        title={n.title}
+                        detail={`${n.body} · ${when(n.createdAt)}`}
+                      >
+                        {href && (
+                          <Link
+                            className="button secondary small"
+                            href={href}
+                            aria-label={`Voir : ${n.title}`}
+                            onClick={() => {
+                              if (!n.readAt) void markRead([n.id]);
+                            }}
+                          >
+                            Voir
+                          </Link>
+                        )}
+                      </Row>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </section>
+        </div>
+        <Settings />
+      </div>
+    </div>
+  );
+}
+
+const GROUPS: [NotificationGroup, string][] = [
+  ["ACTIONS", "Actions à faire"],
+  ["MONEY", "Argent"],
+  ["TASKS", "Nouvelles tâches"],
+  ["LIVES", "Lives"],
+];
+
+/** Which news arrive in Viewzo and which ones by e-mail too. */
+function Settings() {
+  const [saved, setSaved] = useState<NotificationSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    notificationsApi.settings().then(setSaved, () => {});
+  }, []);
+
+  if (!saved) return null;
+
+  async function change(
+    group: NotificationGroup,
+    channel: "app" | "email",
+    on: boolean,
+  ) {
+    const before = saved!;
+    setError(null);
+    // At once on the screen, back if it could not be saved.
+    setSaved({
+      ...before,
+      settings: {
+        ...before.settings,
+        [group]: { ...before.settings[group], [channel]: on },
+      },
+    });
+    try {
+      setSaved(await notificationsApi.setChannel({ group, [channel]: on }));
+    } catch (e) {
+      setSaved(before);
+      setError((e as Error).message);
+    }
+  }
 
   return (
-    <div className="card wide">
-      <h1>Notifications</h1>
-      {items.length === 0 && <p>Rien de nouveau pour l’instant.</p>}
-      {items.map((n) => {
-        const href = webLink(n.link);
-        const body = (
-          <>
-            <strong>{n.title}</strong>
-            <span>{n.body}</span>
-            <small>{DATE.format(new Date(n.createdAt))}</small>
-          </>
-        );
-        const className = `notification${n.readAt ? "" : " unread"}`;
-        return href ? (
-          <Link key={n.id} href={href} className={className}>
-            {body}
-          </Link>
-        ) : (
-          <div key={n.id} className={className}>
-            {body}
-          </div>
-        );
-      })}
-    </div>
+    <section className="panel">
+      <h2>Ce que je reçois</h2>
+      <table className="settings">
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="sr-only">Sujet</span>
+            </th>
+            <th scope="col">App</th>
+            <th scope="col">E-mail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {GROUPS.map(([group, name]) => (
+            <tr key={group}>
+              <th scope="row">{name}</th>
+              <td>
+                <Switch
+                  label={`${name}, dans Viewzo`}
+                  checked={saved.settings[group].app}
+                  onChange={(on) => change(group, "app", on)}
+                />
+              </td>
+              <td>
+                <Switch
+                  label={`${name}, par e-mail`}
+                  checked={saved.emailReady && saved.settings[group].email}
+                  disabled={!saved.emailReady}
+                  onChange={(on) => change(group, "email", on)}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!saved.emailReady && (
+        <p className="hint">
+          Pour recevoir des e-mails, <Link href="/profil">confirme ton adresse</Link>{" "}
+          dans ton profil.
+        </p>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <p className="hint">Tes choix sont enregistrés tout de suite.</p>
+    </section>
   );
 }

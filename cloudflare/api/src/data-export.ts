@@ -1,6 +1,7 @@
 import { fileView } from "./campaign-files";
 import { prismaFor } from "./db";
 import type { Env } from "./env";
+import { readSettings } from "./notification-settings";
 import { proofView } from "./proof-views";
 import { deviceOf } from "./devices";
 import { getById, jsonList, toView } from "./users";
@@ -54,6 +55,7 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
   return {
     exportedAt: now.toISOString(),
     account: toView(env, user),
+    notificationSettings: readSettings(user.notificationSettings),
     termsAccepted: terms.map((t) => ({ version: t.version, acceptedAt: t.acceptedAt, ip: t.ip })),
     devices: sessions.map((s) => ({
       ...deviceOf(s.userAgent),

@@ -2,6 +2,7 @@ import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { prismaFor } from "../src/db";
 import { makeUser, tokenFor } from "./helpers";
+import { fcfa } from "../src/french";
 
 async function call(method: string, path: string, token?: string, body?: unknown) {
   const res = await SELF.fetch(`https://api.test${path}`, {
@@ -157,7 +158,7 @@ describe("finance review", () => {
     const db = prismaFor(env);
     expect(await db.auditLog.count({ where: { entityId: payment.id, action: "WITHDRAWAL_REJECT" } })).toBe(1);
     const [note] = await db.notification.findMany({ where: { userId: user.id } });
-    expect(note).toMatchObject({ title: "Retrait refusé", body: `${(3000).toLocaleString("fr-FR")} FCFA sont revenus sur ton solde. Nom différent` });
+    expect(note).toMatchObject({ title: "Retrait refusé", body: `${fcfa(3000)} sont revenus sur ton solde. Nom différent` });
   });
 
   it("a large withdrawal needs two different finance members", async () => {

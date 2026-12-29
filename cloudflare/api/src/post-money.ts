@@ -15,6 +15,7 @@ import { fail } from "./errors";
 import { notify } from "./notifications";
 import type { StaffActor } from "./staff";
 import { assertCountry, assertNotSelf } from "./staff";
+import { count, fcfa } from "./french";
 
 // The money of a post (backend/src/wallet/wallet.service.ts: recordViews,
 // reverseEarnings, takeBackHeld, setFrozen). The backend reads under advisory
@@ -204,8 +205,8 @@ export async function recordViews(
       title: `Publication validée · #${campaign.code}`,
       body:
         result.validViews < MIN_PAID_VIEWS
-          ? `${result.validViews.toLocaleString("fr-FR")} vues validées. Le paiement commence à ${MIN_PAID_VIEWS} vues validées.`
-          : `${result.validViews.toLocaleString("fr-FR")} vues validées, ${result.earned.toLocaleString("fr-FR")} FCFA gagnés au total.`,
+          ? `${count(result.validViews)} vues validées. Le paiement commence à ${MIN_PAID_VIEWS} vues validées.`
+          : `${count(result.validViews)} vues validées, ${fcfa(result.earned)} gagnés au total.`,
       link: "/resultats",
     });
     return result;

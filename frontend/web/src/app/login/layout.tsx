@@ -1,8 +1,8 @@
-import type { Viewport } from "next";
+import type { Metadata } from "next";
+import { ReactNode } from "react";
 
-// The browser bar matches the dark header of the sign-in screens.
-export const viewport: Viewport = { themeColor: "#16151d" };
+export const metadata: Metadata = { title: "Se connecter" };
 
-export default function AuthLayout({ children }: { children: React.ReactNode }) {
+export default function Layout({ children }: { children: ReactNode }) {
   return children;
 }

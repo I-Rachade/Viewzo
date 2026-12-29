@@ -13,9 +13,11 @@ import {
   WalletSummary,
   WalletTransaction,
 } from "@/lib/api";
+import { day } from "@/lib/format";
 import { CountUp } from "../count-up";
 import { LoadingCard } from "../loading-card";
 import { Toast } from "../toast";
+import { loginHere } from "../_shell/session";
 
 const PAYMENT_TONES: Record<PaymentView["status"], string> = {
   REQUESTED: "pending",
@@ -25,7 +27,6 @@ const PAYMENT_TONES: Record<PaymentView["status"], string> = {
   REJECTED: "refused",
 };
 
-const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 
 function fetchAll() {
   return Promise.all([
@@ -56,7 +57,7 @@ export default function WalletPage() {
 
   useEffect(() => {
     if (!hasSession()) {
-      router.replace("/login");
+      router.replace(loginHere());
       return;
     }
     fetchAll()
@@ -109,7 +110,7 @@ export default function WalletPage() {
 
   return (
     <div className="card wide">
-      <h1>Mon portefeuille</h1>
+      <h1>Portefeuille</h1>
 
       <div className="balance">
         <small>Disponible</small>
@@ -236,7 +237,7 @@ export default function WalletPage() {
                   {formatFcfa(w.amount)}
                   <br />
                   <small>
-                    {DATE.format(new Date(w.createdAt))}
+                    {day(w.createdAt)}
                     {w.failureReason && ` · ${w.failureReason}`}
                   </small>
                 </span>
@@ -259,12 +260,12 @@ export default function WalletPage() {
               {t.note && <small> · {t.note}</small>}
               <br />
               <small>
-                {DATE.format(new Date(t.createdAt))}
+                {day(t.createdAt)}
                 {t.status === "PENDING" && " · en attente"}
                 {t.status === "CANCELLED" && " · annulé"}
                 {t.type === "EARNING" &&
                   new Date(t.availableAt) > new Date() &&
-                  ` · disponible le ${DATE.format(new Date(t.availableAt))}`}
+                  ` · disponible le ${day(t.availableAt)}`}
               </small>
             </span>
             <strong className={t.amount < 0 ? "debit" : "credit"}>

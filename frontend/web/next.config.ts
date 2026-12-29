@@ -43,6 +43,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },
+  // Older names of pages, kept for bookmarks and links in messages.
+  async redirects() {
+    return [
+      { source: "/wallet", destination: "/portefeuille", permanent: false },
+      { source: "/resultats", destination: "/publications", permanent: false },
+    ];
+  },
   cacheComponents: true,
   partialPrefetching: true,
 };

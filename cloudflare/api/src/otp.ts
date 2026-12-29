@@ -87,18 +87,23 @@ async function didit(env: Env, path: string, payload: object): Promise<{ status?
   return (await res.json()) as { status?: string };
 }
 
-/** Didit generates, sends and checks phone codes; locally they go to the log. */
-export async function requestPhoneCode(env: Env, phone: string) {
+export type PhoneChannel = "sms" | "whatsapp";
+
+/**
+ * Didit generates, sends and checks phone codes; locally they go to the log.
+ * A number without WhatsApp gets the code by SMS (Didit falls back by itself).
+ */
+export async function requestPhoneCode(env: Env, phone: string, channel: PhoneChannel = "sms") {
   if (env.OTP_PROVIDER === "didit") {
     const body = await didit(env, "/send/", {
       phone_number: phone,
-      options: { code_size: 6, locale: "fr", preferred_channel: "sms" },
+      options: { code_size: 6, locale: "fr", preferred_channel: channel },
     });
     if (body.status === "Blocked") fail(403, "Envoi du code refusé pour ce numéro");
     return;
   }
   const code = await issueCode(env, phone);
-  console.log(`[sms] ${phone}: Ton code Viewzo : ${code}`);
+  console.log(`[${channel}] ${phone}: Ton code Viewzo : ${code}`);
 }
 
 export async function verifyPhoneCode(env: Env, phone: string, code: string) {
@@ -132,8 +137,8 @@ export async function requestEmailCode(env: Env, email: string) {
 
 export type Identifier = { kind: "email"; value: string } | { kind: "phone"; value: string; country: string };
 
-export function sendCode(env: Env, id: Identifier) {
-  return id.kind === "email" ? requestEmailCode(env, id.value) : requestPhoneCode(env, id.value);
+export function sendCode(env: Env, id: Identifier, channel?: PhoneChannel) {
+  return id.kind === "email" ? requestEmailCode(env, id.value) : requestPhoneCode(env, id.value, channel);
 }
 
 export function verifyCode(env: Env, id: Identifier, code: string) {

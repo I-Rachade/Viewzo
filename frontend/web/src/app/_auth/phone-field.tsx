@@ -18,7 +18,9 @@ function callingCode(country: string) {
 
 /** "+22890123456" → "+228 90 12 34 56". */
 export function showNumber(e164: string) {
-  return parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;
+  const text = parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;
+  // Never cut over two lines.
+  return text.replace(/ /g, "\u00a0");
 }
 
 /** The number as the API reads it: typed with +/00 as is, else with the country's code. */
@@ -31,7 +33,7 @@ export function fullNumber(country: string, value: string) {
 
 // Country (flag) and number, the country's code shown in front of it.
 export function PhoneField({
-  label = "Ton numéro de téléphone",
+  label = "Ton numéro",
   country,
   onCountry,
   value,

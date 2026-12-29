@@ -15,6 +15,7 @@ import {
   REVIEW_STATUS_TONES,
   staffPostsApi,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { LoadingCard } from "../../../loading-card";
 import { RiskBadge } from "../../_sections/risk-badge";
 import { DATE } from "../../_sections/use-queue";
@@ -35,10 +36,10 @@ export default function CreatorFilePage() {
   if (!allowed || (!file && !error)) return <LoadingCard />;
   if (!file) return <p className="error">{error}</p>;
 
-  const count = (s: CreatorFile["posts"][number]["reviewStatus"]) =>
+  const reviewed = (s: CreatorFile["posts"][number]["reviewStatus"]) =>
     file.posts.filter((p) => p.status === "SUBMITTED" && p.reviewStatus === s).length;
-  const validated = count("VALIDATED");
-  const rejected = count("REJECTED");
+  const validated = reviewed("VALIDATED");
+  const rejected = reviewed("REJECTED");
   const views = file.posts.reduce((sum, p) => sum + p.validViews, 0);
 
   return (
@@ -68,7 +69,7 @@ export default function CreatorFilePage() {
           </div>
           <div>
             <small>Vues validées</small>
-            <strong>{views.toLocaleString("fr-FR")}</strong>
+            <strong>{count(views)}</strong>
           </div>
           <div>
             <small>Gagné</small>
@@ -133,9 +134,9 @@ export default function CreatorFilePage() {
                           {p.reviewReason && <small className="hint"> {p.reviewReason}</small>}
                         </td>
                         <td className="num">
-                          {p.validViews.toLocaleString("fr-FR")}
+                          {count(p.validViews)}
                           {p.latestViews != null && p.latestViews !== p.validViews && (
-                            <small> ({p.latestViews.toLocaleString("fr-FR")} déclarées)</small>
+                            <small> ({count(p.latestViews)} déclarées)</small>
                           )}
                         </td>
                         <td className="num">{formatFcfa(p.earned)}</td>
@@ -190,9 +191,9 @@ export default function CreatorFilePage() {
                     {a.handle} · {ACCOUNT_STATUS_LABELS[a.status]}
                     {a.network === "WHATSAPP_STATUS"
                       ? a.avgStatusViews != null &&
-                        ` · ${a.avgStatusViews.toLocaleString("fr-FR")} vues / statut`
+                        ` · ${count(a.avgStatusViews)} vues / statut`
                       : a.followers != null &&
-                        ` · ${a.followers.toLocaleString("fr-FR")} abonnés`}
+                        ` · ${count(a.followers)} abonnés`}
                     {a.statusReason && <small className="hint"> {a.statusReason}</small>}
                   </dd>
                 </div>

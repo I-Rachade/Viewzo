@@ -27,6 +27,7 @@ import { notify, notifyMany } from "./notifications";
 import { assertCountry, assertNotSelf, countryScope, type StaffActor } from "./staff";
 import { isUniqueViolation, jsonList } from "./users";
 import { balance } from "./wallet";
+import { count, fcfa } from "./french";
 
 // Live offers sold by creators (backend/src/live/live-offers.service.ts):
 // escrow, review by the team, places, the creators' hours and withdrawals,
@@ -51,7 +52,6 @@ const TAKEN: LiveSessionStatus[] = ["INVITED", "ACCEPTED", "RUNNING", "ENDED"];
 const TAKEN_SQL = TAKEN.map((s) => `'${s}'`).join(",");
 const CLOSED: LiveSaleStatus[] = ["COMPLETED", "REJECTED", "CANCELLED"];
 
-const fcfa = (n: number) => `${n.toLocaleString("fr-FR")} FCFA`;
 const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
 const isUnique = (e: unknown) => isUniqueViolation(e) || /UNIQUE constraint failed/.test(String(e));
 const isInsufficient = (e: unknown) => String(e).includes("INSUFFICIENT_BALANCE");
@@ -657,7 +657,7 @@ export async function eligibility(db: Db, userId: string): Promise<CreatorEligib
   }
   if (!tiktok) return no("Ajoute un compte TikTok vérifié.");
   if (tiktok.followers < MIN_LIVE_FOLLOWERS) {
-    return no(`Il faut au moins ${MIN_LIVE_FOLLOWERS.toLocaleString("fr-FR")} abonnés TikTok.`);
+    return no(`Il faut au moins ${count(MIN_LIVE_FOLLOWERS)} abonnés TikTok.`);
   }
   return { ...base, eligible: true, reason: null };
 }
@@ -1052,7 +1052,7 @@ async function settle(env: Env, sessionId: string) {
     title: `Live terminé : ${live.title}`,
     body:
       earned > 0
-        ? `${fcfa(earned)} gagnés pour ${session.peakViewers.toLocaleString("fr-FR")} spectateurs au plus fort.`
+        ? `${fcfa(earned)} gagnés pour ${count(session.peakViewers)} spectateurs au plus fort.`
         : (noPayReason(live.demo, minutes, session.peakViewers) ?? "Pas de gain pour ce live."),
     link: "/lives",
   });

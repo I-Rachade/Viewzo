@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { LegalPage, Publisher } from "../legal-page";
 
 export const metadata: Metadata = {
-  title: "Mentions légales · Viewzo",
+  title: "Mentions légales",
   description: "Qui édite et qui héberge Viewzo.",
 };
 

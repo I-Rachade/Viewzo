@@ -14,6 +14,7 @@ import {
   StaffPostRow,
   staffPostsApi,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { CountrySelect } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 import { RiskBadge } from "../_sections/risk-badge";
@@ -190,9 +191,9 @@ function Publications() {
                   <td>{NETWORK_LABELS[p.network]}</td>
                   <td>{p.submittedAt ? DATE.format(new Date(p.submittedAt)) : "—"}</td>
                   <td className="num">
-                    {p.latestViews?.toLocaleString("fr-FR") ?? "—"}
+                    {(p.latestViews == null ? "—" : count(p.latestViews))}
                   </td>
-                  <td className="num">{p.validViews.toLocaleString("fr-FR")}</td>
+                  <td className="num">{count(p.validViews)}</td>
                   <td className="num">{p.proofs}</td>
                   <td>
                     <RiskBadge score={p.riskScore} />

@@ -18,6 +18,7 @@ import { cancelBooking, eligibility, rates } from "./live-offers";
 import { notify } from "./notifications";
 import { jsonList } from "./users";
 import { balance } from "./wallet";
+import { fcfa } from "./french";
 
 // Lives booked by the hour (backend/src/live/live-bookings.service.ts): the
 // creators' agenda and price, the list shops choose from, and the booking
@@ -26,7 +27,6 @@ import { balance } from "./wallet";
 
 const DAY_MS = 24 * 3600 * 1000;
 const HOUR_MS = 3600 * 1000;
-const fcfa = (n: number) => `${n.toLocaleString("fr-FR")} FCFA`;
 const BUSY_SQL = `'INVITED','ACCEPTED','RUNNING'`;
 
 // Market products a booked live may show: published, active, not hidden.

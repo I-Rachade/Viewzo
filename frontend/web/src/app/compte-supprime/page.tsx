@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-export const metadata: Metadata = { title: "Compte supprimé · Viewzo" };
+export const metadata: Metadata = { title: "Compte supprimé" };
 
 // Where /profil leads once the account is gone.
 export default function AccountDeletedPage() {

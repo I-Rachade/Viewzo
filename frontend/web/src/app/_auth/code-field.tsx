@@ -1,52 +1,64 @@
 "use client";
 
+import { ReactNode } from "react";
 import { formatWait } from "./use-resend";
 
-// Six-digit code with the delay hint and a locked resend button.
+/**
+ * The six digits, and when a new code can be asked for: every new code
+ * cancels the one on its way.
+ */
 export function CodeField({
-  sentTo,
   value,
   onChange,
   waitMs,
   busy,
   onResend,
+  other,
 }: {
-  sentTo: string;
   value: string;
   onChange: (value: string) => void;
   waitMs: number;
   busy: boolean;
   onResend: () => void;
+  // Another way to get it (by SMS), offered with the new code.
+  other?: ReactNode;
 }) {
   return (
     <>
-      <p>Code envoyé à {sentTo}.</p>
-      <p className="hint">
-        Le code peut mettre quelques minutes à arriver. Chaque nouveau code
-        annule le précédent.
-      </p>
-      <label>
-        Code à 6 chiffres
+      <div className="code-field">
         <input
           inputMode="numeric"
           autoComplete="one-time-code"
+          aria-label="Code à 6 chiffres"
           pattern="\d{6}"
           maxLength={6}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))}
+          autoFocus
           required
         />
-      </label>
-      <button
-        type="button"
-        className="secondary"
-        disabled={busy || waitMs > 0}
-        onClick={onResend}
-      >
-        {waitMs > 0
-          ? `Renvoyer le code dans ${formatWait(waitMs)}`
-          : "Renvoyer le code"}
-      </button>
+        {Array.from({ length: 6 }, (_, i) => (
+          <span
+            key={i}
+            aria-hidden="true"
+            className={i < value.length ? "filled" : i === value.length ? "next" : ""}
+          >
+            {value[i]}
+          </span>
+        ))}
+      </div>
+      {waitMs > 0 ? (
+        <p className="hint" role="timer">
+          Nouveau code possible dans <b>{formatWait(waitMs)}</b>
+        </p>
+      ) : (
+        <div className="auth-links">
+          <button type="button" className="link" disabled={busy} onClick={onResend}>
+            Renvoyer un code
+          </button>
+          {other}
+        </div>
+      )}
     </>
   );
 }

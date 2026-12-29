@@ -14,6 +14,7 @@ import {
   StaffRole,
   staffLiveApi,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { countryName } from "../../country-select";
 import { DATE, useQueue } from "./use-queue";
 
@@ -210,8 +211,8 @@ function Audiences({ role }: { role: StaffRole }) {
               : ""}
           </p>
           <p>
-            <b>{s.peakViewers.toLocaleString("fr-FR")}</b> spectateurs au plus
-            fort · {(s.followers ?? 0).toLocaleString("fr-FR")} abonnés
+            <b>{count(s.peakViewers)}</b> spectateurs au plus
+            fort · {count(s.followers ?? 0)} abonnés
           </p>
           {s.live.mode === "BOOKING" && (
             <p>
