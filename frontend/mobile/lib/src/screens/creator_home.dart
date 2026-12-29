@@ -1,5 +1,5 @@
+import 'home_head.dart';
 import 'package:flutter/material.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../api_client.dart';
 import '../creator_models.dart';
@@ -11,9 +11,10 @@ import '../ui/format.dart';
 import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'home_head.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import 'tasks_screen.dart';
 import 'todo_rows.dart';
+import 'video_studio_screen.dart';
 import 'wallet_screen.dart';
 
 /// The creator's home: the money, what to do now, the best task. Until the
@@ -349,7 +350,8 @@ class _TaskForYou extends StatelessWidget {
   }
 }
 
-/// The ways to the Marché and the selling lives, once switched on.
+/// The ways to the Marché, the selling lives and the video studio, once
+/// switched on.
 class MorePanel extends StatelessWidget {
   const MorePanel({super.key, required this.store});
   final AppStore store;
@@ -370,6 +372,15 @@ class MorePanel extends StatelessWidget {
           title: 'Le Marché',
           subtitle: 'Boutiques et lives',
           onTap: () => store.go('/marche'),
+        ),
+      if (store.studioOn)
+        RowItem(
+          icon: LucideIcons.film,
+          title: 'Studio vidéo',
+          subtitle: 'Coupe, titre et exporte tes vidéos',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => VideoStudioScreen(store: store)),
+          ),
         ),
     ];
     return rows.isEmpty ? const SizedBox.shrink() : RowPanel(children: rows);

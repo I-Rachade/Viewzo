@@ -1951,7 +1951,7 @@ export const staffPostsApi = {
 
 // ---- Modules switched on by the team ----------------------------------------
 
-export type ModuleKey = "LIVE_SALES" | "MARKETPLACE" | "ZEDEKA";
+export type ModuleKey = "LIVE_SALES" | "MARKETPLACE" | "ZEDEKA" | "VIDEO_STUDIO";
 
 /** What each module holds today. */
 export interface ModuleActivity {
@@ -1964,7 +1964,19 @@ export interface ModuleActivity {
   };
   MARKETPLACE: { shops: number; products: number };
   ZEDEKA: { deliveries: number };
+  // Editing runs on each device: nothing held on Viewzo's side.
+  VIDEO_STUDIO: Record<string, never>;
 }
+
+/**
+ * The video studio (module VIDEO_STUDIO), served apart: api.viewzo.app ->
+ * studio.viewzo.app, api-beta.viewzo.app -> studio-beta.viewzo.app.
+ */
+export const STUDIO_URL =
+  process.env.NEXT_PUBLIC_STUDIO_URL ??
+  (/^https:\/\/api(-beta)?\./.test(API_URL)
+    ? API_URL.replace(/^https:\/\/api/, "https://studio")
+    : "http://localhost:8787");
 
 export interface PlatformModuleView {
   key: ModuleKey;

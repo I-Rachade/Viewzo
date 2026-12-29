@@ -1,0 +1,35 @@
+name: Video studio
+
+# Builds the video studio (studio/, module VIDEO_STUDIO) on every change, so a
+# broken OpenReel build or a changed index.html shows up before the merge.
+# It goes live with "Cloudflare production", action deploy.
+on:
+  pull_request:
+    paths: [studio/**, .github/workflows/studio.yml]
+  push:
+    branches: [main]
+    paths: [studio/**, .github/workflows/studio.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build against api.viewzo.app
+        env:
+          VIEWZO_API_URL: https://api.viewzo.app
+        run: ./build.sh
+      - name: The gate is in and no file is too big for Workers (25 MiB)
+        run: |
+          grep -q 'VIDEO_STUDIO' .build/dist/index.html
+          ! grep -q 'data-openreel-entry type="module"' .build/dist/index.html
+          test -z "$(find .build/dist -type f -size +25M)"

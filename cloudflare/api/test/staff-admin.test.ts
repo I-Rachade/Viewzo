@@ -86,6 +86,7 @@ describe("modules", () => {
       ["LIVE_SALES", false],
       ["MARKETPLACE", false],
       ["ZEDEKA", false],
+      ["VIDEO_STUDIO", false],
     ]);
 
     expect((await call("PATCH", "/staff/modules/MARKETPLACE", moderator.token, { enabled: true })).status).toBe(403);

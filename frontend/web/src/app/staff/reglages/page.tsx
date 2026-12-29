@@ -31,6 +31,7 @@ const ICONS: Record<ModuleKey, IconName> = {
   LIVE_SALES: "live",
   MARKETPLACE: "shop",
   ZEDEKA: "truck",
+  VIDEO_STUDIO: "play",
 };
 
 const activityOf = (key: ModuleKey, a: ModuleActivity) =>
@@ -38,7 +39,9 @@ const activityOf = (key: ModuleKey, a: ModuleActivity) =>
     ? `${plural(a.LIVE_SALES.lives, "live ouvert", "lives ouverts")} · ${plural(a.LIVE_SALES.shops, "boutique")}`
     : key === "MARKETPLACE"
       ? `${plural(a.MARKETPLACE.products, "produit")} · ${plural(a.MARKETPLACE.shops, "boutique")}`
-      : plural(a.ZEDEKA.deliveries, "colis en route", "colis en route");
+      : key === "ZEDEKA"
+        ? plural(a.ZEDEKA.deliveries, "colis en route", "colis en route")
+        : "Ouvert aux créateurs, annonceurs et prestataires";
 
 /** What stops at once when a module goes off. */
 const stops = (key: ModuleKey, a: ModuleActivity): [string, string][] =>
@@ -67,10 +70,15 @@ const stops = (key: ModuleKey, a: ModuleActivity): [string, string][] =>
           ["Produits cachés", String(a.MARKETPLACE.products)],
           ["Commandes déjà passées", "restent aux boutiques"],
         ]
-      : [
-          ["Nouvelles livraisons", "plus proposées"],
-          ["Colis en route", `${a.ZEDEKA.deliveries}, livrés jusqu’au bout`],
-        ];
+      : key === "ZEDEKA"
+        ? [
+            ["Nouvelles livraisons", "plus proposées"],
+            ["Colis en route", `${a.ZEDEKA.deliveries}, livrés jusqu’au bout`],
+          ]
+        : [
+            ["Menu Studio vidéo", "caché"],
+            ["studio.viewzo.app", "fermé, les montages en cours restent sur l’appareil"],
+          ];
 
 export default function SettingsPage() {
   const me = useMember();

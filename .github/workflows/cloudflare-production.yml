@@ -126,6 +126,18 @@ jobs:
         working-directory: cloudflare/web/.build
         run: npx wrangler deploy --env production > /dev/null
 
+      # Module VIDEO_STUDIO: OpenReel's static files. Its page only opens the
+      # editor while a super admin has switched the module on.
+      - name: Build the video studio against api.viewzo.app
+        working-directory: studio
+        env:
+          VIEWZO_API_URL: https://api.viewzo.app
+        run: ./build.sh > /tmp/studio-build.log 2>&1 || { tail -40 /tmp/studio-build.log; exit 1; }
+
+      - name: studio.viewzo.app
+        working-directory: studio/.build
+        run: npx wrangler deploy --env production > /dev/null
+
       - name: Check the addresses
         run: |
           for i in $(seq 1 12); do

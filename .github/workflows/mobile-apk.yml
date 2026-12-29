@@ -12,7 +12,8 @@ on:
     branches: [main]
     paths: [frontend/mobile/**, .github/workflows/mobile-apk.yml]
   pull_request:
-    paths: [.github/workflows/mobile-apk.yml]
+    # A new native plugin must still build into an APK before the merge.
+    paths: [frontend/mobile/pubspec.yaml, .github/workflows/mobile-apk.yml]
 
 jobs:
   apk:

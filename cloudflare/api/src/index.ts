@@ -58,7 +58,11 @@ app.use(
 // The web app on another origin; its refresh token travels in a cookie.
 app.use("*", (c, next) =>
   cors({
-    origin: (c.env.WEB_ORIGIN ?? "http://localhost:3000").split(",").map((o) => o.trim()),
+    origin: [c.env.WEB_ORIGIN ?? "http://localhost:3000", c.env.STUDIO_ORIGIN ?? ""]
+      .join(",")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean),
     credentials: true,
   })(c, next),
 );

@@ -15,6 +15,11 @@ export const PLATFORM_MODULES = {
     description:
       'Les boutiques du Marché à Lomé font livrer leurs commandes par Zedeka, payées en espèces à la livraison. Il faut la clé ZEDEKA_API_KEY.',
   },
+  VIDEO_STUDIO: {
+    name: 'Studio vidéo',
+    description:
+      'Un éditeur vidéo (OpenReel sur le web, pro_video_editor dans l’appli) pour couper, titrer et exporter ses vidéos. Le montage se fait sur l’appareil de chacun.',
+  },
 } as const;
 
 export type ModuleKey = keyof typeof PLATFORM_MODULES;

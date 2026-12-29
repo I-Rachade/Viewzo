@@ -1,5 +1,5 @@
+import 'auth_widgets.dart';
 import 'package:flutter/material.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../api_client.dart';
 import '../features.dart';
@@ -10,8 +10,9 @@ import '../ui/links.dart';
 import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'auth_widgets.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import 'posts_screen.dart' show SendState;
+import 'video_studio_screen.dart';
 import 'welcome_widgets.dart' show showNumber;
 
 /// Who the person is, and every setting that is not a daily task.
@@ -133,7 +134,7 @@ class _ProfileTabState extends State<ProfileTab> {
                 ),
               ],
             ),
-          if (store.marketOn || !creator || !advertiser)
+          if (store.marketOn || store.studioOn || !creator || !advertiser)
             RowPanel(
               children: [
                 if (store.marketOn)
@@ -141,6 +142,16 @@ class _ProfileTabState extends State<ProfileTab> {
                     icon: LucideIcons.shoppingBag,
                     title: 'Le Marché',
                     onTap: () => store.go('/marche'),
+                  ),
+                if (store.studioOn)
+                  RowItem(
+                    icon: LucideIcons.film,
+                    title: 'Studio vidéo',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => VideoStudioScreen(store: store),
+                      ),
+                    ),
                   ),
                 if (!creator)
                   RowItem(
