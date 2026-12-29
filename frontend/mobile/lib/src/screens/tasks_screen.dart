@@ -1,1174 +1,613 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../api_client.dart';
 import '../creator_models.dart';
+import '../creator_rules.dart';
+import '../store.dart';
 import '../task_models.dart';
-import '../ui/theme.dart';
+import '../ui/format.dart';
+import '../ui/links.dart';
+import '../ui/parts.dart';
 import '../ui/widgets.dart';
 
-/// Tasks the creator can take, and the ones they accepted with the link to
-/// submit once posted.
-class TasksScreen extends StatefulWidget {
-  const TasksScreen({super.key, required this.api, this.pickImage});
-  final ApiClient api;
+IconData networkIcon(SocialNetwork network) => switch (network) {
+  SocialNetwork.tiktok || SocialNetwork.youtube => LucideIcons.play,
+  SocialNetwork.instagram || SocialNetwork.snapchat => LucideIcons.camera,
+  SocialNetwork.whatsappStatus ||
+  SocialNetwork.telegram => LucideIcons.messageCircle,
+  _ => LucideIcons.atSign,
+};
 
-  /// Picks a screenshot from the phone; replaced in tests.
-  final Future<XFile?> Function()? pickImage;
+void openTask(BuildContext context, AppStore store, CampaignTask task) =>
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TaskScreen(store: store, task: task),
+      ),
+    );
+
+/// A task on the list: open, or closed with what opens it.
+typedef _Line = ({
+  SocialNetwork network,
+  String title,
+  ContentType type,
+  int rate,
+  DateTime endsAt,
+  CampaignTask? open,
+  Lock? lock,
+});
+
+/// The tasks a creator can take, the best paid first, then the closed ones.
+class TasksTab extends StatefulWidget {
+  const TasksTab({super.key, required this.store});
+  final AppStore store;
 
   @override
-  State<TasksScreen> createState() => _TasksScreenState();
+  State<TasksTab> createState() => _TasksTabState();
 }
 
-class _TasksScreenState extends State<TasksScreen> {
-  List<CampaignTask>? _available;
-  List<Assignment>? _assignments;
-  CreatorResults? _results;
+class _TasksTabState extends State<TasksTab> {
   SocialNetwork? _network;
-  String? _error;
-  int _tab = 0;
+
+  AppStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    if (store.has(ProfileType.creator)) store.work.ensure();
   }
 
-  Future<void> _load() => _run(() async {
-    final results = await Future.wait([
-      widget.api.availableTasks(),
-      widget.api.assignments(),
-    ]);
-    setState(() {
-      _available = results[0] as List<CampaignTask>;
-      _assignments = results[1] as List<Assignment>;
-    });
-    _loadResults();
-  });
-
-  Future<void> _loadResults() async {
-    try {
-      final results = await widget.api.results();
-      if (mounted) setState(() => _results = results);
-    } catch (_) {
-      // The summary simply stays hidden.
-    }
-  }
-
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() => _error = null);
-    try {
-      await action();
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
-    } catch (_) {
-      setState(() => _error = 'Serveur injoignable');
-    }
-  }
-
-  Future<void> _accept(CampaignTask task) => _run(() async {
-    await widget.api.acceptTask(task.id);
-    await _load();
-    if (mounted) {
-      showVzToast(context, 'Tâche acceptée, retrouve-la dans Mes tâches');
-    }
-  });
-
-  /// Null when the creator closes the dialog without sending.
-  Future<bool?> _submit(Assignment assignment, VoidCallback sending) async {
-    final url = await showShadDialog<String>(
-      context: context,
-      builder: (_) => _SubmitDialog(initial: assignment.postUrl),
+  static List<_Line> _lines(Work work) {
+    _Line of(CampaignTask t, Lock? lock) => (
+      network: t.network,
+      title: t.brief.title,
+      type: t.contentType,
+      rate: t.ratePer1000,
+      endsAt: t.brief.endsAt,
+      open: lock == null ? t : null,
+      lock: lock,
     );
-    if (url == null) return null;
-    sending();
-    await _run(() async {
-      await widget.api.submitPost(assignment.id, url);
-      await _load();
-    });
-    if (_error != null) return false;
-    if (mounted) {
-      showVzToast(context, 'Lien envoyé, l’équipe vérifie tes vues');
-    }
-    return true;
-  }
-
-  /// Picks a screenshot, asks the views it shows and sends it.
-  Future<void> _sendScreenshot(Assignment assignment) async {
-    final pick =
-        widget.pickImage ??
-        () => ImagePicker().pickImage(
-          source: ImageSource.gallery,
-          maxWidth: 2000,
-          imageQuality: 85,
-        );
-    final file = await pick();
-    if (file == null || !mounted) return;
-    final views = await showShadDialog<int>(
-      context: context,
-      builder: (_) => const _ViewsDialog(),
-    );
-    if (views == null) return;
-    final bytes = await file.readAsBytes();
-    DateTime? capturedAt;
-    try {
-      capturedAt = await file.lastModified();
-    } catch (_) {
-      // Some pickers don't know it; the team then sees "date inconnue".
-    }
-    await _run(() async {
-      await widget.api.addScreenshot(
-        assignment.id,
-        bytes: bytes,
-        filename: file.name.isEmpty ? 'capture.jpg' : file.name,
-        declaredViews: views,
-        capturedAt: capturedAt,
-      );
-      await _load();
-    });
-    if (_error == null && mounted) {
-      showVzToast(context, 'Capture envoyée, l’équipe la vérifie');
-    }
-  }
-
-  /// Contests a refusal or a views count; the team decides with a reason.
-  Future<void> _dispute(Assignment assignment) async {
-    final refused = assignment.reviewStatus == ReviewStatus.rejected;
-    final reason = await showShadDialog<String>(
-      context: context,
-      builder: (_) => _DisputeDialog(
-        prompt: refused
-            ? 'Pourquoi le refus n’est-il pas juste ?'
-            : 'Combien de vues as-tu, et où le voit-on ?',
-      ),
-    );
-    if (reason == null) return;
-    await _run(() async {
-      await widget.api.openDispute(assignment.id, reason);
-      await _load();
-    });
-    if (_error == null && mounted) {
-      showVzToast(context, 'Litige envoyé, l’équipe tranche');
-    }
+    final open = [
+      for (final t in work.tasks)
+        if (!t.locked) t,
+    ]..sort(byGain(work.posts, work.accounts));
+    return [
+      for (final t in open) of(t, null),
+      for (final t in work.tasks)
+        if (t.locked) of(t, accountLock(t.network, work.accounts)),
+      for (final t in work.closed)
+        (
+          network: t.network,
+          title: t.title,
+          type: t.contentType,
+          rate: t.ratePer1000,
+          endsAt: t.endsAt,
+          open: null,
+          lock: needLock(t, work.accounts),
+        ),
+    ];
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Tâches')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: _TabSwitch(
-              value: _tab,
-              onChanged: (tab) => setState(() => _tab = tab),
-            ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([store, store.work]),
+    builder: (context, _) {
+      if (!store.has(ProfileType.creator)) return _BecomeCreator(store: store);
+      final work = store.work.value;
+      return TabPage(
+        onRefresh: store.work.load,
+        head: const TabHead('Tâches'),
+        children: work == null
+            ? [Waiting(error: store.work.error, onRetry: store.work.load)]
+            : _body(work),
+      );
+    },
+  );
+
+  List<Widget> _body(Work work) {
+    final lines = _lines(work);
+    final networks = {for (final l in lines) l.network}.toList();
+    final network = networks.contains(_network) ? _network : null;
+    final shown = [
+      for (final l in lines)
+        if (network == null || l.network == network) l,
+    ];
+    final open = [
+      for (final l in shown)
+        if (l.open != null) l,
+    ];
+    final closed = [
+      for (final l in shown)
+        if (l.open == null) l,
+    ];
+    final noAccount = work.accounts.isEmpty;
+    return [
+      if (noAccount)
+        EmptyPanel(
+          icon: LucideIcons.atSign,
+          title: 'Ajoute d’abord un compte',
+          text:
+              'Les marques choisissent des créateurs par réseau. Un seul '
+              'compte suffit pour commencer.',
+          action: VzButton(
+            'Ajouter mon compte',
+            onPressed: () => store.go('/comptes?ajouter=1'),
           ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: ShadAlert.destructive(
-                icon: const Icon(LucideIcons.circleAlert),
-                title: Text(_error!),
-              ),
-            ),
-          Expanded(
-            child: IndexedStack(
-              index: _tab,
-              children: [_availableList(), _assignmentList()],
-            ),
-          ),
-        ],
-      ),
-    );
+        )
+      else if (lines.isEmpty)
+        const EmptyPanel(
+          icon: LucideIcons.megaphone,
+          title: 'Aucune tâche aujourd’hui',
+          text:
+              'Tu reçois une notification dès qu’une marque cherche des '
+              'créateurs comme toi.',
+        ),
+      if (networks.length > 1 && !noAccount)
+        FilterBar<SocialNetwork?>(
+          value: network,
+          onChanged: (n) => setState(() => _network = n),
+          options: [
+            (null, 'Toutes', lines.length),
+            for (final n in networks)
+              (n, n.label, lines.where((l) => l.network == n).length),
+          ],
+        ),
+      if (open.isNotEmpty)
+        RowPanel(children: [for (final l in open) _row(l, work)]),
+      if (closed.isNotEmpty) ...[
+        SectionTitle(noAccount ? 'Déjà ouvertes aux créateurs' : 'À débloquer'),
+        RowPanel(children: [for (final l in closed) _row(l, work)]),
+      ],
+      if (!noAccount)
+        VzLink(
+          'Changer mes compétences',
+          center: true,
+          onTap: () => store.go('/competences'),
+        ),
+    ];
   }
 
-  Widget _availableList() {
-    final tasks = _available;
-    if (tasks == null) return const SkeletonList();
-    final networks = {for (final t in tasks) t.network}.toList();
-    final shown = _network == null
-        ? tasks
-        : tasks.where((t) => t.network == _network).toList();
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (tasks.isEmpty)
-            _Empty(
-              icon: LucideIcons.megaphone,
-              text:
-                  'Aucune tâche pour toi en ce moment. Vérifie que tes comptes '
-                  'sont éligibles et que tes compétences sont à jour.',
-            ),
-          if (networks.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              // One row that scrolls sideways, into the list's margins.
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                clipBehavior: Clip.none,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    _Filter(
-                      label: 'Tous',
-                      selected: _network == null,
-                      onTap: () => setState(() => _network = null),
-                    ),
-                    for (final n in networks)
-                      _Filter(
-                        label: n.label,
-                        selected: _network == n,
-                        onTap: () => setState(() => _network = n),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          for (final (i, task) in shown.indexed)
-            FadeSlideIn(
-              key: ValueKey(task.id),
-              index: i,
-              child: task.locked
-                  ? _TaskCard(
-                      task: task,
-                      status: ('Bloquée', PillTone.neutral),
-                      details: _LockedHint(task.network),
-                      action: null,
-                    )
-                  : _TaskCard(
-                      task: task,
-                      action: _MorphButton(
-                        label: 'Accepter',
-                        color: VzColors.coral,
-                        onPress: (loading) async {
-                          loading();
-                          await _accept(task);
-                          return _error == null;
-                        },
-                      ),
-                    ),
-            ),
-        ],
+  Widget _row(_Line l, Work work) {
+    final usual = usualViews(l.network, work.posts, work.accounts);
+    final lock = l.lock;
+    return RowItem(
+      icon: networkIcon(l.network),
+      tone: lock == null ? PillTone.violet : PillTone.neutral,
+      title: l.title,
+      subtitle: lock == null
+          ? '${l.network.label} · ${l.type.label}'
+          : '${l.network.label} · ${_lower(lock.reason)}',
+      trailing: _Worth(
+        amount: lock == null && usual != null
+            ? '≈ ${formatFcfa(gain(usual.views, l.rate))}'
+            : formatFcfa(l.rate),
+        hint: lock == null && usual != null
+            ? 'jusqu’au ${day(l.endsAt)}'
+            : 'pour 1 000 vues',
+        muted: lock != null,
       ),
-    );
-  }
-
-  Widget _assignmentList() {
-    final assignments = _assignments;
-    if (assignments == null) return const SkeletonList();
-    final results = _results;
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (results != null && assignments.isNotEmpty)
-            FadeSlideIn(child: _ResultsCard(results: results)),
-          if (assignments.isEmpty)
-            const _Empty(
-              icon: LucideIcons.clipboardList,
-              text: 'Tu n’as pas encore accepté de tâche.',
-            ),
-          for (final (i, a) in assignments.indexed)
-            FadeSlideIn(
-              index: i + 1,
-              child: _TaskCard(
-                task: a.task,
-                status: _status(a),
-                details: _AssignmentDetails(assignment: a),
-                action: _actions(a),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  (String, PillTone) _status(Assignment a) {
-    final statut = a.task.network == SocialNetwork.whatsappStatus;
-    if (!a.submitted && !(statut && a.screenshots > 0)) {
-      return ('À publier', PillTone.violet);
-    }
-    return (
-      a.reviewStatus.label,
-      switch (a.reviewStatus) {
-        ReviewStatus.validated => PillTone.paid,
-        ReviewStatus.rejected => PillTone.refused,
-        _ => PillTone.pending,
+      onTap: () => switch ((l.open, lock)) {
+        (final task?, _) => openTask(context, store, task),
+        (_, final lock?) => _unlock(l, lock),
+        _ => null,
       },
     );
   }
 
-  Widget? _actions(Assignment a) {
-    final contest = a.canDispute
-        ? ShadButton.outline(
-            leading: const Icon(LucideIcons.scale, size: 18),
-            onPressed: () => _dispute(a),
-            child: const Text('Contester'),
-          )
-        : null;
-    if (a.reviewStatus == ReviewStatus.rejected) return contest;
-    final statut = a.task.network == SocialNetwork.whatsappStatus;
-    final screenshot = ShadButton.secondary(
-      leading: const Icon(LucideIcons.imagePlus, size: 18),
-      onPressed: () => _sendScreenshot(a),
-      child: Flexible(
-        child: Text(
-          statut ? 'Envoyer une capture' : 'Ajouter une capture',
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-    );
-    if (statut && contest == null) return screenshot;
-    if (!a.submitted) {
-      return _MorphButton(
-        label: 'J’ai publié',
-        color: ShadTheme.of(context).colorScheme.primary,
-        foreground: ShadTheme.of(context).colorScheme.primaryForeground,
-        onPress: (loading) => _submit(a, loading),
-      );
-    }
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      alignment: WrapAlignment.end,
-      children: [
-        if (!statut && a.reviewStatus != ReviewStatus.validated)
-          ShadButton.outline(
-            onPressed: () => _submit(a, () {}),
-            child: const Text('Modifier le lien'),
+  /// What opens a closed task, and the way there.
+  Future<void> _unlock(_Line l, Lock lock) => openSheet<void>(
+    context,
+    title: l.title,
+    child: Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          Hint(
+            '${l.network.label} · ${l.type.label} · '
+            '${formatFcfa(l.rate)} pour 1 000 vues · '
+            'jusqu’au ${day(l.endsAt)}',
           ),
-        ?contest,
-        screenshot,
-      ],
-    );
-  }
-}
-
-String _views(int n) {
-  final digits = '$n';
-  final out = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) out.write('\u202F');
-    out.write(digits[i]);
-  }
-  return out.toString();
-}
-
-/// "s" for a French plural: 0 and 1 stay singular.
-String _s(int n) => n > 1 ? 's' : '';
-
-String _time(DateTime d) =>
-    '${_date(d)} à ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-
-/// "Disponibles | Mes tâches": a segmented control in the iOS manner.
-class _TabSwitch extends StatelessWidget {
-  const _TabSwitch({required this.value, required this.onChanged});
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  static const _labels = ['Disponibles', 'Mes tâches'];
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final colors = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: colors.muted,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          for (final (i, label) in _labels.indexed)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: i == value,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onChanged(i),
-                  child: AnimatedContainer(
-                    duration: VzMotion.of(context, VzMotion.standard),
-                    curve: VzMotion.easeOut,
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: i == value ? colors.card : Colors.transparent,
-                      borderRadius: BorderRadius.circular(9),
-                      boxShadow: i == value
-                          ? const [
-                              BoxShadow(
-                                color: Color(0x14000000),
-                                blurRadius: 8,
-                                offset: Offset(0, 2),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Text(
-                      label,
-                      style: theme.textTheme.small.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: i == value
-                            ? colors.foreground
-                            : colors.mutedForeground,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A calm message for an empty list.
-class _Empty extends StatelessWidget {
-  const _Empty({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
-      child: Column(
-        spacing: 12,
-        children: [
-          Icon(icon, size: 28, color: theme.colorScheme.mutedForeground),
-          Text(text, textAlign: TextAlign.center, style: theme.textTheme.muted),
-        ],
-      ),
-    );
-  }
-}
-
-/// Totals of what the team validated and paid, on top of "Mes tâches".
-class _ResultsCard extends StatelessWidget {
-  const _ResultsCard({required this.results});
-  final CreatorResults results;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    Widget stat(String label, String value) => Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 2,
-        children: [
-          Text(label, style: theme.textTheme.muted.copyWith(fontSize: 13)),
-          Text(
-            value,
-            style: theme.textTheme.large.copyWith(
-              fontFamily: 'Sora',
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          Note(
+            stop(lock.reason),
+            title: 'Pour ouvrir cette tâche',
+            icon: LucideIcons.lock,
+          ),
+          VzButton(
+            lock.action,
+            onPressed: () {
+              Navigator.pop(context);
+              store.go(switch (lock.go) {
+                LockAction.addAccount => '/comptes?ajouter=${l.network.code}',
+                LockAction.seeAccount => '/comptes',
+                LockAction.skills => '/competences',
+                LockAction.identity => '/identite',
+              });
+            },
           ),
         ],
       ),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: ShadCard(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 14,
-          children: [
-            Text('Mes résultats', style: theme.textTheme.h4),
-            Row(
-              spacing: 12,
-              children: [
-                stat('Vues validées', _views(results.validViews)),
-                stat(
-                  'Gagné ce mois',
-                  '${_views(results.earnedThisMonth)} FCFA',
-                ),
-              ],
-            ),
-            Row(
-              spacing: 12,
-              children: [
-                stat('Gagné au total', '${_views(results.earned)} FCFA'),
-                stat(
-                  'Taux de validation',
-                  results.validationRate == null
-                      ? '—'
-                      : '${results.validationRate} %',
-                ),
-              ],
-            ),
-            const ShadSeparator.horizontal(margin: EdgeInsets.zero),
-            Text(
-              '${results.toReview} en vérification · ${results.needsFix} à '
-              'corriger · ${results.validated} validée${_s(results.validated)} · '
-              '${results.rejected} refusée${_s(results.rejected)}',
-              style: theme.textTheme.muted.copyWith(fontSize: 13, height: 1.35),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The team's decision, the counted views and, for a statut, the
-/// screenshots still to send.
-class _AssignmentDetails extends StatelessWidget {
-  const _AssignmentDetails({required this.assignment});
-  final Assignment assignment;
-
-  @override
-  Widget build(BuildContext context) {
-    final a = assignment;
-    final theme = ShadTheme.of(context);
-    final colors = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
-        children: [
-          if (a.reviewReason != null)
-            Text(
-              a.reviewReason!,
-              style: theme.textTheme.small.copyWith(
-                color: colors.destructive,
-                height: 1.35,
-              ),
-            ),
-          if (a.submitted || a.screenshots > 0)
-            Text(
-              [
-                // The figures stay on the line of their words.
-                '${_views(a.validViews)}\u00A0vue${_s(a.validViews)}\u00A0'
-                    'validée${_s(a.validViews)}',
-                '${_views(a.earned)}\u00A0FCFA\u00A0gagnés',
-                if (a.declaredViews != null && a.declaredViews != a.validViews)
-                  '${_views(a.declaredViews!)} déclarée${_s(a.declaredViews!)}',
-              ].join(' · '),
-              style: theme.textTheme.small.copyWith(height: 1.35),
-            ),
-          if (a.submitted &&
-              a.reviewStatus != ReviewStatus.rejected &&
-              a.validViews < a.minPaidViews)
-            Text(
-              'Le paiement commence à ${_views(a.minPaidViews)} vues validées.',
-              style: theme.textTheme.muted.copyWith(fontSize: 13, height: 1.35),
-            ),
-          if (a.dispute case final d?)
-            Text(
-              d.open
-                  ? 'Litige en cours : les gains de cette publication sont '
-                        'gelés jusqu’à la décision de l’équipe.'
-                  : 'Litige tranché : ${d.outcomeLabel}. '
-                        '${d.decisionReason ?? ''}',
-              style: theme.textTheme.small.copyWith(
-                color: d.open ? VzColors.amber : null,
-                height: 1.35,
-              ),
-            ),
-          if (a.dated && a.proofSteps.isNotEmpty)
-            Text(
-              'Envoie une capture à chaque étape : elle prouve que ta '
-              'publication est toujours en ligne. Supprimée avant 30 jours, '
-              'elle perd ses gains encore retenus.',
-              style: theme.textTheme.muted.copyWith(fontSize: 13, height: 1.35),
-            ),
-          for (final (i, step) in a.proofSteps.indexed)
-            Row(
-              spacing: 10,
-              children: [
-                Container(
-                  width: 24,
-                  height: 24,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: step.doneAt != null
-                        ? VzColors.paid
-                        : colors.secondary,
-                  ),
-                  child: step.doneAt != null
-                      ? const Icon(
-                          LucideIcons.check,
-                          size: 14,
-                          color: Colors.white,
-                        )
-                      : Text(
-                          '${i + 1}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: colors.secondaryForeground,
-                          ),
-                        ),
-                ),
-                Expanded(
-                  child: Text(
-                    '${step.label} · ${switch ((step.doneAt, step.dueAt)) {
-                      (final done?, _) => 'envoyée le ${_time(done)}',
-                      (null, final due?) => 'à envoyer vers le ${_time(due)}',
-                      _ => 'dès que ton statut est publié',
-                    }}',
-                    style: theme.textTheme.small.copyWith(
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Asks why the creator contests the team's decision.
-class _DisputeDialog extends StatefulWidget {
-  const _DisputeDialog({required this.prompt});
-  final String prompt;
-
-  @override
-  State<_DisputeDialog> createState() => _DisputeDialogState();
-}
-
-class _DisputeDialogState extends State<_DisputeDialog> {
-  final _controller = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _send() {
-    final reason = _controller.text.trim();
-    if (reason.length < 5) {
-      setState(() => _error = 'Explique en quelques mots');
-      return;
-    }
-    Navigator.pop(context, reason);
-  }
-
-  @override
-  Widget build(BuildContext context) => ShadDialog(
-    title: const Text('Contester'),
-    description: const Text(
-      'Les gains de cette publication sont gelés jusqu’à la décision.',
-    ),
-    actions: [
-      ShadButton.outline(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Annuler'),
-      ),
-      ShadButton(onPressed: _send, child: const Text('Envoyer')),
-    ],
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: ShadInputFormField(
-        key: const Key('disputeReason'),
-        controller: _controller,
-        autofocus: true,
-        placeholder: Text(widget.prompt),
-        maxLength: 500,
-        minLines: 3,
-        maxLines: 5,
-        forceErrorText: _error,
-      ),
     ),
   );
 }
 
-/// Asks how many views the screenshot shows.
-class _ViewsDialog extends StatefulWidget {
-  const _ViewsDialog();
+String _lower(String s) => '${s[0].toLowerCase()}${s.substring(1)}';
 
-  @override
-  State<_ViewsDialog> createState() => _ViewsDialogState();
-}
-
-class _ViewsDialogState extends State<_ViewsDialog> {
-  final _controller = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _send() {
-    final views = int.tryParse(_controller.text.trim());
-    if (views == null || views < 0) {
-      setState(() => _error = 'Écris le nombre de vues visible sur la capture');
-      return;
-    }
-    Navigator.pop(context, views);
-  }
-
-  @override
-  Widget build(BuildContext context) => ShadDialog(
-    title: const Text('Vues sur la capture'),
-    actions: [
-      ShadButton.outline(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Annuler'),
-      ),
-      ShadButton(onPressed: _send, child: const Text('Envoyer')),
-    ],
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: ShadInputFormField(
-        controller: _controller,
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        autofocus: true,
-        placeholder: const Text('Ex. : 350'),
-        trailing: const Text('vues'),
-        forceErrorText: _error,
-      ),
-    ),
-  );
-}
-
-String _date(DateTime d) =>
-    '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
-
-class _TaskCard extends StatelessWidget {
-  const _TaskCard({
-    required this.task,
-    required this.action,
-    this.status,
-    this.details,
-  });
-  final CampaignTask task;
-  final Widget? action;
-  final (String, PillTone)? status;
-  final Widget? details;
-
-  @override
-  Widget build(BuildContext context) {
-    final brief = task.brief;
-    final theme = ShadTheme.of(context);
-    final colors = theme.colorScheme;
-    final body = theme.textTheme.small.copyWith(
-      fontWeight: FontWeight.w400,
-      height: 1.4,
-    );
-    final duration = switch ((brief.minDurationSec, brief.maxDurationSec)) {
-      (null, null) => null,
-      (final min?, null) => 'au moins $min s',
-      (null, final max?) => 'au plus $max s',
-      (final min?, final max?) => '$min à $max s',
-    };
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: ShadCard(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 8,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: Text(
-                    brief.title,
-                    style: theme.textTheme.large.copyWith(
-                      fontFamily: 'Sora',
-                      height: 1.3,
-                    ),
-                  ),
-                ),
-                if (status case (final label, final tone))
-                  Pill(label, tone: tone),
-              ],
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Pill(task.network.label, tone: PillTone.paid),
-                Text(task.contentType.label, style: theme.textTheme.muted),
-              ],
-            ),
-            Text(
-              // Breaks only after the dot, never inside "jusqu’au <date>".
-              '${task.ratePer1000} FCFA pour 1 000 vues\u00A0· '
-              'jusqu’au\u00A0${_date(brief.endsAt)}',
-              style: theme.textTheme.p.copyWith(
-                fontWeight: FontWeight.w700,
-                color: theme.brightness == Brightness.dark
-                    ? const Color(0xFF7BE0B0)
-                    : VzColors.paidText,
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-              decoration: BoxDecoration(
-                color: colors.muted,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Hashtag obligatoire : ${brief.hashtag}',
-                      style: body.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Semantics(
-                    label: 'Copier',
-                    child: ShadIconButton.ghost(
-                      icon: const Icon(LucideIcons.copy, size: 18),
-                      width: 36,
-                      height: 36,
-                      onPressed: () =>
-                          Clipboard.setData(ClipboardData(text: brief.hashtag)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (brief.keyMessage != null)
-              Text(
-                'Message : ${brief.keyMessage}',
-                style: body.copyWith(fontWeight: FontWeight.w600),
-              ),
-            if (brief.callToAction != null)
-              Text('Appel à l’action : ${brief.callToAction}', style: body),
-            if (brief.sound != null) Text('Son : ${brief.sound}', style: body),
-            if (brief.productDetails != null)
-              Text('Produit : ${brief.productDetails}', style: body),
-            if (brief.caption != null)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Légende : ${brief.caption}', style: body),
-                  ),
-                  Semantics(
-                    label: 'Copier la légende',
-                    child: ShadIconButton.ghost(
-                      icon: const Icon(LucideIcons.copy, size: 18),
-                      width: 36,
-                      height: 36,
-                      onPressed: () => Clipboard.setData(
-                        ClipboardData(text: brief.caption!),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            Text(
-              [
-                'Langue : ${brief.language}',
-                if (brief.faceRequired) 'visage visible',
-                ?duration,
-                if (brief.tone != null) 'ton ${brief.tone}',
-              ].join(' · '),
-              style: body,
-            ),
-            if (brief.mandatoryElements.isNotEmpty)
-              Text(
-                'À inclure : ${brief.mandatoryElements.join(', ')}',
-                style: body,
-              ),
-            if (brief.forbiddenElements.isNotEmpty)
-              Text(
-                'Interdit : ${brief.forbiddenElements.join(', ')}',
-                style: body,
-              ),
-            if (brief.files.isNotEmpty ||
-                brief.assetUrls.isNotEmpty ||
-                brief.examples.isNotEmpty)
-              Wrap(
-                spacing: 16,
-                children: [
-                  for (final f in brief.files)
-                    _LinkButton(
-                      label: f.purpose == 'BRIEF'
-                          ? (f.kind == 'AUDIO' ? 'Brief vocal' : 'Brief vidéo')
-                          : f.name,
-                      url: f.url,
-                    ),
-                  for (final (i, url) in brief.assetUrls.indexed)
-                    _LinkButton(label: 'Élément ${i + 1}', url: url),
-                  for (final (i, url) in brief.examples.indexed)
-                    _LinkButton(label: 'Exemple ${i + 1}', url: url),
-                ],
-              ),
-            ?details,
-            if (action != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Align(alignment: Alignment.centerRight, child: action),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Why a task can't be taken yet: no eligible account on its network.
-class _LockedHint extends StatelessWidget {
-  const _LockedHint(this.network);
-  final SocialNetwork network;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    return Row(
-      spacing: 8,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(
-          LucideIcons.lock,
-          size: 16,
-          color: theme.colorScheme.mutedForeground,
-        ),
-        Expanded(
-          child: Text(
-            'Ajoute un compte ${network.label} vérifié dans Mes comptes '
-            'pour accepter cette tâche.',
-            style: theme.textTheme.small.copyWith(
-              fontWeight: FontWeight.w500,
-              height: 1.4,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LinkButton extends StatelessWidget {
-  const _LinkButton({required this.label, required this.url});
-  final String label;
-  final String url;
-
-  @override
-  Widget build(BuildContext context) => ShadButton.link(
-    size: ShadButtonSize.sm,
-    padding: EdgeInsets.zero,
-    leading: const Icon(LucideIcons.externalLink, size: 16),
-    onPressed: () =>
-        launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
-    child: Text(label),
-  );
-}
-
-class _SubmitDialog extends StatefulWidget {
-  const _SubmitDialog({this.initial});
-  final String? initial;
-
-  @override
-  State<_SubmitDialog> createState() => _SubmitDialogState();
-}
-
-class _SubmitDialogState extends State<_SubmitDialog> {
-  late final _controller = TextEditingController(text: widget.initial);
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _send() {
-    final url = _controller.text.trim();
-    final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme || !uri.scheme.startsWith('http')) {
-      setState(() => _error = 'Colle le lien complet, commençant par https://');
-      return;
-    }
-    Navigator.pop(context, url);
-  }
-
-  @override
-  Widget build(BuildContext context) => ShadDialog(
-    title: const Text('Lien de ta publication'),
-    actions: [
-      ShadButton.outline(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Annuler'),
-      ),
-      ShadButton(onPressed: _send, child: const Text('Envoyer')),
-    ],
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: ShadInputFormField(
-        controller: _controller,
-        keyboardType: TextInputType.url,
-        autofocus: true,
-        placeholder: const Text('https://…'),
-        leading: const Icon(LucideIcons.link, size: 16),
-        forceErrorText: _error,
-      ),
-    ),
-  );
-}
-
-class _Filter extends StatelessWidget {
-  const _Filter({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+/// An amount, and what it is for, at the end of a row.
+class _Worth extends StatelessWidget {
+  const _Worth({required this.amount, required this.hint, this.muted = false});
+  final String amount;
+  final String hint;
+  final bool muted;
 
   @override
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Pressable(
-          child: AnimatedContainer(
-            duration: VzMotion.of(context, VzMotion.standard),
-            curve: VzMotion.easeOut,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: selected ? colors.primary : colors.card,
-              borderRadius: BorderRadius.circular(99),
-              border: Border.all(
-                color: selected ? colors.primary : colors.border,
-              ),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 14,
-                color: selected ? colors.primaryForeground : colors.foreground,
-              ),
-            ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          amount,
+          textAlign: TextAlign.end,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+            color: muted ? colors.mutedForeground : moneyColor(context),
           ),
         ),
-      ),
+        Text(
+          hint,
+          textAlign: TextAlign.end,
+          style: TextStyle(fontSize: 12, color: colors.mutedForeground),
+        ),
+      ],
     );
   }
 }
 
-/// Turns into a spinner while its action runs, then a green tick.
-class _MorphButton extends StatefulWidget {
-  const _MorphButton({
-    required this.label,
-    required this.color,
-    required this.onPress,
-    this.foreground = VzColors.ink,
-  });
-  final String label;
-  final Color color;
-  final Color foreground;
-
-  /// Calls `loading` when the work starts. Returns whether it worked, or
-  /// null when the user backed out before anything was sent.
-  final Future<bool?> Function(VoidCallback loading) onPress;
+/// One task: what it brings, what the brand expects, and "Accepter".
+class TaskScreen extends StatefulWidget {
+  const TaskScreen({super.key, required this.store, required this.task});
+  final AppStore store;
+  final CampaignTask task;
 
   @override
-  State<_MorphButton> createState() => _MorphButtonState();
+  State<TaskScreen> createState() => _TaskScreenState();
 }
 
-enum _Step { idle, loading, done }
+class _TaskScreenState extends State<TaskScreen> {
+  bool _busy = false;
+  String? _error;
 
-class _MorphButtonState extends State<_MorphButton> {
-  _Step _step = _Step.idle;
-
-  Future<void> _press() async {
-    final ok = await widget.onPress(() {
-      if (mounted) setState(() => _step = _Step.loading);
+  Future<void> _accept() async {
+    setState(() {
+      _busy = true;
+      _error = null;
     });
-    if (mounted) setState(() => _step = ok == true ? _Step.done : _Step.idle);
+    final store = widget.store;
+    try {
+      await store.api.acceptTask(widget.task.id);
+      store.work.load();
+      store.refreshTodo();
+      if (!mounted) return;
+      showVzToast(context, 'Tâche acceptée. Elle est ici, à publier.');
+      store.go('/publications');
+    } catch (e) {
+      store.work.load();
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = messageOf(e);
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final wide = VzMotion.of(context, VzMotion.wide);
-    final child = switch (_step) {
-      _Step.idle => Text(
-        widget.label,
-        key: const ValueKey('idle'),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      _Step.loading => const SizedBox.square(
-        key: ValueKey('loading'),
-        dimension: 22,
-        child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-      ),
-      _Step.done => const Icon(
-        LucideIcons.check,
-        key: ValueKey('done'),
-        color: Colors.white,
-      ),
-    };
-    final background = switch (_step) {
-      _Step.idle => widget.color,
-      _Step.loading => ShadTheme.of(context).colorScheme.primary,
-      _Step.done => VzColors.paid,
-    };
-    return Pressable(
-      child: AnimatedContainer(
-        duration: wide,
-        curve: VzMotion.easeOut,
-        width: _step == _Step.loading ? 56 : 140,
-        height: 48,
-        child: ShadButton(
-          width: double.infinity,
-          height: 48,
-          padding: EdgeInsets.zero,
-          backgroundColor: background,
-          hoverBackgroundColor: background,
-          pressedBackgroundColor: background,
-          foregroundColor: widget.foreground,
-          hoverForegroundColor: widget.foreground,
-          pressedForegroundColor: widget.foreground,
-          decoration: ShadDecoration(
-            border: ShadBorder(
-              radius: BorderRadius.circular(_step == _Step.loading ? 28 : 14),
-            ),
-          ),
-          onPressed: _step == _Step.idle ? _press : () {},
-          // Flexible: the label ellipsizes while the button widens again.
-          child: Flexible(
-            child: AnimatedSwitcher(
-              duration: VzMotion.of(context, VzMotion.standard),
-              transitionBuilder: (child, animation) => ScaleTransition(
-                scale: CurvedAnimation(
-                  parent: animation,
-                  curve: VzMotion.spring,
+    final task = widget.task;
+    final brief = task.brief;
+    final work = widget.store.work.value;
+    final usual = work == null
+        ? null
+        : usualViews(task.network, work.posts, work.accounts);
+    final views = usual?.views ?? 10000;
+    final statut = task.network == SocialNetwork.whatsappStatus;
+    return Scaffold(
+      appBar: AppBar(title: Text(brief.title)),
+      body: SafeArea(
+        child: ListView(
+          padding: pagePadding,
+          children: [
+            DarkPanel(
+              children: [
+                Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: Text('Si tu fais ${count(views)} vues')),
+                    Pill(task.network.label),
+                  ],
                 ),
-                child: FadeTransition(opacity: animation, child: child),
-              ),
-              child: child,
+                BigAmount(formatFcfa(gain(views, task.ratePer1000))),
+                Text(
+                  '${formatFcfa(task.ratePer1000)} pour 1 000 vues, dès '
+                  '$minPaidViews vues',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
             ),
-          ),
+            BriefPanel(brief: brief, statut: statut, type: task.contentType),
+            CopyPanel(brief: brief, statut: statut),
+            DownloadPanel(brief: brief),
+            if (_error != null)
+              ErrorNote(_error, margin: const EdgeInsets.only(bottom: 12)),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Hint(
+                statut
+                    ? 'Publie avant le ${day(brief.endsAt)} et garde ton '
+                          'statut 24 heures.'
+                    : 'Publie avant le ${day(brief.endsAt)} et garde la '
+                          'publication 30 jours.',
+                center: true,
+              ),
+            ),
+            VzButton(
+              'Accepter la tâche',
+              kind: ButtonKind.coral,
+              busy: _busy,
+              onPressed: _accept,
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+/// What the brand expects, in the order one needs it.
+class BriefPanel extends StatelessWidget {
+  const BriefPanel({
+    super.key,
+    required this.brief,
+    required this.statut,
+    required this.type,
+  });
+  final TaskBrief brief;
+  final bool statut;
+  final ContentType type;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    title: statut
+        ? 'Ton statut'
+        : type == ContentType.providedAssets
+        ? 'Ta publication'
+        : 'Ta vidéo',
+    children: [BriefLines(brief: brief, type: type)],
+  );
+}
+
+class BriefLines extends StatelessWidget {
+  const BriefLines({super.key, required this.brief, required this.type});
+  final TaskBrief brief;
+  final ContentType type;
+
+  @override
+  Widget build(BuildContext context) {
+    final length = switch ((brief.minDurationSec, brief.maxDurationSec)) {
+      (final min?, final max?) => '$min à $max secondes',
+      (null, final max?) => '$max secondes au plus',
+      (final min?, null) => '$min secondes au moins',
+      _ => null,
+    };
+    final (_, green) = toneColors(context, PillTone.paid);
+    final (_, red) = toneColors(context, PillTone.refused);
+    Widget line(String name, Widget child, {Color? color}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 5,
+      children: [
+        Text(
+          name,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+            color: color,
+          ),
+        ),
+        child,
+      ],
+    );
+    Widget pills(List<String> words, PillTone tone) => Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [for (final w in words) Pill(w, tone: tone)],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        line('À faire', Text(type.label)),
+        for (final (name, text) in [
+          ('Le message', brief.keyMessage),
+          ('Le produit', brief.productDetails),
+          ('À la fin, dis', brief.callToAction),
+        ])
+          if (text != null) line(name, Text(text)),
+        if (brief.mandatoryElements.isNotEmpty)
+          line(
+            'À montrer',
+            pills(brief.mandatoryElements, PillTone.paid),
+            color: green,
+          ),
+        if (brief.forbiddenElements.isNotEmpty)
+          line(
+            'À éviter',
+            pills(brief.forbiddenElements, PillTone.refused),
+            color: red,
+          ),
+        for (final (name, text) in [
+          ('Ton visage', brief.faceRequired ? 'On doit te voir' : null),
+          ('Durée', length),
+          ('Ton', brief.tone),
+          ('Son', brief.sound),
+          ('Langue', brief.language),
+        ])
+          if (text != null) line(name, Text(text)),
+        if (brief.examples.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (i, url) in brief.examples.indexed)
+                VzButton.small(
+                  'Exemple ${i + 1}',
+                  icon: LucideIcons.externalLink,
+                  onPressed: () => openLink(url),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// The hashtag and the caption, each copied with one tap.
+class CopyPanel extends StatelessWidget {
+  const CopyPanel({super.key, required this.brief, required this.statut});
+  final TaskBrief brief;
+  final bool statut;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = [
+      if (!statut) CopyRow(text: brief.hashtag, hint: 'Hashtag obligatoire'),
+      if (brief.caption case final caption?)
+        CopyRow(
+          text: caption,
+          title: 'Légende prête',
+          hint: statut ? 'À écrire sur ton statut' : 'À coller sous la vidéo',
+        ),
+    ];
+    return rows.isEmpty
+        ? const SizedBox.shrink()
+        : Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            children: [RowList(indent: 0, children: rows)],
+          );
+  }
+}
+
+/// What the brand gave to post: files, then links to a shared folder.
+class DownloadPanel extends StatelessWidget {
+  const DownloadPanel({super.key, required this.brief});
+  final TaskBrief brief;
+
+  @override
+  Widget build(BuildContext context) {
+    final files = filesOf(brief);
+    if (files.isEmpty) return const SizedBox.shrink();
+    return RowPanel(
+      children: [
+        for (final f in files)
+          RowItem(
+            icon: f.icon,
+            title: f.label,
+            subtitle: f.name,
+            onTap: () => openLink(f.url),
+          ),
+      ],
+    );
+  }
+}
+
+/// The files of a brief as people call them.
+List<({String label, String name, String url, IconData icon})> filesOf(
+  TaskBrief brief,
+) {
+  const names = {
+    'IMAGE': 'Le visuel',
+    'VIDEO': 'La vidéo',
+    'AUDIO': 'Le son',
+    'PDF': 'Le document',
+  };
+  return [
+    for (final f in brief.files)
+      (
+        label: f.purpose == 'BRIEF'
+            ? f.kind == 'AUDIO'
+                  ? 'Consignes à écouter'
+                  : 'Consignes en vidéo'
+            : 'Télécharger ${_lower(names[f.kind] ?? 'Le fichier')}',
+        name: f.name,
+        url: f.url,
+        icon: f.purpose == 'BRIEF' ? LucideIcons.mic : LucideIcons.download,
+      ),
+    for (final (i, url) in brief.assetUrls.indexed)
+      (
+        label: brief.assetUrls.length > 1
+            ? 'Dossier de la marque ${i + 1}'
+            : 'Dossier de la marque',
+        name: Uri.tryParse(url)?.host ?? url,
+        url: url,
+        icon: LucideIcons.folderOpen,
+      ),
+  ];
+}
+
+class _BecomeCreator extends StatefulWidget {
+  const _BecomeCreator({required this.store});
+  final AppStore store;
+
+  @override
+  State<_BecomeCreator> createState() => _BecomeCreatorState();
+}
+
+class _BecomeCreatorState extends State<_BecomeCreator> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _activate() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final store = widget.store;
+      store.setUser(await store.api.activateProfile(ProfileType.creator));
+      store.work.load();
+      store.refreshTodo();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = messageOf(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          spacing: 18,
+          children: [
+            VzMark(size: 72, outline: VzMark.outlineFor(context)),
+            Text(
+              'Active ton profil créateur pour recevoir des campagnes payées '
+              'à la vue.',
+              textAlign: TextAlign.center,
+              style: ShadTheme.of(context).textTheme.p,
+            ),
+            if (_error != null) ErrorNote(_error),
+            VzButton('Devenir créateur', onPressed: _activate, busy: _busy),
+          ],
+        ),
+      ),
+    ),
+  );
 }

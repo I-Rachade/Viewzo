@@ -11,6 +11,36 @@ String flagOf(String code) => String.fromCharCodes([
 
 String countryName(String code) => countryNames[code] ?? code;
 
+/// "au Togo", "en Côte d’Ivoire", "aux Comores".
+String inCountry(String code) {
+  final name = countryName(code);
+  if (const {'AE', 'KM', 'MV', 'NL', 'PH', 'SC', 'US'}.contains(code)) {
+    return 'aux $name';
+  }
+  if (const {
+    'BH',
+    'CU',
+    'CY',
+    'DJ',
+    'HT',
+    'MC',
+    'MG',
+    'MT',
+    'MU',
+    'OM',
+    'SG',
+  }.contains(code)) {
+    return 'à $name';
+  }
+  final feminine =
+      name.startsWith('Côte') ||
+      (RegExp(r'(e|ée|ie)$').hasMatch(name) &&
+          !const {'KH', 'MX', 'MZ', 'ZW'}.contains(code));
+  return feminine || RegExp('^[AEIOUÉÎ]').hasMatch(name)
+      ? 'en $name'
+      : 'au $name';
+}
+
 /// Countries enabled in the back-office, asked once per [ApiClient].
 final _allowed = Expando<Future<List<String>>>();
 

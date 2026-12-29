@@ -1,649 +1,433 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../api_client.dart';
 import '../live_models.dart';
+import '../store.dart';
+import '../ui/format.dart';
+import '../ui/links.dart';
+import '../ui/parts.dart';
 import '../ui/widgets.dart';
-import '../wallet_models.dart';
+import 'live_parts.dart';
 
-// How often the live screen reads the live again while it runs.
-const livePollEvery = Duration(seconds: 3);
-
-PillTone liveTone(String status) => switch (status) {
-  'PENDING_PAYMENT' || 'PENDING_REVIEW' => PillTone.pending,
-  'ACTIVE' => PillTone.paid,
-  'REJECTED' || 'CANCELLED' => PillTone.refused,
-  _ => PillTone.neutral,
-};
-
-PillTone sessionTone(String status) => switch (status) {
-  'INVITED' || 'ACCEPTED' => PillTone.pending,
-  'RUNNING' => PillTone.paid,
-  'WITHDRAWN' || 'MISSED' || 'CANCELLED' => PillTone.refused,
-  _ => PillTone.neutral,
-};
-
-PillTone _leadTone(String status) => switch (status) {
-  'PAID' || 'DELIVERED' => PillTone.paid,
-  'CANCELLED' => PillTone.refused,
-  _ => PillTone.pending,
-};
-
-String liveDate(DateTime d) {
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(d.day)}/${two(d.month)} à ${two(d.hour)}h${two(d.minute)}';
-}
-
-Widget liveErrorBox(String message) => Padding(
-  padding: const EdgeInsets.all(16),
-  child: ShadAlert.destructive(
-    icon: const Icon(LucideIcons.circleAlert),
-    title: Text(message),
-  ),
-);
-
-String liveMessage(Object e) => switch (e) {
-  ApiException(code: 'MODULE_OFF') =>
-    'La vente en live n’est pas disponible pour le moment.',
-  ApiException(:final message) => message,
-  _ => 'Serveur injoignable',
-};
-
-/// The seller's live offers. The catalogue, new offers and invitations are
-/// on the web.
+/// Every live of the seller. New offers to creators are made on the site.
 class LiveListScreen extends StatefulWidget {
-  const LiveListScreen({super.key, required this.api});
-  final ApiClient api;
+  const LiveListScreen({super.key, required this.store});
+  final AppStore store;
 
   @override
   State<LiveListScreen> createState() => _LiveListScreenState();
 }
 
 class _LiveListScreenState extends State<LiveListScreen> {
-  List<LiveSale>? _lives;
-  String? _error;
+  late final _lives = Loaded(widget.store.api.liveSales)..load();
 
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final lives = await widget.api.liveSales();
-      if (mounted) setState(() => _lives = lives);
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
-    }
+  void dispose() {
+    _lives.dispose();
+    super.dispose();
   }
 
   Future<void> _open(LiveSale live) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => LiveBoardScreen(api: widget.api, liveId: live.id),
+      MaterialPageRoute<void>(
+        builder: (_) => LiveBoardScreen(store: widget.store, liveId: live.id),
       ),
     );
-    _load();
+    _lives.load();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final lives = _lives;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Ventes en live')),
-      body: lives == null
-          ? (_error == null ? const SkeletonList() : liveErrorBox(_error!))
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  Text(
-                    'Annonce tes lives et invite des créateurs sur viewzo.app. '
-                    'Ici, tu suis les créateurs et tes acheteurs.',
-                    style: theme.textTheme.muted,
-                  ),
-                  const SizedBox(height: 16),
-                  if (lives.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 48),
-                      child: Text(
-                        'Aucune offre pour l’instant.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.muted,
-                      ),
-                    ),
-                  for (final (i, live) in lives.indexed)
-                    FadeSlideIn(
-                      index: i,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: GestureDetector(
-                          onTap: () => _open(live),
-                          child: ShadCard(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 6,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        live.title,
-                                        style: theme.textTheme.p.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    Pill(
-                                      liveStatusLabels[live.status] ??
-                                          live.status,
-                                      tone: liveTone(live.status),
-                                    ),
-                                  ],
-                                ),
-                                Text(
-                                  '${_who(live)}'
-                                  '${live.demo ? ' · démo' : ''} · '
-                                  '${live.leads} intéressé${live.leads > 1 ? 's' : ''}',
-                                  style: theme.textTheme.muted,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-/// Who sells an offer, and when.
-String _who(LiveSale live) {
-  if (live.self) {
-    final own = live.sessions.firstOrNull;
-    return 'Ton live @${own?.tiktokUsername ?? '?'} · ${liveDate(live.startsAt)}';
-  }
-  const taken = {'INVITED', 'ACCEPTED', 'RUNNING', 'ENDED'};
-  final n = live.sessions.where((s) => taken.contains(s.status)).length;
-  return '$n/${live.slots} créateur${live.slots > 1 ? 's' : ''} · '
-      'jusqu’au ${live.endsAt != null ? liveDate(live.endsAt!) : '?'}';
-}
-
-/// One offer: pay it, follow the creators' lives or start your own, and
-/// follow the buyers.
-class LiveBoardScreen extends StatefulWidget {
-  const LiveBoardScreen({super.key, required this.api, required this.liveId});
-  final ApiClient api;
-  final String liveId;
-
-  @override
-  State<LiveBoardScreen> createState() => _LiveBoardScreenState();
-}
-
-class _LiveBoardScreenState extends State<LiveBoardScreen> {
-  LiveBoard? _board;
-  String? _error;
-  bool _busy = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final board = await widget.api.liveBoard(widget.liveId);
-      if (!mounted) return;
-      setState(() {
-        _board = board;
-        _error = null;
-      });
-      _poll(board.sessions.any((s) => s.running));
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
-    }
-  }
-
-  void _poll(bool on) {
-    if (on && _timer == null) {
-      _timer = Timer.periodic(livePollEvery, (_) => _load());
-    } else if (!on) {
-      _timer?.cancel();
-      _timer = null;
-    }
-  }
-
-  Future<void> _act(Future<void> Function() action) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _error = liveMessage(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _stop() async {
-    final ok = await showShadDialog<bool>(
-      context: context,
-      builder: (context) => ShadDialog.alert(
-        title: const Text('Terminer le live ?'),
-        description: const Text(
-          'Viewzo arrête de lire les commentaires et prépare le bilan.',
-        ),
-        actions: [
-          ShadButton.outline(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Continuer'),
-          ),
-          ShadButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Terminer'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await _act(() => widget.api.stopLive(widget.liveId));
-  }
-
-  Future<void> _changeStatus(LiveLead lead) async {
-    final status = await showModalBottomSheet<String>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final MapEntry(:key, :value) in leadStatusLabels.entries)
-              ListTile(
-                title: Text(value),
-                trailing: key == lead.status
-                    ? const Icon(LucideIcons.check, size: 18)
-                    : null,
-                onTap: () => Navigator.of(context).pop(key),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (status != null && status != lead.status) {
-      await _act(
-        () => widget.api.setLeadStatus(widget.liveId, lead.id, status),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final board = _board;
-    if (board == null) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: _error == null ? const SkeletonList() : liveErrorBox(_error!),
-      );
-    }
-    final theme = ShadTheme.of(context);
-    final live = board.live;
-    final own = live.self ? board.sessions.firstOrNull : null;
-    final running = board.sessions.any((s) => s.running);
-    // Running, but nothing reads it any more (server restart, TikTok cut).
-    final detached = own != null && own.running && own.reading != true;
-    final handles = {for (final s in board.sessions) s.id: s.tiktokUsername};
-    final muted = theme.textTheme.muted.copyWith(fontSize: 13);
-    final danger = theme.textTheme.p.copyWith(
-      color: theme.colorScheme.destructive,
-    );
-
-    return Scaffold(
-      appBar: AppBar(title: Text(live.title)),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          children: [
-            Row(
-              spacing: 8,
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Ventes en live')),
+    body: SafeArea(
+      child: ListenableBuilder(
+        listenable: _lives,
+        builder: (context, _) {
+          final lives = _lives.value;
+          return RefreshIndicator(
+            onRefresh: _lives.load,
+            child: ListView(
+              padding: pagePadding,
               children: [
-                Pill(
-                  liveStatusLabels[live.status] ?? live.status,
-                  tone: liveTone(live.status),
-                ),
-                Expanded(
-                  child: Text(
-                    live.self
-                        ? 'Ton live · ${liveDate(live.startsAt)}'
-                        : '${liveDate(live.startsAt)} → '
-                              '${live.endsAt != null ? liveDate(live.endsAt!) : '?'}',
-                    style: theme.textTheme.muted,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Les acheteurs t’écrivent sur WhatsApp${live.whatsapp != null ? ' au ${live.whatsapp}' : ''} '
-              'avec leur code. Lecture : ${board.ai ? 'IA (Claude)' : 'mots-clés'}. '
-              'Les numéros écrits en commentaire sont masqués et jamais gardés.',
-              style: muted,
-            ),
-            if (live.statusReason != null) ...[
-              const SizedBox(height: 8),
-              Text(live.statusReason!, style: danger),
-            ],
-            if (_error != null) liveErrorBox(_error!),
-            const SizedBox(height: 16),
-            if (!live.self) ...[
-              if (live.status == 'PENDING_PAYMENT') ...[
-                Text(
-                  'Mets ${formatFcfa(live.budget)} en séquestre pour envoyer '
-                  'l’offre à l’équipe. Ce qui n’est pas dépensé revient sur ton solde.',
-                  style: muted,
-                ),
-                const SizedBox(height: 8),
-                ShadButton(
-                  width: double.infinity,
-                  enabled: !_busy,
-                  onPressed: () => _act(() => widget.api.payLive(live.id)),
-                  child: const Text('Payer depuis mon solde'),
-                ),
-              ] else
-                Text(
-                  '${live.status == 'PENDING_REVIEW' ? 'L’équipe vérifie ton offre. ' : ''}'
-                  'Budget ${formatFcfa(live.budget)} · ${formatFcfa(live.spent)} payés'
-                  '${live.refunded > 0 ? ' · ${formatFcfa(live.refunded)} remboursés' : ''}',
-                  style: muted,
-                ),
-              const SizedBox(height: 16),
-              Text('Créateurs', style: theme.textTheme.h4),
-              const SizedBox(height: 8),
-              if (board.sessions.isEmpty)
-                Text('Aucun créateur pour l’instant.', style: muted),
-              for (final s in board.sessions)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: ShadCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 4,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '@${s.tiktokUsername}'
-                                '${s.creatorName != null ? ' · ${s.creatorName}' : ''}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Pill(
-                              sessionStatusLabels[s.status] ?? s.status,
-                              tone: sessionTone(s.status),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          [
-                            if (s.scheduledAt != null)
-                              'prévu ${liveDate(s.scheduledAt!)}',
-                            if (s.running && s.viewers != null)
-                              '${s.viewers} spectateurs',
-                            if (s.status == 'ENDED')
-                              '${s.peakViewers} spectateurs au plus fort · '
-                                  '${payoutLabels[s.payout]}'
-                                  '${s.cost > 0 ? ' · ${formatFcfa(s.cost)}' : ''}',
-                          ].join(' · '),
-                          style: muted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-            if (own != null) ...[
-              Text(
-                '@${own.tiktokUsername}'
-                '${own.viewers != null && own.running ? ' · ${own.viewers} spectateurs' : ''}',
-                style: theme.textTheme.muted,
-              ),
-              if (live.serviceFee case final fee?
-                  when fee > 0 && own.status == 'ACCEPTED')
-                Text(
-                  'La lecture des commentaires coûte ${formatFcfa(fee)}, pris '
-                  'sur ton solde quand tu commences.',
-                  style: muted,
-                ),
-              if (own.sourceMessage != null && own.status != 'ENDED') ...[
-                const SizedBox(height: 8),
-                Text(
-                  own.sourceMessage!,
-                  style: own.sourceState == 'error' ? danger : muted,
+                if (lives == null)
+                  Waiting(error: _lives.error, onRetry: _lives.load)
+                else if (lives.isEmpty)
+                  const EmptyPanel(
+                    icon: LucideIcons.radio,
+                    title: 'Aucun live pour l’instant',
+                    text: 'Tes lives et leurs acheteurs s’affichent ici.',
+                  )
+                else
+                  for (final l in lives) _row(l),
+                VzLink(
+                  'Proposer un live aux créateurs, sur viewzo.app',
+                  center: true,
+                  onTap: () => openSite('/live'),
                 ),
               ],
-              const SizedBox(height: 12),
-              if (own.status == 'ACCEPTED' || detached)
-                ShadButton(
-                  width: double.infinity,
-                  enabled: !_busy,
-                  onPressed: () => _act(() => widget.api.startLive(live.id)),
-                  leading: const Icon(LucideIcons.radio, size: 18),
-                  child: Text(
-                    detached ? 'Reprendre la lecture' : 'Commencer le live',
-                  ),
-                ),
-              if (own.running && !detached)
-                ShadButton.outline(
-                  width: double.infinity,
-                  enabled: !_busy,
-                  onPressed: _stop,
-                  child: const Text('Terminer le live'),
-                ),
-            ],
-            const SizedBox(height: 16),
-            LiveStatsGrid(stats: board.stats),
-            const SizedBox(height: 24),
-            Text(
-              live.closed ? 'Bilan des acheteurs' : 'Acheteurs',
-              style: theme.textTheme.h4,
             ),
-            const SizedBox(height: 4),
-            Text(
-              'Chaque acheteur reçoit un code et t’écrit sur WhatsApp. C’est '
-              'toi qui livres et encaisses.',
-              style: muted,
-            ),
-            const SizedBox(height: 12),
-            if (board.leads.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 32),
-                child: Text(
-                  running
-                      ? 'En attente des premiers acheteurs…'
-                      : 'Aucun acheteur.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.muted,
-                ),
-              ),
-            for (final lead in board.leads)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: LeadCard(
-                  lead: lead,
-                  via: live.self ? null : handles[lead.sessionId],
-                  onStatus: _busy ? null : () => _changeStatus(lead),
-                ),
-              ),
-          ],
-        ),
+          );
+        },
       ),
-    );
-  }
-}
+    ),
+  );
 
-/// Comments, buyers, payments and expected sales of a live.
-class LiveStatsGrid extends StatelessWidget {
-  const LiveStatsGrid({super.key, required this.stats});
-  final LiveStats stats;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    Widget stat(String label, String value) => Expanded(
-      child: ShadCard(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 4,
-          children: [
-            Text(label, style: theme.textTheme.muted.copyWith(fontSize: 12)),
-            Text(value, style: theme.textTheme.large),
-          ],
-        ),
-      ),
-    );
-    return Column(
-      spacing: 8,
+  Widget _row(LiveSale l) {
+    final running = l.sessions.any((s) => s.status == 'RUNNING');
+    return RowPanel(
       children: [
-        Row(
-          spacing: 8,
-          children: [
-            stat('Commentaires', '${stats.comments}'),
-            stat('Intéressés', '${stats.interested}'),
-          ],
-        ),
-        Row(
-          spacing: 8,
-          children: [
-            stat('Payés', '${stats.paid}'),
-            stat('Ventes prévues', formatFcfa(stats.forecast)),
-          ],
+        RowItem(
+          icon: LucideIcons.radio,
+          tone: running ? PillTone.refused : PillTone.violet,
+          title: l.title,
+          subtitle: [
+            l.self || l.booked
+                ? capital(nearDayTime(l.startsAt))
+                : 'du ${day(l.startsAt)} au '
+                      '${l.endsAt == null ? '?' : day(l.endsAt!)}',
+            if (l.leads > 0) plural(l.leads, 'acheteur'),
+          ].join(' · '),
+          trailing: running
+              ? const Pill('En direct', tone: PillTone.refused)
+              : Pill(
+                  liveStatusLabels[l.status] ?? l.status,
+                  tone: liveTone(l.status),
+                ),
+          onTap: () => _open(l),
         ),
       ],
     );
   }
 }
 
-/// A buyer and their cart. Without [onStatus] the card is read-only, as on
-/// the creator's screen.
-class LeadCard extends StatelessWidget {
-  const LeadCard({super.key, required this.lead, this.via, this.onStatus});
-  final LiveLead lead;
+/// One live of the seller: the direct mode while it runs, then its buyers.
+class LiveBoardScreen extends StatefulWidget {
+  const LiveBoardScreen({super.key, required this.store, required this.liveId});
+  final AppStore store;
+  final String liveId;
 
-  /// TikTok account of the live the buyer came from.
-  final String? via;
-  final VoidCallback? onStatus;
+  @override
+  State<LiveBoardScreen> createState() => _LiveBoardScreenState();
+}
+
+class _LiveBoardScreenState extends State<LiveBoardScreen> with LiveReader {
+  LiveBoard? _board;
+  // One buyer at a time, or the whole list.
+  bool _direct = true;
+
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  @override
+  Future<Duration?> read() async {
+    final board = await store.api.liveBoard(widget.liveId);
+    _board = board;
+    return board.sessions.any((s) => s.running) ? livePollEvery : null;
+  }
+
+  Future<void> _start() async {
+    if (await act(() => store.api.startLive(widget.liveId)) && mounted) {
+      setState(() => _direct = true);
+    }
+  }
+
+  Future<void> _stop() async {
+    if (await confirm(
+      context,
+      title: 'Terminer le live ?',
+      text:
+          'Viewzo arrête de lire les commentaires. Tes acheteurs restent ici.',
+      yes: 'Terminer',
+      no: 'Continuer',
+    )) {
+      await act(() => store.api.stopLive(widget.liveId));
+      store.refreshTodo();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    return ShadCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${lead.nickname}  @${lead.tiktokUser}',
-                  style: theme.textTheme.p.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Pill(
-                leadStatusLabels[lead.status] ?? lead.status,
-                tone: _leadTone(lead.status),
-              ),
-            ],
-          ),
-          Text(
-            'Code ${lead.code} · ${intentLabels[lead.intent] ?? lead.intent}'
-            '${via != null ? ' · live de @$via' : ''}'
-            '${lead.phoneSeen ? ' · numéro écrit (masqué)' : ''}',
-            style: theme.textTheme.muted,
-          ),
-          if (lead.items.isEmpty)
-            Text('Pas encore de panier.', style: theme.textTheme.muted)
-          else ...[
-            for (final i in lead.items)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${i.quantity} × ${i.name}'
-                      '${i.variant != null ? ' (${i.variant})' : ''}',
-                    ),
-                  ),
-                  Text(
-                    i.unitPrice != null
-                        ? formatFcfa(i.unitPrice! * i.quantity)
-                        : 'prix ?',
-                  ),
-                ],
-              ),
-            if (lead.total != null)
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Total',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  Text(
-                    formatFcfa(lead.total!),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-          ],
-          Row(
-            spacing: 8,
-            children: [
-              if (lead.reply case final reply?)
-                ShadButton.outline(
-                  size: ShadButtonSize.sm,
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: reply));
-                    if (context.mounted) {
-                      showVzToast(context, 'Réponse copiée');
-                    }
-                  },
-                  child: const Text('Copier la réponse'),
-                ),
-              if (onStatus != null)
-                ShadButton.secondary(
-                  size: ShadButtonSize.sm,
-                  onPressed: onStatus,
-                  child: const Text('Changer le statut'),
-                ),
-            ],
-          ),
+    final board = _board;
+    final running = board?.sessions.where((s) => s.running).firstOrNull;
+    final own = board != null && board.live.self;
+    return Scaffold(
+      appBar: AppBar(
+        title: running == null
+            ? Text(board?.live.title ?? 'Live')
+            : OnAir(since: running.startedAt),
+        actions: [
+          if (running != null && own)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: VzButton.small('Terminer', busy: busy, onPressed: _stop),
+            ),
         ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: reload,
+          child: ListView(
+            padding: pagePadding,
+            children: board == null
+                ? [Waiting(error: error, onRetry: reload)]
+                : [
+                    ..._notes(board),
+                    if (running != null && _direct) ...[
+                      DirectMode(
+                        leads: board.leads,
+                        products: board.products,
+                        stats: board.stats,
+                      ),
+                      VzLink(
+                        'Voir tous les acheteurs',
+                        center: true,
+                        onTap: () => setState(() => _direct = false),
+                      ),
+                    ] else
+                      ..._all(board, running),
+                  ],
+          ),
+        ),
       ),
     );
   }
+
+  /// What stops the live, or has to be known now.
+  List<Widget> _notes(LiveBoard board) {
+    final live = board.live;
+    final own = live.self ? board.sessions.firstOrNull : null;
+    const gap = EdgeInsets.only(bottom: 12);
+    return [
+      if (error != null) ErrorNote(error, margin: gap),
+      if (live.statusReason case final reason?)
+        Note(reason, tone: PillTone.refused, margin: gap),
+      if (own?.sourceMessage case final said? when own!.status != 'ENDED')
+        Note(
+          said,
+          tone: own.sourceState == 'error'
+              ? PillTone.refused
+              : PillTone.pending,
+          margin: gap,
+        ),
+      // Running, but nothing reads it any more.
+      if (own != null && own.running && own.reading != true)
+        Padding(
+          padding: gap,
+          child: VzButton(
+            'Reprendre la lecture',
+            kind: ButtonKind.coral,
+            busy: busy,
+            onPressed: _start,
+          ),
+        ),
+      if (own?.status == 'ACCEPTED')
+        Panel(
+          title: 'À l’heure dite',
+          children: [
+            Hint(capital(nearDayTime(live.startsAt))),
+            const Text(
+              'Lance ton live sur TikTok, puis appuie sur « Commencer ». '
+              'Viewzo lit les commentaires et te dit quoi répondre.',
+            ),
+            if (live.serviceFee case final fee? when fee > 0)
+              Hint(
+                'La lecture coûte ${formatFcfa(fee)}, pris sur ton solde '
+                'quand tu commences.',
+              ),
+            VzButton(
+              'Commencer',
+              kind: ButtonKind.coral,
+              icon: LucideIcons.radio,
+              busy: busy,
+              onPressed: _start,
+            ),
+          ],
+        ),
+      if (live.status == 'PENDING_PAYMENT')
+        Panel(
+          title: 'Bloque ${formatFcfa(live.budget)} pour lancer ce live',
+          children: [
+            const Text(
+              'L’équipe vérifie, puis les créateurs acceptent. Ce qui n’est '
+              'pas dépensé revient sur ton solde.',
+            ),
+            VzButton(
+              'Payer avec mon solde',
+              busy: busy,
+              onPressed: () async {
+                if (await act(() => store.api.payLive(live.id))) {
+                  store
+                    ..money.load()
+                    ..refreshTodo();
+                }
+              },
+            ),
+            VzButton(
+              'Recharger',
+              kind: ButtonKind.outline,
+              onPressed: () => store.go('/portefeuille'),
+            ),
+          ],
+        ),
+      if (live.status == 'PENDING_REVIEW')
+        const Note(
+          'L’équipe vérifie ton live avant de l’ouvrir aux créateurs.',
+          tone: PillTone.pending,
+          margin: gap,
+        ),
+    ];
+  }
+
+  List<Widget> _all(LiveBoard board, LiveSession? running) {
+    final live = board.live;
+    final handles = {for (final s in board.sessions) s.id: s.tiktokUsername};
+    return [
+      if (running != null) ...[
+        VzButton(
+          'Passer en mode direct',
+          onPressed: () => setState(() => _direct = true),
+        ),
+        const SizedBox(height: 14),
+      ],
+      LiveNumbers(stats: board.stats),
+      if (!live.self)
+        RowPanel(
+          title: 'Créateurs',
+          children: board.sessions.isEmpty
+              ? const [
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Hint('Ceux qui acceptent s’affichent ici.'),
+                  ),
+                ]
+              : [for (final s in board.sessions) _creator(s)],
+        ),
+      if (board.leads.isEmpty)
+        const EmptyPanel(
+          icon: LucideIcons.users,
+          title: 'Aucun acheteur pour l’instant',
+          text:
+              'Pendant le live, chaque personne qui veut acheter arrive ici '
+              'avec un code. Elle t’écrit sur WhatsApp, tu livres et tu '
+              'encaisses.',
+        )
+      else
+        RowPanel(
+          title: 'Acheteurs',
+          children: [
+            for (final l in board.leads)
+              RowItem(
+                title: l.nickname,
+                subtitle: [
+                  l.basket,
+                  [
+                    l.code,
+                    if (l.total != null) formatFcfa(l.total!),
+                    if (!live.self && board.sessions.length > 1)
+                      'live de @${handles[l.sessionId]}',
+                  ].join(' · '),
+                ].join('\n'),
+                trailing: Pill(
+                  leadStatusLabels[l.status] ?? l.status,
+                  tone: switch (l.status) {
+                    'PAID' || 'DELIVERED' => PillTone.paid,
+                    'CANCELLED' => PillTone.refused,
+                    'CONTACTED' => PillTone.violet,
+                    _ => PillTone.pending,
+                  },
+                ),
+                onTap: () => _lead(l),
+              ),
+          ],
+        ),
+      if (board.products.isNotEmpty) LiveStock(products: board.products),
+    ];
+  }
+
+  Widget _creator(LiveSession s) => RowItem(
+    icon: LucideIcons.userRound,
+    title: [?s.creatorName, '@${s.tiktokUsername}'].join(' · '),
+    subtitle: switch (s.status) {
+      'ENDED' => '${plural(s.peakViewers, 'spectateur')} au plus fort',
+      'RUNNING' => plural(s.viewers ?? 0, 'spectateur'),
+      _ when s.scheduledAt != null => capital(nearDayTime(s.scheduledAt!)),
+      _ => null,
+    },
+    trailing: s.status == 'ENDED' && s.cost > 0
+        ? Text(
+            formatFcfa(s.cost),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          )
+        : Pill(
+            s.status == 'ENDED'
+                ? payoutLabels[s.payout] ?? s.payout
+                : sessionStatusLabels[s.status] ?? s.status,
+            tone: sessionTone(s.status),
+          ),
+  );
+
+  /// A buyer: their cart, what to answer, and where the sale stands.
+  Future<void> _lead(LiveLead l) => openSheet<void>(
+    context,
+    title: l.nickname,
+    child: Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          CopyRow(text: l.code, hint: 'Son code, à chercher sur WhatsApp'),
+          for (final i in l.items)
+            ValueRow(
+              '${i.quantity} × ${i.label}',
+              i.unitPrice == null
+                  ? 'prix à dire'
+                  : formatFcfa(i.unitPrice! * i.quantity),
+            ),
+          if (l.reply case final reply?)
+            VzButton(
+              'Copier la réponse',
+              kind: ButtonKind.coral,
+              icon: LucideIcons.copy,
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: reply));
+                if (context.mounted) showVzToast(context, 'Réponse copiée');
+              },
+            ),
+          VzButton(
+            'Voir son profil TikTok',
+            kind: ButtonKind.outline,
+            onPressed: () =>
+                openLink('https://www.tiktok.com/@${l.tiktokUser}'),
+          ),
+          Field(
+            'Où en est la vente ?',
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final MapEntry(:key, :value) in leadStatusLabels.entries)
+                  Choice(
+                    value,
+                    selected: key == l.status,
+                    onTap: () {
+                      Navigator.pop(context);
+                      if (key == l.status) return;
+                      act(
+                        () => store.api.setLeadStatus(widget.liveId, l.id, key),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

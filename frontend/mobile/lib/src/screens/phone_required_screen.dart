@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../api_client.dart';
+import '../store.dart';
 import '../ui/country_select.dart';
+import '../ui/format.dart';
+import '../ui/parts.dart';
 import '../ui/widgets.dart';
 import 'auth_widgets.dart';
-import 'tasks_screen.dart';
+import 'tasks_screen.dart' show networkIcon;
 
 /// Shown instead of the app to a creator signed up with an e-mail: they
 /// confirm a phone number of their account's country before doing anything
-/// else. The campaigns can still be looked at.
+/// else. The tasks can still be looked at.
 class PhoneRequiredScreen extends StatefulWidget {
   const PhoneRequiredScreen({
     super.key,
@@ -50,7 +53,7 @@ class _PhoneRequiredScreenState extends State<PhoneRequiredScreen>
 
   void _campaigns() {
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => TasksScreen(api: widget.api)));
+        .push(MaterialPageRoute(builder: (_) => _OpenTasks(api: widget.api)));
   }
 
   @override
@@ -83,7 +86,7 @@ class _PhoneRequiredScreenState extends State<PhoneRequiredScreen>
                   ),
                 ),
                 Text(
-                  'Pour accepter des campagnes et être payé, confirme ton '
+                  'Pour accepter des tâches et être payé, confirme ton '
                   'numéro de téléphone. Tu recevras un code par SMS.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.muted,
@@ -160,7 +163,7 @@ class _PhoneRequiredScreenState extends State<PhoneRequiredScreen>
             width: double.infinity,
             leading: const Icon(LucideIcons.megaphone, size: 18),
             onPressed: _campaigns,
-            child: const Text('Voir les campagnes'),
+            child: const Text('Voir les tâches ouvertes'),
           ),
           ShadButton.ghost(
             width: double.infinity,
@@ -177,4 +180,65 @@ class _PhoneRequiredScreenState extends State<PhoneRequiredScreen>
       ),
     );
   }
+}
+
+/// The open tasks, to look at only: accepting one needs the number.
+class _OpenTasks extends StatefulWidget {
+  const _OpenTasks({required this.api});
+  final ApiClient api;
+
+  @override
+  State<_OpenTasks> createState() => _OpenTasksState();
+}
+
+class _OpenTasksState extends State<_OpenTasks> {
+  late final _tasks = Loaded(widget.api.availableTasks)..load();
+
+  @override
+  void dispose() {
+    _tasks.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Tâches ouvertes')),
+    body: SafeArea(
+      child: ListenableBuilder(
+        listenable: _tasks,
+        builder: (context, _) {
+          final tasks = _tasks.value;
+          return ListView(
+            padding: pagePadding,
+            children: [
+              if (tasks == null)
+                Waiting(error: _tasks.error, onRetry: _tasks.load)
+              else if (tasks.isEmpty)
+                const EmptyPanel(
+                  icon: LucideIcons.megaphone,
+                  title: 'Aucune tâche aujourd’hui',
+                  text:
+                      'Il en arrive régulièrement. Confirme ton numéro '
+                      'pour être prévenu.',
+                )
+              else
+                RowPanel(
+                  children: [
+                    for (final t in tasks)
+                      RowItem(
+                        icon: networkIcon(t.network),
+                        title: t.brief.title,
+                        subtitle:
+                            '${t.network.label} · '
+                            '${formatFcfa(t.ratePer1000)} pour 1 000 vues · '
+                            'jusqu’au ${day(t.brief.endsAt)}',
+                      ),
+                  ],
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 }

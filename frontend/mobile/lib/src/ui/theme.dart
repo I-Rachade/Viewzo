@@ -123,9 +123,15 @@ ThemeData buildTheme(Brightness brightness) {
       titleTextStyle: TextStyle(
         fontFamily: _display,
         fontWeight: FontWeight.w700,
-        fontSize: 20,
+        fontSize: 21,
+        letterSpacing: -0.3,
         color: onSurface,
       ),
+      titleSpacing: 0,
+    ),
+    // The same thin arrow on every screen that goes back.
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (_) => const Icon(LucideIcons.chevronLeft),
     ),
     cardTheme: CardThemeData(
       color: surface,

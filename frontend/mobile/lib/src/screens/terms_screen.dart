@@ -1,15 +1,11 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../api_client.dart';
+import '../ui/links.dart';
 import '../ui/widgets.dart';
 import 'auth_widgets.dart';
-
-/// Opens a page of the site, e.g. `/conditions`, in the browser.
-Future<void> openSite(String path) =>
-    launchUrl(Uri.parse('$siteUrl$path'), mode: LaunchMode.externalApplication);
 
 /// "J'ai 18 ans ou plus et j'accepte les conditions", at sign-up and once for
 /// older accounts.

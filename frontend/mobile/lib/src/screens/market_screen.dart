@@ -1,189 +1,49 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../api_client.dart';
-import '../country_names.dart';
+import '../api_client.dart' show siteUrl;
 import '../market_models.dart';
+import '../store.dart';
+import '../ui/format.dart';
+import '../ui/links.dart';
+import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../wallet_models.dart';
 import 'market_lives_screen.dart';
+import 'market_parts.dart';
 
-String marketMessage(Object e) => switch (e) {
-  ApiException(code: 'MODULE_OFF') =>
-    'Le Marché n’est pas disponible pour le moment.',
-  ApiException(:final message) => message,
-  _ => 'Serveur injoignable',
-};
-
-Widget _errorBox(String message) => Padding(
-  padding: const EdgeInsets.all(16),
-  child: ShadAlert.destructive(
-    icon: const Icon(LucideIcons.circleAlert),
-    title: Text(message),
+void openMarketProduct(
+  BuildContext context,
+  AppStore store,
+  String id, {
+  String? sessionId,
+}) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) =>
+        MarketProductScreen(store: store, productId: id, sessionId: sessionId),
   ),
 );
 
-String _place(String? city, String country) =>
-    [?city, countryNames[country] ?? country].join(', ');
-
-/// A product or shop picture, with a quiet placeholder while it loads or
-/// when there is none.
-class MarketImage extends StatelessWidget {
-  const MarketImage(this.url, {super.key, this.fit = BoxFit.cover});
-  final String? url;
-  final BoxFit fit;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final placeholder = ColoredBox(
-      color: dark ? VzColors.nightLine : VzColors.mist,
-      child: Center(
-        child: Icon(
-          LucideIcons.image,
-          color: dark ? VzColors.mutedDark : VzColors.muted,
-        ),
+void openMarketShop(BuildContext context, AppStore store, String slug) =>
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MarketShopScreen(store: store, slug: slug),
       ),
     );
-    final url = this.url;
-    if (url == null) return placeholder;
-    return Image.network(
-      url,
-      fit: fit,
-      errorBuilder: (_, _, _) => placeholder,
-      loadingBuilder: (_, child, progress) =>
-          progress == null ? child : placeholder,
-    );
-  }
-}
 
-class _Verified extends StatelessWidget {
-  const _Verified();
+const _sorts = {
+  'recent': 'Nouveautés',
+  'popular': 'Populaires',
+  'price_asc': 'Prix croissant',
+  'price_desc': 'Prix décroissant',
+};
 
-  @override
-  Widget build(BuildContext context) => const Tooltip(
-    message: 'Vendeur à l’identité vérifiée',
-    child: Icon(Icons.verified_rounded, size: 16, color: VzColors.violet),
-  );
-}
-
-class _ProductTile extends StatelessWidget {
-  const _ProductTile({required this.product, required this.onTap});
-  final MarketProduct product;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final p = product;
-    return Pressable(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    MarketImage(p.images.firstOrNull),
-                    if (p.soldOut)
-                      const Positioned(
-                        left: 8,
-                        top: 8,
-                        child: Pill('Épuisé', tone: PillTone.refused),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              p.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.small,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              formatFcfa(p.price),
-              style: theme.textTheme.p.copyWith(fontWeight: FontWeight.w700),
-            ),
-            Row(
-              spacing: 4,
-              children: [
-                Flexible(
-                  child: Text(
-                    p.shop.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.muted.copyWith(fontSize: 12),
-                  ),
-                ),
-                if (p.shop.verified) const _Verified(),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Two columns of products.
-class _ProductGrid extends StatelessWidget {
-  const _ProductGrid({required this.products, required this.onOpen});
-  final List<MarketProduct> products;
-  final ValueChanged<MarketProduct> onOpen;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      final columns = box.maxWidth > 600 ? 3 : 2;
-      final width = (box.maxWidth - 12 * (columns - 1)) / columns;
-      return Wrap(
-        spacing: 12,
-        runSpacing: 20,
-        children: [
-          for (final p in products)
-            SizedBox(
-              width: width,
-              child: _ProductTile(product: p, onTap: () => onOpen(p)),
-            ),
-        ],
-      );
-    },
-  );
-}
-
-void openMarketProduct(BuildContext context, ApiClient api, String id) {
-  Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => MarketProductScreen(api: api, productId: id),
-    ),
-  );
-}
-
-void openMarketShop(BuildContext context, ApiClient api, String slug) {
-  Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => MarketShopScreen(api: api, slug: slug),
-    ),
-  );
-}
-
-/// Viewzo Marché: every published product, by category or search.
+/// Viewzo Marché: every published product, by city, category or search.
 class MarketScreen extends StatefulWidget {
-  const MarketScreen({super.key, required this.api});
-  final ApiClient api;
+  const MarketScreen({super.key, required this.store});
+  final AppStore store;
 
   @override
   State<MarketScreen> createState() => _MarketScreenState();
@@ -192,22 +52,27 @@ class MarketScreen extends StatefulWidget {
 class _MarketScreenState extends State<MarketScreen> {
   final _search = TextEditingController();
   List<MarketCategory> _categories = const [];
+  List<String> _cities = const [];
+  MarketLive? _live;
+  Set<String> _reminded = {};
   String? _category;
+  String? _city;
   String _sort = 'recent';
   List<MarketProduct>? _products;
   int _page = 1;
   int _pages = 1;
-  int _total = 0;
   bool _loadingMore = false;
   String? _error;
   Timer? _debounce;
+  // Only the answer to the last question is shown.
+  int _asked = 0;
+
+  AppStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
-    widget.api.marketCategories().then((c) {
-      if (mounted) setState(() => _categories = c);
-    }, onError: (_) {});
+    _around();
     _load();
   }
 
@@ -218,205 +83,249 @@ class _MarketScreenState extends State<MarketScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() => _error = null);
-    try {
-      final page = await widget.api.marketProducts(
-        category: _category,
-        q: _search.text,
-        sort: _sort,
-      );
-      if (!mounted) return;
-      setState(() {
-        _products = page.items;
-        _page = 1;
-        _pages = page.pages;
-        _total = page.total;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
+  /// The categories, the cities and the next live; the products don't wait.
+  Future<void> _around() async {
+    void show(VoidCallback change) {
+      if (mounted) setState(change);
     }
-  }
 
-  Future<void> _more() async {
-    setState(() => _loadingMore = true);
-    try {
-      final page = await widget.api.marketProducts(
-        category: _category,
-        q: _search.text,
-        sort: _sort,
-        page: _page + 1,
-      );
-      if (!mounted) return;
-      setState(() {
-        _products = [...?_products, ...page.items];
-        _page += 1;
-        _pages = page.pages;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = marketMessage(e));
-    } finally {
-      if (mounted) setState(() => _loadingMore = false);
+    Future<void> read<T>(Future<T> from, void Function(T) use) async {
+      try {
+        final value = await from;
+        show(() => use(value));
+      } catch (_) {
+        // The page works without it.
+      }
     }
-  }
 
-  void _onSearch(String _) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), _load);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final products = _products;
-    const sorts = {
-      'recent': 'Nouveautés',
-      'popular': 'Populaires',
-      'price_asc': 'Prix croissant',
-      'price_desc': 'Prix décroissant',
-    };
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Le Marché'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => MarketLivesScreen(api: widget.api),
-              ),
-            ),
-            icon: const Icon(LucideIcons.radio, size: 18),
-            label: const Text('Lives'),
-          ),
-        ],
+    await Future.wait([
+      read(store.api.marketCategories(), (v) => _categories = v),
+      read(store.api.marketCities(), (v) => _cities = v),
+      read(store.api.liveReminders(), (v) => _reminded = v.toSet()),
+      read(
+        store.api.marketLives(),
+        (v) => _live = [...v.live, ...v.upcoming].firstOrNull,
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+    ]);
+  }
+
+  Future<void> _load({bool more = false}) async {
+    final asked = ++_asked;
+    setState(() {
+      _error = null;
+      _loadingMore = more;
+    });
+    try {
+      final page = await store.api.marketProducts(
+        category: _category,
+        city: _city,
+        q: _search.text,
+        sort: _sort,
+        page: more ? _page + 1 : 1,
+      );
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _products = [if (more) ...?_products, ...page.items];
+        _page = more ? _page + 1 : 1;
+        _pages = page.pages;
+      });
+    } catch (e) {
+      if (mounted && asked == _asked) {
+        setState(() => _error = marketMessage(e));
+      }
+    } finally {
+      if (mounted && asked == _asked) setState(() => _loadingMore = false);
+    }
+  }
+
+  void _pick(VoidCallback change) {
+    setState(change);
+    _load();
+  }
+
+  Future<void> _remind(MarketLive live) async {
+    final on = await toggleReminder(context, store, live, _reminded);
+    if (mounted) setState(() => _reminded = on);
+  }
+
+  Future<void> _chooseCity() async {
+    final picked = await openSheet<String>(
+      context,
+      title: 'Où cherches-tu ?',
+      child: Builder(
+        builder: (context) => RowList(
+          indent: 0,
           children: [
-            Text(
-              'Les boutiques des vendeurs Viewzo. Tu commandes en un clic '
-              'sur WhatsApp, avec un code de commande.',
-              style: theme.textTheme.muted,
-            ),
-            const SizedBox(height: 12),
-            ShadInput(
-              controller: _search,
-              placeholder: const Text('Rechercher un produit'),
-              leading: const Icon(LucideIcons.search, size: 16),
-              onChanged: _onSearch,
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: const Text('Tout'),
-                      selected: _category == null,
-                      onSelected: (_) {
-                        setState(() => _category = null);
-                        _load();
-                      },
-                    ),
-                  ),
-                  for (final c in _categories)
-                    if (c.count > 0 || c.id == _category)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(c.label),
-                          selected: c.id == _category,
-                          onSelected: (_) {
-                            setState(() => _category = c.id);
-                            _load();
-                          },
-                        ),
-                      ),
-                ],
+            for (final city in ['', ..._cities])
+              RowItem(
+                title: city.isEmpty ? 'Toutes les villes' : city,
+                trailing: city == (_city ?? '')
+                    ? const Icon(LucideIcons.check, size: 18)
+                    : const SizedBox.shrink(),
+                onTap: () => Navigator.pop(context, city),
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    products == null
-                        ? ''
-                        : '$_total produit${_total > 1 ? 's' : ''}',
-                    style: theme.textTheme.muted,
-                  ),
-                ),
-                DropdownButton<String>(
-                  value: _sort,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final s in sorts.entries)
-                      DropdownMenuItem(value: s.key, child: Text(s.value)),
-                  ],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    setState(() => _sort = v);
-                    _load();
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (_error != null) _errorBox(_error!),
-            if (products == null && _error == null)
-              const SkeletonList(count: 2)
-            else if (products != null && products.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 48),
-                child: Text(
-                  'Aucun produit pour cette recherche.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.muted,
-                ),
-              )
-            else if (products != null) ...[
-              _ProductGrid(
-                products: products,
-                onOpen: (p) => openMarketProduct(context, widget.api, p.id),
-              ),
-              if (_page < _pages) ...[
-                const SizedBox(height: 20),
-                ShadButton.outline(
-                  enabled: !_loadingMore,
-                  onPressed: _more,
-                  child: Text(_loadingMore ? 'Chargement…' : 'Voir plus'),
-                ),
-              ],
-            ],
           ],
         ),
       ),
     );
+    if (picked != null) _pick(() => _city = picked.isEmpty ? null : picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final products = _products;
+    final live = _live;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Le Marché'),
+        actions: [
+          if (_cities.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton.icon(
+                onPressed: _chooseCity,
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(LucideIcons.chevronDown, size: 16),
+                label: Text(_city ?? 'Partout'),
+              ),
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: () => Future.wait([_around(), _load()]),
+          child: ListView(
+            padding: pagePadding,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            children: [
+              ShadInput(
+                controller: _search,
+                placeholder: const Text('Un produit, une boutique'),
+                leading: const Icon(LucideIcons.search, size: 18),
+                textInputAction: TextInputAction.search,
+                onChanged: (_) {
+                  _debounce?.cancel();
+                  _debounce = Timer(const Duration(milliseconds: 350), _load);
+                },
+              ),
+              const SizedBox(height: 14),
+              if (live != null)
+                LiveBand(
+                  title: live.live
+                      ? 'En direct maintenant'
+                      : 'Live ${nearDayTime(live.at)}',
+                  detail: '${live.title} · ${live.shop.name}',
+                  imageUrl:
+                      live.products.firstOrNull?.images.firstOrNull ??
+                      live.shop.logoUrl,
+                  action: live.live
+                      ? 'Regarder'
+                      : _reminded.contains(live.id)
+                      ? 'Rappel prêt'
+                      : 'Rappel',
+                  onAction: live.live
+                      ? () => openLink(live.tiktokUrl)
+                      : () => _remind(live),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MarketLivesScreen(store: store),
+                    ),
+                  ),
+                ),
+              if (_categories.isNotEmpty)
+                FilterBar<String?>(
+                  options: [
+                    (null, 'Tout', null),
+                    for (final c in _categories)
+                      if (c.count > 0 || c.id == _category)
+                        (c.id, c.name, null),
+                  ],
+                  value: _category,
+                  onChanged: (v) => _pick(() => _category = v),
+                ),
+              if (_error != null)
+                ErrorNote(_error, margin: const EdgeInsets.only(bottom: 14)),
+              if (products == null)
+                if (_error == null)
+                  const Waiting()
+                else
+                  VzButton('Réessayer', onPressed: _load)
+              else if (products.isEmpty)
+                EmptyPanel(
+                  icon: LucideIcons.search,
+                  title: 'Aucun produit trouvé',
+                  text: 'Essaie un autre mot ou une autre catégorie.',
+                  action: _category == null && _city == null
+                      ? null
+                      : VzButton(
+                          'Tout voir',
+                          kind: ButtonKind.outline,
+                          onPressed: () => _pick(() {
+                            _category = null;
+                            _city = null;
+                          }),
+                        ),
+                )
+              else ...[
+                ProductGrid(
+                  products: products,
+                  onOpen: (p) => openMarketProduct(context, store, p.id),
+                ),
+                const SizedBox(height: 16),
+                if (_page < _pages)
+                  VzButton(
+                    'Voir plus',
+                    kind: ButtonKind.outline,
+                    busy: _loadingMore,
+                    onPressed: () => _load(more: true),
+                  ),
+                VzLink('Trier : ${_sorts[_sort]}', center: true, onTap: _order),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _order() async {
+    final picked = await openSheet<String>(
+      context,
+      title: 'Trier les produits',
+      child: Builder(
+        builder: (context) => RowList(
+          indent: 0,
+          children: [
+            for (final MapEntry(:key, :value) in _sorts.entries)
+              RowItem(
+                title: value,
+                trailing: key == _sort
+                    ? const Icon(LucideIcons.check, size: 18)
+                    : const SizedBox.shrink(),
+                onTap: () => Navigator.pop(context, key),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null) _pick(() => _sort = picked);
   }
 }
 
-/// One product: photos, price, options and "Commander sur WhatsApp".
+/// One product: its photos over the whole width, and the price beside
+/// "Commander" always in reach.
 class MarketProductScreen extends StatefulWidget {
   const MarketProductScreen({
     super.key,
-    required this.api,
+    required this.store,
     required this.productId,
     this.sessionId,
-    this.launch,
   });
-  final ApiClient api;
+  final AppStore store;
   final String productId;
 
-  /// The live the buyer came from ("Acheter" on a live's card).
+  /// The live the buyer came from.
   final String? sessionId;
-
-  /// Opens WhatsApp; replaced in tests.
-  final Future<bool> Function(Uri)? launch;
 
   @override
   State<MarketProductScreen> createState() => _MarketProductScreenState();
@@ -429,7 +338,9 @@ class _MarketProductScreenState extends State<MarketProductScreen> {
   int _quantity = 1;
   int _photo = 0;
   bool _busy = false;
-  String? _orderError;
+  // The buyer tapped "Commander" before choosing: say what is missing.
+  bool _asked = false;
+  final _options = GlobalKey();
 
   @override
   void initState() {
@@ -438,33 +349,39 @@ class _MarketProductScreenState extends State<MarketProductScreen> {
   }
 
   Future<void> _load() async {
+    if (_error != null) setState(() => _error = null);
     try {
-      final p = await widget.api.marketProduct(widget.productId);
+      final p = await widget.store.api.marketProduct(widget.productId);
       if (mounted) setState(() => _product = p);
     } catch (e) {
       if (mounted) setState(() => _error = marketMessage(e));
     }
   }
 
+  List<String> get _missing => [
+    for (final v in _product!.variants)
+      if (!_choice.containsKey(v.name)) v.name.toLowerCase(),
+  ];
+
   Future<void> _order() async {
     final p = _product!;
-    final missing = p.variants.where((v) => !_choice.containsKey(v.name));
-    if (missing.isNotEmpty) {
-      setState(
-        () => _orderError =
-            'Choisis : ${missing.map((v) => v.name.toLowerCase()).join(', ')}',
-      );
+    if (_missing.isNotEmpty) {
+      setState(() => _asked = true);
+      if (_options.currentContext case final at?) {
+        Scrollable.ensureVisible(
+          at,
+          alignment: 0.5,
+          duration: VzMotion.of(context, VzMotion.standard),
+        );
+      }
       return;
     }
-    setState(() {
-      _busy = true;
-      _orderError = null;
-    });
+    setState(() => _busy = true);
     try {
       final variant = p.variants
           .map((v) => '${v.name} : ${_choice[v.name]}')
           .join(', ');
-      final order = await widget.api.marketOrder(
+      final order = await widget.store.api.marketOrder(
         p.id,
         quantity: _quantity,
         variant: variant.isEmpty ? null : variant,
@@ -473,379 +390,386 @@ class _MarketProductScreenState extends State<MarketProductScreen> {
             (p.liveBadge?.live == true ? p.liveBadge!.sessionId : null),
       );
       if (!mounted) return;
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        builder: (_) => _OrderSheet(
-          order: order,
-          launch:
-              widget.launch ??
-              (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
-        ),
+      await openSheet<void>(
+        context,
+        title: 'Ton code de commande',
+        child: _OrderDone(order: order, shop: p.shop.name),
       );
     } catch (e) {
-      if (mounted) setState(() => _orderError = marketMessage(e));
+      if (mounted) showVzToast(context, marketMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _report() async {
-    final reason = await showShadDialog<String>(
-      context: context,
-      builder: (_) => const _ReportDialog(),
-    );
-    if (reason == null || !mounted) return;
-    try {
-      await widget.api.marketReport(
-        productId: widget.productId,
-        reason: reason,
-      );
-      if (mounted) showVzToast(context, 'Merci, l’équipe va regarder.');
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(marketMessage(e))));
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
     final p = _product;
+    if (p == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: Padding(
+          padding: pagePadding,
+          child: Waiting(error: _error, onRetry: _load),
+        ),
+      );
+    }
     return Scaffold(
-      appBar: AppBar(
-        title: Text(p?.name ?? 'Produit'),
-        actions: [
-          if (p != null)
-            IconButton(
-              tooltip: 'Signaler',
-              icon: const Icon(LucideIcons.flag, size: 18),
-              onPressed: _report,
-            ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          _gallery(context, p),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: _about(context, p),
+          ),
         ],
       ),
-      body: p == null
-          ? (_error == null ? const SkeletonList() : _errorBox(_error!))
-          : ListView(
-              padding: const EdgeInsets.only(bottom: 32),
-              children: [
-                AspectRatio(
-                  aspectRatio: 1,
-                  child: p.images.isEmpty
-                      ? const MarketImage(null)
-                      : Stack(
-                          children: [
-                            PageView(
-                              onPageChanged: (i) => setState(() => _photo = i),
-                              children: [
-                                for (final url in p.images) MarketImage(url),
-                              ],
-                            ),
-                            if (p.images.length > 1)
-                              Positioned(
-                                bottom: 12,
-                                left: 0,
-                                right: 0,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  spacing: 6,
-                                  children: [
-                                    for (var i = 0; i < p.images.length; i++)
-                                      Container(
-                                        width: i == _photo ? 18 : 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withValues(
-                                            alpha: i == _photo ? 1 : 0.6,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            3,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 12,
-                    children: [
-                      if (p.liveBadge case final badge?)
-                        LiveBannerTile(
-                          badge: badge,
-                          shopName: p.shop.name,
-                          launch: widget.launch,
-                        ),
-                      Text(p.name, style: theme.textTheme.h3),
-                      Text(
-                        formatFcfa(p.price),
-                        style: theme.textTheme.h4.copyWith(
-                          color: VzColors.violet,
-                        ),
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          if (p.category != null)
-                            Pill(p.category!.label, tone: PillTone.neutral),
-                          if (conditionLabels[p.condition] case final c?)
-                            Pill(c, tone: PillTone.neutral),
-                          if (p.soldOut)
-                            const Pill('Épuisé', tone: PillTone.refused)
-                          else if (p.stock != null && p.stock! <= 5)
-                            Pill('Plus que ${p.stock}', tone: PillTone.pending),
-                        ],
-                      ),
-                      for (final v in p.variants)
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 6,
-                          children: [
-                            Text(v.name, style: theme.textTheme.small),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final value in v.values)
-                                  ChoiceChip(
-                                    label: Text(value),
-                                    selected: _choice[v.name] == value,
-                                    onSelected: (_) =>
-                                        setState(() => _choice[v.name] = value),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      Row(
-                        children: [
-                          Text('Quantité', style: theme.textTheme.small),
-                          const Spacer(),
-                          IconButton(
-                            tooltip: 'Moins',
-                            onPressed: _quantity > 1
-                                ? () => setState(() => _quantity--)
-                                : null,
-                            icon: const Icon(LucideIcons.minus, size: 18),
-                          ),
-                          Text('$_quantity', style: theme.textTheme.large),
-                          IconButton(
-                            tooltip: 'Plus',
-                            onPressed:
-                                _quantity < 99 &&
-                                    (p.stock == null || _quantity < p.stock!)
-                                ? () => setState(() => _quantity++)
-                                : null,
-                            icon: const Icon(LucideIcons.plus, size: 18),
-                          ),
-                        ],
-                      ),
-                      if (_orderError != null)
-                        ShadAlert.destructive(
-                          icon: const Icon(LucideIcons.circleAlert),
-                          title: Text(_orderError!),
-                        ),
-                      ShadButton(
-                        width: double.infinity,
-                        enabled: !_busy && !p.soldOut,
-                        onPressed: _order,
-                        leading: const Icon(LucideIcons.messageCircle),
-                        child: Flexible(
-                          child: Text(
-                            p.soldOut
-                                ? 'Épuisé'
-                                : 'Commander · '
-                                      '${formatFcfa(p.price * _quantity)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        'Tu reçois un code de commande. Le vendeur confirme '
-                        'le prix, la livraison et le paiement avec toi.',
-                        style: theme.textTheme.muted.copyWith(fontSize: 12),
-                      ),
-                      if (p.zedeka && !p.soldOut)
-                        ShadButton.outline(
-                          width: double.infinity,
-                          onPressed: () => launchUrl(
-                            Uri.parse('https://viewzo.app/marche/p/${p.id}'),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          leading: const Icon(LucideIcons.bike),
-                          child: const Flexible(
-                            child: Text(
-                              'Livraison Zedeka à Lomé',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      if (p.zedeka && !p.soldOut)
-                        Text(
-                          'Sur le site, tu donnes ta position : un livreur '
-                          'Zedeka t’apporte le produit, payé en espèces.',
-                          style: theme.textTheme.muted.copyWith(fontSize: 12),
-                        ),
-                      if (p.description case final d? when d.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Description', style: theme.textTheme.large),
-                        Text(d, style: theme.textTheme.p),
-                      ],
-                      const SizedBox(height: 4),
-                      _ShopRow(
-                        shop: p.shop,
-                        onTap: () =>
-                            openMarketShop(context, widget.api, p.shop.slug),
-                      ),
-                      if (p.more.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text('Du même vendeur', style: theme.textTheme.large),
-                        _ProductGrid(
-                          products: p.more,
-                          onOpen: (m) =>
-                              openMarketProduct(context, widget.api, m.id),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
+      bottomNavigationBar: _bar(context, p),
     );
   }
-}
 
-class _ShopRow extends StatelessWidget {
-  const _ShopRow({required this.shop, required this.onTap});
-  final ShopRef shop;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: ShadCard(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          spacing: 12,
-          children: [
-            ClipOval(
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: MarketImage(shop.logoUrl),
+  Widget _gallery(BuildContext context, MarketProduct p) => SizedBox(
+    height: (MediaQuery.sizeOf(context).width * 0.95).clamp(240, 460),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        if (p.images.isEmpty)
+          const MarketImage(null)
+        else
+          PageView(
+            onPageChanged: (i) => setState(() => _photo = i),
+            children: [for (final url in p.images) MarketImage(url)],
+          ),
+        Positioned(
+          left: 12,
+          right: 12,
+          top: MediaQuery.paddingOf(context).top + 8,
+          child: Row(
+            children: [
+              _RoundButton(
+                LucideIcons.chevronLeft,
+                'Retour',
+                () => Navigator.of(context).maybePop(),
               ),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              const Spacer(),
+              _RoundButton(
+                LucideIcons.share2,
+                'Partager',
+                () => shareText('${p.name} : $siteUrl/marche/p/${p.id}'),
+              ),
+            ],
+          ),
+        ),
+        if (p.images.length > 1)
+          Positioned(
+            bottom: 12,
+            left: 0,
+            right: 0,
+            child: Semantics(
+              label: 'Photo ${_photo + 1} sur ${p.images.length}',
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 6,
                 children: [
-                  Row(
-                    spacing: 4,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          shop.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.p.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                  for (var i = 0; i < p.images.length; i++)
+                    AnimatedContainer(
+                      duration: VzMotion.of(context, VzMotion.fast),
+                      width: i == _photo ? 18 : 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(
+                          alpha: i == _photo ? 1 : 0.65,
                         ),
+                        borderRadius: BorderRadius.circular(4),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x40000000), blurRadius: 3),
+                        ],
                       ),
-                      if (shop.verified) const _Verified(),
-                    ],
-                  ),
-                  Text(
-                    _place(shop.city, shop.country),
-                    style: theme.textTheme.muted.copyWith(fontSize: 12),
-                  ),
+                    ),
                 ],
               ),
             ),
-            const Icon(LucideIcons.chevronRight, size: 18),
-          ],
-        ),
-      ),
-    );
-  }
-}
+          ),
+      ],
+    ),
+  );
 
-/// The order code, the message and the button that opens WhatsApp.
-class _OrderSheet extends StatelessWidget {
-  const _OrderSheet({required this.order, required this.launch});
-  final MarketOrder order;
-  final Future<bool> Function(Uri) launch;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _about(BuildContext context, MarketProduct p) {
     final theme = ShadTheme.of(context);
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
+    final left = p.stock;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(p.name, style: theme.textTheme.h3),
+        const SizedBox(height: 4),
+        Hint(
+          [
+            '${p.shop.name}${p.shop.verified ? ', boutique vérifiée' : ''}',
+            ?p.shop.city,
+          ].join(' · '),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Text('Ta commande', style: theme.textTheme.h4),
-            Text('Code de commande', style: theme.textTheme.muted),
-            SelectableText(
-              order.code,
-              style: theme.textTheme.h2.copyWith(
-                letterSpacing: 2,
-                color: VzColors.violet,
+            if (p.soldOut)
+              const Pill('Épuisé', tone: PillTone.refused)
+            else if (left != null && left <= 10)
+              Pill('Plus que $left', tone: PillTone.pending)
+            else
+              const Pill('En stock', tone: PillTone.paid),
+            if (conditionLabels[p.condition] case final c?)
+              Pill(c, tone: PillTone.neutral),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (p.liveBadge case final badge?) LiveBand.badge(badge, p.shop.name),
+        Column(
+          key: _options,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final v in p.variants)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      v.name,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final value in v.values)
+                          Choice(
+                            value,
+                            selected: _choice[v.name] == value,
+                            onTap: () =>
+                                setState(() => _choice[v.name] = value),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-            Text(
-              'Total ${formatFcfa(order.total)}. Envoie ce message au '
-              'vendeur : il confirme la livraison et le paiement avec toi.',
-              style: theme.textTheme.p,
-            ),
-            ShadButton(
-              leading: const Icon(LucideIcons.messageCircle),
-              onPressed: () => launch(Uri.parse(order.whatsappUrl)),
-              child: const Text('Ouvrir WhatsApp'),
-            ),
-            ShadButton.outline(
-              leading: const Icon(LucideIcons.copy),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: order.message));
-                if (context.mounted) showVzToast(context, 'Message copié');
-              },
-              child: const Text('Copier le message'),
-            ),
-            Text(
-              'Ne paie jamais avant d’avoir parlé au vendeur. En cas de '
-              'souci, signale le produit.',
-              style: theme.textTheme.muted.copyWith(fontSize: 12),
+            if (_asked && _missing.isNotEmpty)
+              ErrorNote(
+                'Choisis d’abord : ${_missing.join(', ')}.',
+                margin: const EdgeInsets.only(bottom: 16),
+              ),
+          ],
+        ),
+        if (!p.soldOut)
+          Panel(
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Quantité',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Moins',
+                    onPressed: _quantity > 1
+                        ? () => setState(() => _quantity--)
+                        : null,
+                    icon: const Icon(LucideIcons.minus, size: 18),
+                  ),
+                  Text(
+                    '$_quantity',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  IconButton(
+                    tooltip: 'Plus',
+                    onPressed: _quantity < (left ?? 99)
+                        ? () => setState(() => _quantity++)
+                        : null,
+                    icon: const Icon(LucideIcons.plus, size: 18),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        RowPanel(
+          children: [
+            if (p.zedeka && !p.soldOut)
+              // The delivery asks for a place on a map: only the site has it.
+              RowItem(
+                icon: LucideIcons.truck,
+                title: 'Livraison à Lomé',
+                subtitle:
+                    'Avec Zedeka, payée à la réception. À commander sur '
+                    'viewzo.app',
+                onTap: () => openSite('/marche/p/${p.id}'),
+              ),
+            if (p.deliveryInfo case final info?)
+              RowItem(
+                icon: LucideIcons.truck,
+                title: 'Livraison',
+                subtitle: info,
+              ),
+            if (p.deliveryDelay case final delay?)
+              RowItem(icon: LucideIcons.clock, title: 'Délai', subtitle: delay),
+            if (p.exchangePolicy case final policy?)
+              RowItem(
+                icon: LucideIcons.refreshCw,
+                title: 'Échange',
+                subtitle: policy,
+              ),
+            RowItem(
+              leading: ShopThumb(p.shop.logoUrl, round: true),
+              title: p.shop.name,
+              subtitle: place(p.shop.city, p.shop.country),
+              onTap: () => openMarketShop(context, widget.store, p.shop.slug),
             ),
           ],
+        ),
+        if (p.description case final d? when d.isNotEmpty)
+          Panel(title: 'Description', children: [Text(d)]),
+        if (p.more.isNotEmpty) ...[
+          const SectionTitle('Du même vendeur'),
+          ProductGrid(
+            products: p.more,
+            onOpen: (m) => openMarketProduct(context, widget.store, m.id),
+          ),
+          const SizedBox(height: 12),
+        ],
+        VzLink(
+          'Signaler ce produit',
+          center: true,
+          onTap: () => openReport(context, widget.store, productId: p.id),
+        ),
+      ],
+    );
+  }
+
+  Widget _bar(BuildContext context, MarketProduct p) {
+    final colors = ShadTheme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.card,
+        border: Border(top: BorderSide(color: colors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            spacing: 14,
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    formatFcfa(p.price * _quantity),
+                    style: ShadTheme.of(context).textTheme.h3
+                        .copyWith(fontSize: 20),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: VzButton(
+                  p.soldOut ? 'Épuisé' : 'Commander',
+                  kind: ButtonKind.green,
+                  icon: p.soldOut ? null : LucideIcons.messageCircle,
+                  busy: _busy,
+                  onPressed: p.soldOut ? null : _order,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _ReportDialog extends StatefulWidget {
-  const _ReportDialog();
+class _RoundButton extends StatelessWidget {
+  const _RoundButton(this.icon, this.label, this.onTap);
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
 
   @override
-  State<_ReportDialog> createState() => _ReportDialogState();
+  Widget build(BuildContext context) => IconButton(
+    tooltip: label,
+    onPressed: onTap,
+    style: IconButton.styleFrom(
+      backgroundColor: Colors.white,
+      foregroundColor: VzColors.ink,
+      minimumSize: const Size.square(44),
+      elevation: 2,
+      shadowColor: const Color(0x55000000),
+    ),
+    icon: Icon(icon, size: 20),
+  );
 }
 
-class _ReportDialogState extends State<_ReportDialog> {
+/// The order's code, and the button that sends it to the shop.
+class _OrderDone extends StatelessWidget {
+  const _OrderDone({required this.order, required this.shop});
+  final MarketOrder order;
+  final String shop;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 12,
+    children: [
+      CopyRow(text: order.code, hint: 'Total ${formatFcfa(order.total)}'),
+      Text(
+        'Envoie ce code à $shop. Vous vous mettez d’accord sur la livraison '
+        'et le paiement.',
+      ),
+      VzButton(
+        'Ouvrir WhatsApp',
+        kind: ButtonKind.green,
+        icon: LucideIcons.messageCircle,
+        onPressed: () => openLink(order.whatsappUrl),
+      ),
+      const Hint('Ne paie jamais avant d’avoir parlé au vendeur.'),
+    ],
+  );
+}
+
+/// "Signaler": what is wrong with a product or a shop, for the team.
+Future<void> openReport(
+  BuildContext context,
+  AppStore store, {
+  String? productId,
+}) async {
+  final sent = await openSheet<bool>(
+    context,
+    title: 'Signaler',
+    child: _ReportForm(store: store, productId: productId),
+  );
+  if (sent == true && context.mounted) {
+    showVzToast(context, 'Merci, l’équipe va regarder.');
+  }
+}
+
+class _ReportForm extends StatefulWidget {
+  const _ReportForm({required this.store, required this.productId});
+  final AppStore store;
+  final String? productId;
+
+  @override
+  State<_ReportForm> createState() => _ReportFormState();
+}
+
+class _ReportFormState extends State<_ReportForm> {
   final _reason = TextEditingController();
+  bool _busy = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -853,38 +777,52 @@ class _ReportDialogState extends State<_ReportDialog> {
     super.dispose();
   }
 
+  Future<void> _send() async {
+    final reason = _reason.text.trim();
+    if (reason.length < 5) {
+      setState(() => _error = 'Dis en quelques mots ce qui ne va pas.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.store.api.marketReport(
+        productId: widget.productId,
+        reason: reason,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = marketMessage(e);
+        });
+      }
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => ShadDialog(
-    title: const Text('Signaler'),
-    description: const Text(
-      'Arnaque, produit interdit, photos trompeuses… Dis-nous ce qui ne va '
-      'pas.',
-    ),
-    actions: [
-      ShadButton.outline(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Annuler'),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 14,
+    children: [
+      Field(
+        'Ce qui ne va pas',
+        hint: 'Arnaque, produit interdit, photos trompeuses…',
+        child: ShadInput(controller: _reason, maxLines: 3),
       ),
-      ShadButton(
-        onPressed: () {
-          final reason = _reason.text.trim();
-          if (reason.length >= 5) Navigator.of(context).pop(reason);
-        },
-        child: const Text('Envoyer'),
-      ),
+      if (_error != null) ErrorNote(_error),
+      VzButton('Envoyer', busy: _busy, onPressed: _send),
     ],
-    child: ShadInput(
-      controller: _reason,
-      maxLines: 3,
-      placeholder: const Text('Ce qui ne va pas'),
-    ),
   );
 }
 
 /// A shop: its cover, its WhatsApp and every product it shows.
 class MarketShopScreen extends StatefulWidget {
-  const MarketShopScreen({super.key, required this.api, required this.slug});
-  final ApiClient api;
+  const MarketShopScreen({super.key, required this.store, required this.slug});
+  final AppStore store;
   final String slug;
 
   @override
@@ -902,8 +840,9 @@ class _MarketShopScreenState extends State<MarketShopScreen> {
   }
 
   Future<void> _load() async {
+    if (_error != null) setState(() => _error = null);
     try {
-      final s = await widget.api.marketShop(widget.slug);
+      final s = await widget.store.api.marketShop(widget.slug);
       if (mounted) setState(() => _shop = s);
     } catch (e) {
       if (mounted) setState(() => _error = marketMessage(e));
@@ -912,96 +851,87 @@ class _MarketShopScreenState extends State<MarketShopScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
     final s = _shop;
+    final theme = ShadTheme.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(s?.name ?? 'Boutique')),
+      appBar: AppBar(
+        title: Text(s?.name ?? 'Boutique'),
+        actions: [
+          if (s != null)
+            IconButton(
+              tooltip: 'Partager',
+              icon: const Icon(LucideIcons.share2, size: 20),
+              onPressed: () => shareText('${s.name} : $siteUrl/b/${s.slug}'),
+            ),
+        ],
+      ),
       body: s == null
-          ? (_error == null ? const SkeletonList() : _errorBox(_error!))
+          ? Padding(
+              padding: pagePadding,
+              child: Waiting(error: _error, onRetry: _load),
+            )
           : ListView(
-              padding: const EdgeInsets.only(bottom: 32),
+              padding: pagePadding,
               children: [
-                SizedBox(
-                  height: 150,
-                  child: s.coverUrl == null
-                      ? const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [VzColors.violet, VzColors.lilac],
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: SizedBox(
+                    height: 140,
+                    child: s.coverUrl == null
+                        ? const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [VzColors.violet, VzColors.coral],
+                              ),
                             ),
-                          ),
-                        )
-                      : MarketImage(s.coverUrl),
+                          )
+                        : MarketImage(s.coverUrl),
+                  ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 12,
-                    children: [
-                      Row(
-                        spacing: 12,
+                const SizedBox(height: 14),
+                Row(
+                  spacing: 12,
+                  children: [
+                    ShopThumb(s.logoUrl, size: 56, round: true),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          ClipOval(
-                            child: SizedBox(
-                              width: 56,
-                              height: 56,
-                              child: MarketImage(s.logoUrl),
-                            ),
+                          Row(
+                            spacing: 6,
+                            children: [
+                              Flexible(
+                                child: Text(s.name, style: theme.textTheme.h4),
+                              ),
+                              if (s.verified) const Verified(),
+                            ],
                           ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  spacing: 4,
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        s.name,
-                                        style: theme.textTheme.h4,
-                                      ),
-                                    ),
-                                    if (s.verified) const _Verified(),
-                                  ],
-                                ),
-                                Text(
-                                  _place(s.city, s.country),
-                                  style: theme.textTheme.muted,
-                                ),
-                              ],
-                            ),
-                          ),
+                          Hint(place(s.city, s.country)),
                         ],
                       ),
-                      if (s.liveBadge case final badge?)
-                        LiveBannerTile(badge: badge, shopName: s.name),
-                      if (s.tagline case final t? when t.isNotEmpty)
-                        Text(t, style: theme.textTheme.p),
-                      if (s.description case final d? when d.isNotEmpty)
-                        Text(d, style: theme.textTheme.muted),
-                      if (s.whatsappUrl case final url?)
-                        ShadButton(
-                          width: double.infinity,
-                          leading: const Icon(LucideIcons.messageCircle),
-                          onPressed: () => launchUrl(
-                            Uri.parse(url),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          child: const Text('Écrire sur WhatsApp'),
-                        ),
-                      Text(
-                        '${s.products.length} produit'
-                        '${s.products.length > 1 ? 's' : ''}',
-                        style: theme.textTheme.large,
-                      ),
-                      _ProductGrid(
-                        products: s.products,
-                        onOpen: (p) =>
-                            openMarketProduct(context, widget.api, p.id),
-                      ),
-                    ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                if (s.liveBadge case final badge?)
+                  LiveBand.badge(badge, s.name),
+                for (final text in [s.tagline, s.description])
+                  if (text != null && text.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(text),
+                    ),
+                if (s.whatsappUrl case final url?)
+                  VzButton(
+                    'Écrire sur WhatsApp',
+                    kind: ButtonKind.green,
+                    icon: LucideIcons.messageCircle,
+                    onPressed: () => openLink(url),
                   ),
+                SectionTitle(plural(s.products.length, 'produit')),
+                ProductGrid(
+                  products: s.products,
+                  onOpen: (p) => openMarketProduct(context, widget.store, p.id),
                 ),
               ],
             ),

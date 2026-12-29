@@ -7,7 +7,7 @@ import '../ui/widgets.dart';
 import '../wallet_models.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
-import 'terms_screen.dart';
+import '../ui/links.dart';
 import 'welcome_screen.dart';
 
 /// "Supprimer mon compte": what to finish first, or what is erased and the
