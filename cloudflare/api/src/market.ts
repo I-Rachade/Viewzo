@@ -122,6 +122,15 @@ const DELIVERY_FIELDS = {
   pickupLongitude: true,
 } as const;
 
+// What the shop tells buyers about itself, on its page and its products.
+const TERMS_FIELDS = { hours: true, deliveryInfo: true, deliveryDelay: true, exchangePolicy: true } as const;
+const terms = (s: Prisma.ShopGetPayload<{ select: typeof TERMS_FIELDS }>) => ({
+  hours: s.hours,
+  deliveryInfo: s.deliveryInfo,
+  deliveryDelay: s.deliveryDelay,
+  exchangePolicy: s.exchangePolicy,
+});
+
 export const PRODUCT_FIELDS = {
   id: true,
   name: true,
@@ -215,6 +224,10 @@ interface ShopInput {
   pickupAddress?: string | null;
   pickupLatitude?: number | null;
   pickupLongitude?: number | null;
+  hours?: string | null;
+  deliveryInfo?: string | null;
+  deliveryDelay?: string | null;
+  exchangePolicy?: string | null;
 }
 
 async function saveShop(env: Env, ownerId: string, dto: ShopInput) {
@@ -235,6 +248,9 @@ async function saveShop(env: Env, ownerId: string, dto: ShopInput) {
   const taken = await db.shop.findUnique({ where: { slug }, select: { ownerId: true } });
   const slugTaken = () => fail(409, "Ce lien est déjà pris : choisis-en un autre", { code: "SLUG_TAKEN" });
   if (taken && taken.ownerId !== ownerId) slugTaken();
+  // The app does not send these yet: missing means unchanged.
+  const kept = (field: keyof typeof TERMS_FIELDS) =>
+    dto[field] === undefined ? (existing?.[field] ?? null) : dto[field]?.trim() || null;
   const data = {
     name: dto.name.trim(),
     slug,
@@ -251,6 +267,10 @@ async function saveShop(env: Env, ownerId: string, dto: ShopInput) {
     pickupAddress: dto.pickupAddress === undefined ? (existing?.pickupAddress ?? null) : dto.pickupAddress?.trim() || null,
     pickupLatitude: dto.pickupLatitude === undefined ? (existing?.pickupLatitude ?? null) : dto.pickupLatitude,
     pickupLongitude: dto.pickupLongitude === undefined ? (existing?.pickupLongitude ?? null) : dto.pickupLongitude,
+    hours: kept("hours"),
+    deliveryInfo: kept("deliveryInfo"),
+    deliveryDelay: kept("deliveryDelay"),
+    exchangePolicy: kept("exchangePolicy"),
   };
   assertPickup(data);
   try {
@@ -359,31 +379,81 @@ async function updateProduct(env: Env, sellerId: string, id: string, dto: Produc
   return productView(env, updated);
 }
 
-async function myOrders(db: Db, ownerId: string) {
+const ORDER_FIELDS = {
+  id: true,
+  code: true,
+  productId: true,
+  name: true,
+  variant: true,
+  quantity: true,
+  unitPrice: true,
+  createdAt: true,
+  buyerName: true,
+  buyerPhone: true,
+  deliveryAddress: true,
+  deliveryLatitude: true,
+  deliveryLongitude: true,
+  handedOverAt: true,
+  cancelledAt: true,
+  sessionId: true,
+  product: { select: { images: true } },
+  deliveries: { orderBy: { createdAt: "desc" }, take: 1 },
+} as const;
+type OrderRow = Prisma.MarketInquiryGetPayload<{ select: typeof ORDER_FIELDS }>;
+
+export type OrderState = "TO_CONFIRM" | "DELIVERING" | "WHATSAPP" | "DELIVERED" | "CANCELLED";
+
+/**
+ * Where an order stands for the shop. A delivery by Zedeka says it by itself;
+ * the shop marks the orders it settles on WhatsApp.
+ */
+function orderState(o: Pick<OrderRow, "handedOverAt" | "cancelledAt" | "deliveryAddress" | "deliveries">): OrderState {
+  const delivery = o.deliveries[0]?.status;
+  if (delivery === "DELIVERED" || o.handedOverAt) return "DELIVERED";
+  if (delivery === "PENDING" || delivery === "ACCEPTED" || delivery === "PICKED_UP") return "DELIVERING";
+  if (o.cancelledAt) return "CANCELLED";
+  return o.deliveryAddress ? "TO_CONFIRM" : "WHATSAPP";
+}
+
+function orderView(env: Env, { deliveries, product, ...o }: OrderRow) {
+  return {
+    ...o,
+    state: orderState({ ...o, deliveries }),
+    imageUrl: imageUrl(env, product && ids(product.images)[0]),
+    delivery: deliveries[0] ? deliveryView(deliveries[0]) : null,
+  };
+}
+
+async function myOrders(env: Env, ownerId: string) {
+  const db = prismaFor(env);
   const shop = await db.shop.findUnique({ where: { ownerId }, select: { id: true } });
   if (!shop) return [];
   const rows = await db.marketInquiry.findMany({
     where: { shopId: shop.id },
-    select: {
-      id: true,
-      code: true,
-      productId: true,
-      name: true,
-      variant: true,
-      quantity: true,
-      unitPrice: true,
-      createdAt: true,
-      buyerName: true,
-      buyerPhone: true,
-      deliveryAddress: true,
-      deliveryLatitude: true,
-      deliveryLongitude: true,
-      deliveries: { orderBy: { createdAt: "desc" }, take: 1 },
-    },
+    select: ORDER_FIELDS,
     orderBy: { createdAt: "desc" },
     take: 200,
   });
-  return rows.map(({ deliveries, ...o }) => ({ ...o, delivery: deliveries[0] ? deliveryView(deliveries[0]) : null }));
+  return rows.map((o) => orderView(env, o));
+}
+
+/** The shop closes an order itself, or opens it again after a mistake. */
+async function setOrderState(env: Env, ownerId: string, id: string, state: "DELIVERED" | "CANCELLED" | "OPEN") {
+  const db = prismaFor(env);
+  const now = new Date();
+  const { count } = await db.marketInquiry.updateMany({
+    where: {
+      id,
+      shop: { ownerId },
+      // Zedeka's own word wins while it has the parcel, and once delivered.
+      deliveries: { none: { status: { in: ["PENDING", "ACCEPTED", "PICKED_UP", "DELIVERED"] } } },
+    },
+    data: { handedOverAt: state === "DELIVERED" ? now : null, cancelledAt: state === "CANCELLED" ? now : null },
+  });
+  const order = await db.marketInquiry.findFirst({ where: { id, shop: { ownerId } }, select: ORDER_FIELDS });
+  if (!order) fail(404, "Commande introuvable");
+  if (!count) fail(409, "Cette commande est chez Zedeka : annule d’abord la livraison");
+  return orderView(env, order);
 }
 
 // --- The public Marché -----------------------------------------------------------
@@ -443,9 +513,10 @@ async function stats(db: Db) {
   const [shops, products, sellers] = await Promise.all([
     db.shop.count({ where: { suspendedAt: null } }),
     db.liveProduct.count({ where: VISIBLE }),
-    db.shop.findMany({ where: { suspendedAt: null }, select: { owner: { select: { profiles: { select: { level: true } } } } } }),
+    db.shop.findMany({ where: { suspendedAt: null }, select: { city: true, owner: { select: { profiles: { select: { level: true } } } } } }),
   ]);
-  return { shops, products, verifiedShops: sellers.filter((s) => s.owner.profiles.some((p) => p.level >= 2)).length };
+  const cities = [...new Set(sellers.map((s) => s.city).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "fr"));
+  return { cities, shops, products, verifiedShops: sellers.filter((s) => s.owner.profiles.some((p) => p.level >= 2)).length };
 }
 
 interface MarketQuery {
@@ -527,7 +598,7 @@ async function product(env: Env, id: string) {
       ...PRODUCT_FIELDS,
       sellerId: true,
       category: { select: { id: true, name: true, emoji: true } },
-      seller: { select: { shop: { select: { ...SHOP_CARD, ...DELIVERY_FIELDS } } } },
+      seller: { select: { shop: { select: { ...SHOP_CARD, ...DELIVERY_FIELDS, ...TERMS_FIELDS } } } },
     },
   });
   if (!p) fail(404, "Produit introuvable");
@@ -545,6 +616,7 @@ async function product(env: Env, id: string) {
     description: p.description,
     category: p.category,
     zedeka: offeredBy(shop, await deliveryEnabled(env, db)),
+    terms: terms(shop),
     live: lives.get(p.sellerId) ?? null,
     more: more.map((m) => publicProduct(env, m, shop)),
   };
@@ -598,6 +670,7 @@ async function shop(env: Env, slug: string) {
     select: {
       ...SHOP_CARD,
       ...DELIVERY_FIELDS,
+      ...TERMS_FIELDS,
       ownerId: true,
       description: true,
       address: true,
@@ -617,6 +690,7 @@ async function shop(env: Env, slug: string) {
     live: lives.get(s.ownerId) ?? null,
     description: s.description,
     address: s.address,
+    terms: terms(s),
     zedeka: offeredBy(s, await deliveryEnabled(env, db)),
     whatsappUrl: whatsappOrderLink(s.whatsapp, `Bonjour, je viens de votre boutique sur Viewzo Marché.`),
     products: s.owner.liveProducts.map((p) => publicProduct(env, p, s)),
@@ -1142,6 +1216,10 @@ const shopSpec: Spec = {
   pickupAddress: { optional: true, rules: [isString, maxLength(200)] },
   pickupLatitude: { optional: true, rules: [isNumber, min(-90), max(90)] },
   pickupLongitude: { optional: true, rules: [isNumber, min(-180), max(180)] },
+  hours: { optional: true, rules: [isString, maxLength(160)] },
+  deliveryInfo: { optional: true, rules: [isString, maxLength(200)] },
+  deliveryDelay: { optional: true, rules: [isString, maxLength(80)] },
+  exchangePolicy: { optional: true, rules: [isString, maxLength(200)] },
 };
 
 const productSpec = (partial: boolean): Spec => ({
@@ -1296,7 +1374,15 @@ sellerMarket.delete("/products/:id", async (c) => {
   return c.body(null, 204);
 });
 
-sellerMarket.get("/orders", async (c) => c.json(await myOrders(prismaFor(c.env), c.var.userId)));
+sellerMarket.get("/orders", async (c) => c.json(await myOrders(c.env, c.var.userId)));
+
+sellerMarket.patch("/orders/:id", async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ state: "DELIVERED" | "CANCELLED" | "OPEN" }>(c, {
+    state: { rules: [isEnum(["DELIVERED", "CANCELLED", "OPEN"])] },
+  });
+  return c.json(await setOrderState(c.env, c.var.userId, id, dto.state));
+});
 
 // "Confirmer et envoyer à Zedeka" (again after a cancellation or release).
 sellerMarket.post("/orders/:id/delivery", async (c) =>

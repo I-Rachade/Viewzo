@@ -179,7 +179,7 @@ export async function listLives(db: Db, sellerId: string) {
     where: { sellerId },
     select: {
       ...LIVE_SELECT,
-      sessions: { select: { status: true, tiktokUsername: true, scheduledAt: true }, orderBy: { createdAt: "asc" } },
+      sessions: { select: { id: true, status: true, tiktokUsername: true, scheduledAt: true, startedAt: true }, orderBy: { createdAt: "asc" } },
       _count: { select: { leads: true } },
     },
     orderBy: { startsAt: "desc" },
@@ -207,7 +207,12 @@ export async function liveBoard(db: Db, liveId: string, whatsapp: string | null,
       select: SESSION_SELECT,
       orderBy: { createdAt: "asc" },
     }),
-    db.liveLead.findMany({ where, select: LEAD_SELECT, orderBy: { lastAt: "desc" } }),
+    db.liveLead.findMany({
+      where,
+      // Their last words, quoted beside the cart.
+      select: { ...LEAD_SELECT, comments: { select: { text: true }, orderBy: { at: "desc" }, take: 1 } },
+      orderBy: { lastAt: "desc" },
+    }),
     db.liveComment.findMany({
       where,
       select: { id: true, sessionId: true, tiktokUser: true, nickname: true, text: true, intent: true, by: true, at: true },
@@ -232,8 +237,9 @@ export async function liveBoard(db: Db, liveId: string, whatsapp: string | null,
     },
     // The answer read out in the live sends the buyer to the shop's WhatsApp
     // with their code; Viewzo never contacts them itself.
-    leads: leads.map((l) => ({
+    leads: leads.map(({ comments: said, ...l }) => ({
       ...l,
+      comment: said[0]?.text ?? null,
       reply: whatsapp ? [l.reply, contactLine(whatsapp, l.code)].filter(Boolean).join(" ") : l.reply,
       whatsappLink: whatsapp ? whatsappLink(whatsapp, l.code) : null,
     })),

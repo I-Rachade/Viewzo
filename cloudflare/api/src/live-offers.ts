@@ -493,6 +493,7 @@ export async function candidates(db: Db, sellerId: string, liveId: string) {
       id: true,
       firstName: true,
       country: true,
+      skills: { select: { exampleLinks: true } },
       accounts: {
         where: { network: "TIKTOK", status: "ELIGIBLE" },
         select: { handleKey: true, followers: true },
@@ -509,6 +510,7 @@ export async function candidates(db: Db, sellerId: string, liveId: string) {
       country: u.country,
       tiktokUsername: u.accounts[0]?.handleKey ?? "",
       followers: u.accounts[0]?.followers ?? 0,
+      exampleLinks: jsonList(u.skills?.exampleLinks ?? "[]"),
     }))
     .sort((a, b) => b.followers - a.followers)
     .slice(0, 50);
@@ -761,12 +763,12 @@ export async function creatorBoard(env: Env, userId: string, sessionId: string, 
       demo: true,
       status: true,
       whatsapp: true,
-      seller: { select: { firstName: true } },
+      seller: { select: { firstName: true, shop: { select: { name: true } } } },
     },
   });
   const board = await liveBoard(db, live.id, live.whatsapp, sessionId);
   return {
-    live: { ...live, whatsapp: undefined, shop: live.seller.firstName },
+    live: { ...live, whatsapp: undefined, shop: live.seller.shop?.name ?? live.seller.firstName },
     session: board.sessions[0],
     running: await running(sessionId),
     ai: Boolean(env.ANTHROPIC_API_KEY),

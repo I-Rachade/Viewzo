@@ -1002,6 +1002,12 @@ model Shop {
   pickupAddress   String?
   pickupLatitude  Float?
   pickupLongitude Float?
+  // Written by the shop, shown to buyers: opening hours, how it delivers, how
+  // long that takes, and what can be exchanged.
+  hours           String?
+  deliveryInfo    String?
+  deliveryDelay   String?
+  exchangePolicy  String?
   // Set by the team; a suspended shop and its products leave the Marché.
   suspendedAt     DateTime?
   suspendReason   String?
@@ -1064,6 +1070,9 @@ model MarketInquiry {
   deliveryAddress   String?
   deliveryLatitude  Float?
   deliveryLongitude Float?
+  // Set by the shop for the orders it settles on WhatsApp.
+  handedOverAt      DateTime?
+  cancelledAt       DateTime?
   createdAt         DateTime         @default(now())
   deliveries        MarketDelivery[]
   shop              Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)

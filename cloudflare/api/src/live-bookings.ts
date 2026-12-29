@@ -105,7 +105,7 @@ export async function bookableCreators(db: Db, sellerId: string) {
           id: true,
           firstName: true,
           country: true,
-          skills: { select: { specialties: true } },
+          skills: { select: { specialties: true, exampleLinks: true } },
           accounts: {
             where: { network: "TIKTOK", status: "ELIGIBLE" },
             select: { handleKey: true, followers: true },
@@ -127,6 +127,7 @@ export async function bookableCreators(db: Db, sellerId: string) {
       tiktokUsername: r.user.accounts[0]?.handleKey ?? "",
       followers: r.user.accounts[0]?.followers ?? 0,
       specialties: jsonList(r.user.skills?.specialties ?? "[]"),
+      exampleLinks: jsonList(r.user.skills?.exampleLinks ?? "[]"),
       livesDone: r.user._count.liveSessions,
       hourlyRate: r.hourlyRate,
       windows: asWindows(r.windows),
