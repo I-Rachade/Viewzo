@@ -18,9 +18,22 @@ import 'wallet_screen.dart';
 
 /// The creator's home: the money, what to do now, the best task. Until the
 /// first task is accepted, the way to the first pay instead.
-class CreatorHome extends StatelessWidget {
+class CreatorHome extends StatefulWidget {
   const CreatorHome({super.key, required this.store});
   final AppStore store;
+
+  @override
+  State<CreatorHome> createState() => _CreatorHomeState();
+}
+
+class _CreatorHomeState extends State<CreatorHome> {
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    store.openHome();
+  }
 
   Future<void> _refresh() async {
     store.refreshTodo();

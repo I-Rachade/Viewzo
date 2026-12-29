@@ -179,6 +179,8 @@ class AppStore extends ChangeNotifier {
       if (_closed) return;
       this.modules = modules.toSet();
       notifyListeners();
+      // The home of a shop also counts its orders.
+      if (marketOn && mode == Mode.advertiser) shop.ensure();
     } catch (_) {
       // They stay hidden until the next start.
     }
@@ -217,6 +219,17 @@ class AppStore extends ChangeNotifier {
     for (final t in todo.value ?? const <Todo>[])
       if (t.creator == (mode == Mode.creator)) t,
   ];
+
+  /// Reads what the home of the open side shows.
+  void openHome() {
+    money.ensure();
+    if (mode == Mode.creator) {
+      work.ensure();
+    } else {
+      campaigns.ensure();
+      if (marketOn) shop.ensure();
+    }
+  }
 
   /// After something was done: what waits for the person, and the bell.
   void refreshTodo() {

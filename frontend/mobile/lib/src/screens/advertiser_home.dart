@@ -14,9 +14,22 @@ import 'wallet_screen.dart';
 
 /// The advertiser's home: the campaign that runs, what to do now, the
 /// balance. Before the first campaign, three ready ones.
-class AdvertiserHome extends StatelessWidget {
+class AdvertiserHome extends StatefulWidget {
   const AdvertiserHome({super.key, required this.store});
   final AppStore store;
+
+  @override
+  State<AdvertiserHome> createState() => _AdvertiserHomeState();
+}
+
+class _AdvertiserHomeState extends State<AdvertiserHome> {
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    store.openHome();
+  }
 
   Future<void> _refresh() async {
     store.refreshTodo();
