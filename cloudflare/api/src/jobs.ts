@@ -7,6 +7,7 @@ import { liveRunner } from "./live-runner";
 import { sendLiveReminders } from "./market-lives";
 import { eraseFiles } from "./account-deletion";
 import { purgeStaleUploads } from "./campaign-uploads";
+import { sendNotificationMails } from "./notification-mails";
 import { eraseOldCaptures } from "./retention";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { dbDate } from "./wallet";
@@ -52,7 +53,7 @@ export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
  * team is told (src/alerts.ts).
  */
 export async function runAllJobs(env: Env, now = new Date()) {
-  const steps: [string, () => Promise<unknown>][] = [
+  return runSteps(env, now, [
     ["housekeeping", () => runJobs(env, now)],
     ["reminders", () => sendReminders(env, now)],
     ["captureReminders", () => sendCaptureReminders(env, now)],
@@ -68,7 +69,10 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["backupFiles", () => backupFiles(env, now)],
     ["oldAlerts", () => forgetOldAlerts(env, now)],
     ["alerts", () => tellTeam(env, now)],
-  ];
+  ]);
+}
+
+async function runSteps(env: Env, now: Date, steps: [string, () => Promise<unknown>][]) {
   const out: Record<string, unknown> = {};
   for (const [name, step] of steps) {
     try {
@@ -82,21 +86,18 @@ export async function runAllJobs(env: Env, now = new Date()) {
   return out;
 }
 
-/** Every minute: "Me rappeler" of the Marché's lives (market-lives.service.ts every minute). */
+/** Every minute: "Me rappeler" of the Marché's lives, and notifications by e-mail. */
 export const EVERY_MINUTE = "* * * * *";
+
+async function runMinuteJobs(env: Env, now: Date) {
+  return runSteps(env, now, [
+    ["liveReminders", () => sendLiveReminders(env, now.getTime())],
+    ["notificationMails", () => sendNotificationMails(env, now)],
+  ]);
+}
 
 export async function scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
   const now = new Date(controller.scheduledTime);
-  const run =
-    controller.cron === EVERY_MINUTE
-      ? sendLiveReminders(env, now.getTime()).then(
-          (sent) => ({ liveReminders: sent as number | string }),
-          async (e) => {
-            console.error("job liveReminders failed", e);
-            await report(env, "tâche liveReminders", e, now);
-            return { liveReminders: "failed" };
-          },
-        )
-      : runAllJobs(env, now);
+  const run = controller.cron === EVERY_MINUTE ? runMinuteJobs(env, now) : runAllJobs(env, now);
   ctx.waitUntil(run.then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))));
 }

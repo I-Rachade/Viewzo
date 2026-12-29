@@ -3,6 +3,8 @@ import { requireAuth, type AuthVars } from "./auth";
 import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import type { NotificationType } from "./generated/prisma/client";
+import { channelsFor, readSettings, settingSpec, type NotificationGroup } from "./notification-settings";
+import { todoFor } from "./todo";
 import { arrayMaxSize, body, each, isUuid } from "./validate";
 
 // In-app messages: the bell on the web and in the app reads them.
@@ -23,7 +25,21 @@ export async function notify(env: Pick<Env, "DB">, userId: string, input: Notifi
 export async function notifyMany(env: Pick<Env, "DB">, userIds: string[], input: NotificationInput) {
   if (!userIds.length) return;
   try {
-    await prismaFor(env).notification.createMany({ data: userIds.map((userId) => ({ userId, ...input })) });
+    const db = prismaFor(env);
+    // D1 takes 100 values per query.
+    for (let i = 0; i < userIds.length; i += 90) {
+      const people = await db.user.findMany({
+        where: { id: { in: userIds.slice(i, i + 90) } },
+        select: { id: true, notificationSettings: true, emailVerifiedAt: true },
+      });
+      const data = people.flatMap((u) => {
+        const { app, email } = channelsFor(input.type, u.notificationSettings);
+        const emailDue = email && !!u.emailVerifiedAt;
+        // By e-mail only: kept as read, so the bell stays quiet.
+        return app || emailDue ? [{ userId: u.id, ...input, emailDue, readAt: app ? null : new Date() }] : [];
+      });
+      if (data.length) await db.notification.createMany({ data });
+    }
   } catch (e) {
     console.error(`Notification ${input.type} not saved`, e);
   }
@@ -46,6 +62,31 @@ notifications.get("/", async (c) => {
     unreadCount(db, c.var.userId),
   ]);
   return c.json({ unread, items });
+});
+
+/** What waits for the person, whether or not a message told them. */
+notifications.get("/todo", async (c) => c.json(await todoFor(c.env, c.var.userId)));
+
+async function settingsOf(db: Db, userId: string) {
+  const user = await db.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { notificationSettings: true, emailVerifiedAt: true },
+  });
+  // Without a confirmed address, the e-mail choices have no effect yet.
+  return { settings: readSettings(user.notificationSettings), emailReady: !!user.emailVerifiedAt };
+}
+
+notifications.get("/settings", async (c) => c.json(await settingsOf(prismaFor(c.env), c.var.userId)));
+
+/** One switch at a time, so that two devices never undo each other. */
+notifications.patch("/settings", async (c) => {
+  const dto = await body<{ group: NotificationGroup; app?: boolean; email?: boolean }>(c, settingSpec);
+  const db = prismaFor(c.env);
+  const { settings } = await settingsOf(db, c.var.userId);
+  const { app, email } = settings[dto.group];
+  settings[dto.group] = { app: dto.app ?? app, email: dto.email ?? email };
+  await db.user.update({ where: { id: c.var.userId }, data: { notificationSettings: JSON.stringify(settings) } });
+  return c.json(await settingsOf(db, c.var.userId));
 });
 
 notifications.get("/unread", async (c) => c.json({ unread: await unreadCount(prismaFor(c.env), c.var.userId) }));

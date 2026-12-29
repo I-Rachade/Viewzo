@@ -223,7 +223,7 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
     run(
       `UPDATE "User" SET "firstName" = NULL, "phone" = NULL, "email" = NULL, "phoneVerifiedAt" = NULL, "emailVerifiedAt" = NULL,
          "passwordHash" = NULL, "tokenVersion" = "tokenVersion" + 1, "failedLogins" = 0, "lockedUntil" = NULL,
-         "deletedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "deletedAt" IS NULL`,
+         "notificationSettings" = NULL, "deletedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "deletedAt" IS NULL`,
       at,
       at,
       userId,
