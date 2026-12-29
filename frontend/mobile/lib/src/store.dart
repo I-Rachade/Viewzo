@@ -157,6 +157,7 @@ class AppStore extends ChangeNotifier {
 
   bool get livesOn => modules?.contains('LIVE_SALES') ?? false;
   bool get marketOn => modules?.contains('MARKETPLACE') ?? false;
+  bool get studioOn => modules?.contains('VIDEO_STUDIO') ?? false;
 
   static Mode _first(UserView user) =>
       user.profiles.any((p) => p.type == ProfileType.creator) ||

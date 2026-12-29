@@ -25,6 +25,9 @@ export interface Env {
   MAIL_FROM?: string;
   // Comma-separated origins of the web app (CORS with credentials).
   WEB_ORIGIN?: string;
+  // Comma-separated origins of the video studio (module VIDEO_STUDIO). It
+  // only reads the public list of switched-on modules.
+  STUDIO_ORIGIN?: string;
   DEFAULT_REGION: string;
   FOUNDER_BADGE_LIMIT: string;
   MIN_WITHDRAWAL: string;

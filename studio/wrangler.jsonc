@@ -1,0 +1,19 @@
+// The video studio (module VIDEO_STUDIO): OpenReel's static build, served by
+// Workers static assets. Built by build.sh in .build/, where this file is
+// copied. _headers in the build keeps the cross-origin isolation the editor
+// needs (SharedArrayBuffer).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "viewzo-studio-beta",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "dist", "not_found_handling": "single-page-application" },
+  "workers_dev": false,
+  "routes": [{ "pattern": "studio-beta.viewzo.app", "custom_domain": true }],
+  "env": {
+    "production": {
+      "name": "viewzo-studio",
+      "workers_dev": false,
+      "routes": [{ "pattern": "studio.viewzo.app", "custom_domain": true }]
+    }
+  }
+}

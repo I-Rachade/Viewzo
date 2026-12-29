@@ -9,6 +9,7 @@ Das Repository ist in unabhängige Bereiche getrennt. Jeder hat eigene Abhängig
 | [`cloudflare/api/`](cloudflare/api/README.md) | REST-API, Geschäftslogik, Datenbank (online) | Cloudflare Workers, Hono, Prisma, D1 |
 | [`frontend/web/`](frontend/web/README.md) | Creator-, Annonceur-Bereich und Back-Office | Next.js |
 | [`frontend/mobile/`](frontend/mobile/README.md) | App für Creator, Annonceur und Prestataire | Flutter (Android, iOS) |
+| [`studio/`](studio/build.sh) | Video-Studio (Modul `VIDEO_STUDIO`) auf studio.viewzo.app | OpenReel Video (MIT), statisch auf Cloudflare |
 | [`backend/`](backend/README.md) | altes Backend, eingefroren, nicht mehr online | NestJS, Prisma, PostgreSQL |
 
 ## Was schon funktioniert
