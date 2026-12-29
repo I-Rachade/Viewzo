@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
+import { checkBooks, moneyHeld } from "./books";
 import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import type { Prisma, StaffRole } from "./generated/prisma/client";
-import { countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
+import { lastDecisions } from "./journal";
+import { isModuleEnabled } from "./modules";
+import { countryScope, FINANCE, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { assertCountriesAllowed, jsonList, parsePhone } from "./users";
 import { arrayMaxSize, body, each, isArray, isEnum, isString, length, maxLength, uuidParam } from "./validate";
 import { dbDate } from "./db";
@@ -21,6 +24,7 @@ const STAFF_ROLES: StaffRole[] = ["SUPER_ADMIN", "COUNTRY_MANAGER", "MODERATOR",
 
 const MEMBER_SELECT = {
   id: true,
+  firstName: true,
   phone: true,
   email: true,
   country: true,
@@ -76,13 +80,93 @@ team.get("/overview", requireAuth, requireStaff(), async (c) => {
   });
 });
 
+/**
+ * The first page of the back-office: how long each queue has waited, what it
+ * holds, the money of the platform and the last decisions.
+ */
+team.get("/home", requireAuth, requireStaff(), async (c) => {
+  const actor = c.var.staff;
+  const env = c.env;
+  const db = prismaFor(env);
+  const scope = countryScope(actor);
+  const user = userInScope(actor);
+  const finance = FINANCE.includes(actor.role);
+  const oldest = { orderBy: { createdAt: "asc" }, select: { createdAt: true } } as const;
+  const toReview = { status: "SUBMITTED", reviewStatus: "TO_REVIEW", creator: user } as const;
+  const payouts = { kind: "PAYOUT", status: "REQUESTED", heldAt: null, user } as const;
+  const [liveOn, marketOn, post, account, check, campaign, dispute, frozen, withdrawal, asked, declared, lives, audiences, reports] =
+    await Promise.all([
+      isModuleEnabled(db, "LIVE_SALES"),
+      isModuleEnabled(db, "MARKETPLACE"),
+      db.taskAssignment.findFirst({ where: toReview, orderBy: { submittedAt: "asc" }, select: { submittedAt: true } }),
+      db.socialAccount.findFirst({ where: { status: "PENDING", user }, orderBy: { submittedAt: "asc" }, select: { submittedAt: true } }),
+      db.identityCheck.findFirst({
+        where: { status: "IN_REVIEW", user },
+        orderBy: { updatedAt: "asc" },
+        select: { updatedAt: true, livenessScore: true, faceMatchScore: true },
+      }),
+      firstCampaign(env, scope),
+      db.dispute.findFirst({ where: { status: "OPEN", assignment: { creator: user } }, ...oldest }),
+      db.transaction.aggregate({ where: { frozen: true, status: "COMPLETED", type: "EARNING", user }, _sum: { amount: true } }),
+      db.payment.findFirst({ where: payouts, ...oldest }),
+      db.payment.aggregate({ where: payouts, _sum: { amount: true } }),
+      declaredViews(env, scope),
+      db.liveSale.count({ where: { status: "PENDING_REVIEW", seller: user } }),
+      db.liveSession.count({ where: { payout: "TO_REVIEW", creator: user } }),
+      db.marketReport.count({ where: { resolvedAt: null, ...(scope ? { shop: { country: { in: scope } } } : {}) } }),
+    ]);
+  const [money, checks, decisions] = await Promise.all([
+    finance ? moneyHeld(env, actor) : null,
+    finance ? checkBooks(env) : null,
+    lastDecisions(db, actor),
+  ]);
+  return c.json({
+    posts: { oldest: post?.submittedAt ?? null, views: declared },
+    accounts: { oldest: account?.submittedAt ?? null },
+    identity: { oldest: check?.updatedAt ?? null, liveness: check?.livenessScore ?? null, faceMatch: check?.faceMatchScore ?? null },
+    campaigns: { oldest: campaign.oldest, paid: campaign.paid },
+    disputes: { oldest: dispute?.createdAt ?? null, frozen: frozen._sum.amount ?? 0 },
+    withdrawals: { oldest: withdrawal?.createdAt ?? null, amount: finance ? (asked._sum.amount ?? 0) : null },
+    // Null while the module is off: nothing to show.
+    lives: liveOn ? lives + audiences : null,
+    reports: marketOn ? reports : null,
+    money,
+    checks,
+    decisions,
+  });
+});
+
+async function firstCampaign(env: Env, scope: string[] | null) {
+  const row = await env.DB.prepare(
+    `SELECT MIN("createdAt") AS oldest, SUM(CASE WHEN "fundedAt" IS NOT NULL THEN "budget" ELSE 0 END) AS paid
+     FROM "Campaign" WHERE "status" = 'PENDING_REVIEW'${campaignScope(scope)}`,
+  )
+    .bind(...(scope ?? []))
+    .first<{ oldest: string | null; paid: number | null }>();
+  return { oldest: row?.oldest ?? null, paid: row?.paid ?? 0 };
+}
+
+/** The views creators declared on the posts waiting for the team (last reading of each). */
+async function declaredViews(env: Env, scope: string[] | null) {
+  const row = await env.DB.prepare(
+    `SELECT SUM((SELECT s."views" FROM "ViewSnapshot" s WHERE s."assignmentId" = a."id" ORDER BY s."takenAt" DESC LIMIT 1)) AS n
+     FROM "TaskAssignment" a JOIN "User" u ON u."id" = a."creatorId"
+     WHERE a."status" = 'SUBMITTED' AND a."reviewStatus" = 'TO_REVIEW'${scope ? ` AND u."country" IN (${scope.map(() => "?").join(",")})` : ""}`,
+  )
+    .bind(...(scope ?? []))
+    .first<{ n: number | null }>();
+  return row?.n ?? 0;
+}
+
 // Campaign.countries is a JSON list in D1: "hasSome" becomes json_each.
-async function countCampaignsToReview(env: Env, scope: string[] | null) {
-  const inScope = scope
+const campaignScope = (scope: string[] | null) =>
+  scope
     ? ` AND EXISTS (SELECT 1 FROM json_each("Campaign"."countries") WHERE value IN (${scope.map(() => "?").join(",")}))`
     : "";
+
+async function countCampaignsToReview(env: Env, scope: string[] | null) {
   const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM "Campaign" WHERE "status" = 'PENDING_REVIEW'${inScope}`,
+    `SELECT COUNT(*) AS n FROM "Campaign" WHERE "status" = 'PENDING_REVIEW'${campaignScope(scope)}`,
   )
     .bind(...(scope ?? []))
     .first<{ n: number }>();

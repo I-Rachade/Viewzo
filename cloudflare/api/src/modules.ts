@@ -1,10 +1,13 @@
 import { Hono, type MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
 import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
-import { requireStaff, type StaffVars } from "./staff";
+import type { Prisma } from "./generated/prisma/client";
+import { staffCancel } from "./live-offers";
+import { requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { body, isBoolean } from "./validate";
 import { dbDate } from "./db";
 
@@ -70,6 +73,61 @@ staffModules.get("/", requireStaff(), async (c) => {
   );
 });
 
+// Offers nobody went live for yet. One with a live running, or ended and not
+// paid, goes on to its end: its creator is owed something.
+const NOT_LIVE_YET: Prisma.LiveSaleWhereInput = {
+  status: { in: ["PENDING_REVIEW", "ACTIVE", "PENDING_PAYMENT"] },
+  sessions: { none: { OR: [{ status: "RUNNING" }, { payout: "TO_REVIEW" }] } },
+};
+const CANCEL_MAX = 40;
+
+/** The offers a switched-off LIVE_SALES would leave behind: cancelled, their escrow given back. */
+async function cancelLives(env: Env, actor: StaffActor) {
+  const lives = await prismaFor(env).liveSale.findMany({ where: NOT_LIVE_YET, select: { id: true }, take: CANCEL_MAX });
+  let cancelled = 0;
+  for (const { id } of lives) {
+    try {
+      await staffCancel(env, actor, id, "Viewzo arrête les ventes en live pour le moment. Ton argent est revenu sur ton solde.");
+      cancelled++;
+    } catch (e) {
+      // Closed meanwhile, or the member's own offer: a colleague sees to it.
+      if (!(e instanceof HTTPException)) throw e;
+    }
+  }
+  return cancelled;
+}
+
+/** What each module holds today, and what stops when it is switched off. */
+staffModules.get("/activity", requireStaff(["SUPER_ADMIN"]), async (c) => {
+  const db = prismaFor(c.env);
+  const open = NOT_LIVE_YET;
+  const [lives, running, sellers, creators, held, shops, products, deliveries] = await Promise.all([
+    db.liveSale.count({ where: open }),
+    db.liveSession.count({ where: { status: "RUNNING" } }),
+    db.liveSale.findMany({ where: open, select: { sellerId: true }, distinct: ["sellerId"] }),
+    db.liveSession.findMany({
+      where: { live: open, status: { in: ["INVITED", "ACCEPTED"] }, creatorId: { not: null } },
+      select: { creatorId: true },
+      distinct: ["creatorId"],
+    }),
+    db.liveSale.aggregate({ where: { ...open, fundedAt: { not: null } }, _sum: { budget: true, spent: true, refunded: true } }),
+    db.shop.count({ where: { suspendedAt: null } }),
+    db.liveProduct.count({ where: { active: true, hiddenAt: null } }),
+    db.marketDelivery.count({ where: { status: { in: ["PENDING", "ACCEPTED", "PICKED_UP"] } } }),
+  ]);
+  return c.json({
+    LIVE_SALES: {
+      lives,
+      running,
+      shops: sellers.length,
+      creators: creators.length,
+      held: (held._sum.budget ?? 0) - (held._sum.spent ?? 0) - (held._sum.refunded ?? 0),
+    },
+    MARKETPLACE: { shops, products },
+    ZEDEKA: { deliveries },
+  });
+});
+
 staffModules.patch("/:key", requireStaff(["SUPER_ADMIN"]), async (c) => {
   const key = c.req.param("key");
   const dto = await body<{ enabled: boolean }>(c, { enabled: { rules: [isBoolean] } });
@@ -94,5 +152,9 @@ staffModules.patch("/:key", requireStaff(["SUPER_ADMIN"]), async (c) => {
       after,
     }),
   ]);
+  // Once nobody can open the pages any more, so nothing new comes in between.
+  if (key === "LIVE_SALES" && !dto.enabled) {
+    return c.json({ ...after, cancelled: await cancelLives(c.env, c.var.staff) });
+  }
   return c.json(after);
 });

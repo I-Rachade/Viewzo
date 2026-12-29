@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { randomBytes, randomUUID } from "node:crypto";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
@@ -10,16 +11,22 @@ import type { Campaign, Payment, PaymentStatus } from "./generated/prisma/client
 import { FLUTTERWAVE_OPERATORS } from "./gateways/flutterwave.gateway";
 import { GatewayNotConfigured, type GatewayStatus, type PayinResult } from "./gateways/gateway";
 import { verifiedNames } from "./identity";
+import { peopleNames } from "./journal";
 import { namesMatch } from "./names";
 import { notify } from "./notifications";
 import { paymentRouter } from "./payment-router";
 import { assertCountry, assertNotSelf, countryScope, FINANCE, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { parsePhone } from "./users";
 import {
+  arrayMaxSize,
   body,
+  each,
+  isArray,
+  isBoolean,
   isEnum,
   isInt,
   isString,
+  isUuid,
   max,
   maxLength,
   min,
@@ -79,7 +86,7 @@ function toPaymentView(p: Payment) {
     campaignId: p.campaignId,
     checkoutUrl: p.status === "PROCESSING" ? p.checkoutUrl : null,
     // Where a withdrawal goes, for its receipt.
-    ...(p.kind === "PAYOUT" ? { phone: p.phone, beneficiaryName: p.beneficiaryName, operator: p.operator } : {}),
+    ...(p.kind === "PAYOUT" ? { phone: p.phone, beneficiaryName: p.beneficiaryName, operator: p.operator, holdReason: p.holdReason } : {}),
     createdAt: p.createdAt,
     completedAt: p.completedAt,
   };
@@ -400,21 +407,11 @@ async function reviewWithdrawal(env: Env, actor: StaffActor, id: string, decisio
     return toPaymentView(rejected);
   }
 
+  if (payment.heldAt) fail(409, "Retrait en attente : remets-le d’abord dans la file");
   // Four eyes: a large withdrawal needs two different finance members.
   if (payment.amount >= secondApprovalFrom(env)) {
     if (!payment.firstApprovedById) {
-      const [claimed] = await env.DB.batch([
-        env.DB.prepare(
-          `UPDATE "Payment" SET "firstApprovedById" = ?, "firstApprovedAt" = ?, "updatedAt" = ?
-           WHERE "id" = ? AND "status" = 'REQUESTED' AND "firstApprovedById" IS NULL`,
-        ).bind(actor.userId, now, now, id),
-        auditStatement(
-          env,
-          { actor, action: "WITHDRAWAL_FIRST_APPROVAL", entity: "Payment", entityId: id, reason: note },
-          { onlyIfChanged: true },
-        ),
-      ]);
-      if (claimed.meta.changes !== 1) fail(409, "Retrait déjà traité");
+      await prepareWithdrawal(env, actor, id, note);
       const first = await db.payment.findUniqueOrThrow({ where: { id } });
       return { ...toPaymentView(first), awaitingSecondApproval: true };
     }
@@ -427,7 +424,7 @@ async function reviewWithdrawal(env: Env, actor: StaffActor, id: string, decisio
   const [claimed] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE "Payment" SET "status" = 'PROCESSING', "reviewedById" = ?, "updatedAt" = ?
-       WHERE "id" = ? AND "status" = 'REQUESTED'`,
+       WHERE "id" = ? AND "status" = 'REQUESTED' AND "heldAt" IS NULL`,
     ).bind(actor.userId, now, id),
     auditStatement(
       env,
@@ -815,20 +812,35 @@ export const staffWallet = new Hono<{ Bindings: Env; Variables: StaffVars }>();
 
 staffWallet.get("/withdrawals", requireAuth, requireStaff(FINANCE), async (c) => {
   const raw = c.req.query("status");
-  if (raw !== undefined && !PAYMENT_STATUSES.includes(raw as PaymentStatus)) {
+  const group = raw === "DONE" || raw === "REFUSED";
+  if (raw !== undefined && !group && !PAYMENT_STATUSES.includes(raw as PaymentStatus)) {
     fail(400, "Validation failed (enum string is expected)");
   }
-  const status = (raw as PaymentStatus | undefined) ?? "REQUESTED";
+  const status = group ? "SUCCEEDED" : ((raw as PaymentStatus | undefined) ?? "REQUESTED");
   const env = c.env;
   const db = prismaFor(env);
   const scope = countryScope(c.var.staff);
+  const month = c.req.query("month");
+  if (month !== undefined && !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) fail(400, "Mois invalide");
+  const from = month ? new Date(`${month}-01T00:00:00Z`) : null;
   const rows = await db.payment.findMany({
-    where: { kind: "PAYOUT", status, ...(scope ? { user: { country: { in: scope } } } : {}) },
-    orderBy: { createdAt: "asc" },
-    take: 100,
-    include: { user: { select: { phone: true, country: true, profiles: { select: { type: true, level: true } } } } },
+    where: {
+      kind: "PAYOUT",
+      // DONE: sent or on their way, for the history.
+      status: raw === "DONE" ? { in: ["PROCESSING", "SUCCEEDED"] } : raw === "REFUSED" ? { in: ["REJECTED", "FAILED"] } : status,
+      ...(scope ? { user: { country: { in: scope } } } : {}),
+      ...(from ? { updatedAt: { gte: from, lt: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1)) } } : {}),
+    },
+    // The queue starts with who has waited longest, the history with the last one.
+    orderBy: status === "REQUESTED" && !raw?.match(/DONE|REFUSED/) ? { createdAt: "asc" } : { updatedAt: "desc" },
+    take: from ? 1000 : 100,
+    include: { user: { select: { firstName: true, phone: true, country: true, profiles: { select: { type: true, level: true } } } } },
   });
-  const verified = await verifiedNames(db, [...new Set(rows.map((p) => p.userId))]);
+  const [verified, facts, approvers] = await Promise.all([
+    verifiedNames(db, [...new Set(rows.map((p) => p.userId))]),
+    withdrawalFacts(db, rows),
+    peopleNames(db, rows.flatMap((p) => [p.firstApprovedById, p.reviewedById])),
+  ]);
   return c.json(
     rows.map((p) => ({
       ...toPaymentView(p),
@@ -843,9 +855,151 @@ staffWallet.get("/withdrawals", requireAuth, requireStaff(FINANCE), async (c) =>
       user: p.user,
       needsSecondApproval: p.amount >= secondApprovalFrom(env),
       firstApprovedById: p.firstApprovedById,
+      firstApprovedBy: approvers.get(p.firstApprovedById ?? "") ?? null,
+      reviewedBy: approvers.get(p.reviewedById ?? "") ?? null,
+      heldAt: p.heldAt,
+      holdReason: p.holdReason,
+      ...facts(p),
     })),
   );
 });
+
+/** A withdrawal well above what the person usually takes out is worth a look. */
+const UNUSUAL_FACTOR = 3;
+
+/** What the automatic checks of a withdrawal need to know. */
+async function withdrawalFacts(db: Db, rows: Payment[]) {
+  const userId = { in: [...new Set(rows.map((p) => p.userId))] };
+  const [sent, disputes, books] = await Promise.all([
+    db.payment.groupBy({
+      by: ["userId"],
+      where: { userId, kind: "PAYOUT", status: "SUCCEEDED" },
+      _avg: { amount: true },
+      _count: true,
+    }),
+    db.dispute.findMany({
+      where: { status: "OPEN", assignment: { creatorId: userId } },
+      select: { assignment: { select: { creatorId: true, task: { select: { campaign: { select: { title: true } } } } } } },
+    }),
+    // What stays once this withdrawal (already held) is counted: never below zero.
+    db.transaction.groupBy({
+      by: ["userId"],
+      where: { userId, OR: [{ status: "COMPLETED", frozen: false, availableAt: { lte: new Date() } }, { status: "PENDING", amount: { lt: 0 } }] },
+      _sum: { amount: true },
+    }),
+  ]);
+  return (p: Payment) => {
+    const past = sent.find((s) => s.userId === p.userId);
+    return {
+      // Null: a first withdrawal, nothing to compare it with.
+      usualAmount: past?._avg.amount ? p.amount <= past._avg.amount * UNUSUAL_FACTOR : null,
+      sentBefore: past?._count ?? 0,
+      enoughBalance: (books.find((b) => b.userId === p.userId)?._sum.amount ?? 0) >= 0,
+      openDisputes: disputes.filter((d) => d.assignment.creatorId === p.userId).map((d) => d.assignment.task.campaign.title),
+    };
+  };
+}
+
+/** Any check that did not pass keeps a withdrawal out of a group. */
+async function hasAlert(env: Env, p: Payment) {
+  const db = prismaFor(env);
+  const [names, facts] = await Promise.all([verifiedNames(db, [p.userId]), withdrawalFacts(db, [p])]);
+  const name = names.get(p.userId);
+  const f = facts(p);
+  return !name || !p.beneficiaryName || !namesMatch(name, p.beneficiaryName) || f.usualAmount === false || !f.enoughBalance || f.openDisputes.length > 0;
+}
+
+/** Puts a requested withdrawal on hold, or back in the queue. The money stays held for the person. */
+staffWallet.post("/withdrawals/:id/hold", requireAuth, requireStaff(FINANCE), async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ hold: boolean; reason?: string }>(c, {
+    hold: { rules: [isBoolean] },
+    reason: { optional: true, rules: [isString, maxLength(300)] },
+  });
+  const reason = dto.reason?.trim() || null;
+  if (dto.hold && !reason) fail(400, "Dis pourquoi : la personne lira la raison");
+  const env = c.env;
+  await staffPayment(env, c.var.staff, id);
+  const now = dbDate(new Date());
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE "Payment" SET "heldAt" = ?, "holdReason" = ?, "firstApprovedById" = NULL, "firstApprovedAt" = NULL, "updatedAt" = ?
+       WHERE "id" = ? AND "status" = 'REQUESTED' AND "heldAt" IS ${dto.hold ? "" : "NOT "}NULL`,
+    ).bind(dto.hold ? now : null, dto.hold ? reason : null, now, id),
+    auditStatement(
+      env,
+      { actor: c.var.staff, action: dto.hold ? "WITHDRAWAL_HOLD" : "WITHDRAWAL_RELEASE", entity: "Payment", entityId: id, reason },
+      { onlyIfChanged: true },
+    ),
+  ]);
+  if (claimed.meta.changes !== 1) fail(409, "Ce retrait vient de changer : recharge la page");
+  const payment = await prismaFor(env).payment.findUniqueOrThrow({ where: { id } });
+  if (dto.hold) {
+    await notify(env, payment.userId, {
+      type: "WITHDRAWAL_UPDATED",
+      title: "Retrait mis en attente",
+      body: `Ton retrait de ${fcfa(payment.amount)} attend une vérification : ${reason}`,
+      link: "/portefeuille",
+    });
+  }
+  return c.json(toPaymentView(payment));
+});
+
+const GROUP_MAX = 20;
+
+/**
+ * Several withdrawals at once, by two people: one prepares them, another one
+ * sends them. Each goes through the same checks as on its own.
+ */
+staffWallet.post("/withdrawals/group", requireAuth, requireStaff(FINANCE), async (c) => {
+  const dto = await body<{ step: "PREPARE" | "SEND"; ids: string[] }>(c, {
+    step: { rules: [isEnum(["PREPARE", "SEND"])] },
+    ids: { rules: [isArray, arrayMaxSize(GROUP_MAX), each(isUuid)] },
+  });
+  const env = c.env;
+  const actor = c.var.staff;
+  const done: string[] = [];
+  const failed: { id: string; message: string }[] = [];
+  for (const id of new Set(dto.ids)) {
+    try {
+      if (dto.step === "PREPARE") {
+        const payment = await staffPayment(env, actor, id);
+        if (await hasAlert(env, payment)) fail(409, "Ce retrait a une alerte : regarde-le seul");
+        await prepareWithdrawal(env, actor, id);
+      } else {
+        const { firstApprovedById, heldAt } = await staffPayment(env, actor, id);
+        if (heldAt) fail(409, "Retrait en attente");
+        if (!firstApprovedById) fail(409, "Ce retrait n’est pas préparé");
+        if (firstApprovedById === actor.userId) fail(409, "Un deuxième membre de la finance doit envoyer le groupe");
+        await reviewWithdrawal(env, actor, id, "APPROVE");
+      }
+      done.push(id);
+    } catch (e) {
+      // One refused by its provider does not stop the others.
+      if (!(e instanceof HTTPException)) throw e;
+      failed.push({ id, message: ((await e.getResponse().clone().json()) as { message: string }).message });
+    }
+  }
+  return c.json({ done, failed });
+});
+
+/** The first of the two agreements. */
+async function prepareWithdrawal(env: Env, actor: StaffActor, id: string, note: string | null = null) {
+  await staffPayment(env, actor, id);
+  const now = dbDate(new Date());
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE "Payment" SET "firstApprovedById" = ?, "firstApprovedAt" = ?, "updatedAt" = ?
+       WHERE "id" = ? AND "status" = 'REQUESTED' AND "firstApprovedById" IS NULL AND "heldAt" IS NULL`,
+    ).bind(actor.userId, now, now, id),
+    auditStatement(
+      env,
+      { actor, action: "WITHDRAWAL_FIRST_APPROVAL", entity: "Payment", entityId: id, reason: note },
+      { onlyIfChanged: true },
+    ),
+  ]);
+  if (claimed.meta.changes !== 1) fail(409, "Retrait déjà traité");
+}
 
 staffWallet.post("/withdrawals/:id/review", requireAuth, requireStaff(FINANCE), async (c) => {
   const id = uuidParam(c.req.param("id"));

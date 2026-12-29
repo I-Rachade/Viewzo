@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { auditStatement } from "./audit";
 import { requireAuth, type AuthVars } from "./auth";
 import { dbDate, insertStatement, prismaFor, type Db } from "./db";
+import { notify } from "./notifications";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sniffFile } from "./file-types";
@@ -926,24 +927,125 @@ async function hideProduct(env: Env, actor: StaffActor, id: string, hide: boolea
   return { id, hiddenAt, hiddenReason };
 }
 
-function staffReports(db: Db, actor: StaffActor, open = true) {
+const ORDERS_WINDOW_MS = 30 * 24 * 3600 * 1000;
+
+/** The reports with what is needed to judge them: the product, and the shop's record. */
+async function staffReports(env: Env, actor: StaffActor, open = true) {
   const scope = countryScope(actor);
-  return db.marketReport.findMany({
+  const db = prismaFor(env);
+  const rows = await db.marketReport.findMany({
     where: {
       ...(open ? { resolvedAt: null } : { resolvedAt: { not: null } }),
       ...(scope ? { shop: { country: { in: scope } } } : {}),
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: open ? { createdAt: "asc" } : { resolvedAt: "desc" },
     take: 200,
     select: {
       id: true,
       reason: true,
+      question: true,
+      askedAt: true,
+      answer: true,
+      answeredAt: true,
       createdAt: true,
       resolvedAt: true,
-      shop: { select: { id: true, slug: true, name: true, country: true } },
-      product: { select: { id: true, name: true, hiddenAt: true } },
+      shop: {
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          country: true,
+          createdAt: true,
+          suspendedAt: true,
+          owner: {
+            select: { profiles: { select: { level: true } }, _count: { select: { liveProducts: { where: VISIBLE } } } },
+          },
+          _count: {
+            select: { inquiries: { where: { createdAt: { gte: new Date(Date.now() - ORDERS_WINDOW_MS) } } }, reports: true },
+          },
+        },
+      },
+      product: { select: { id: true, name: true, price: true, stock: true, orders: true, images: true, hiddenAt: true } },
     },
   });
+  return rows.map(({ shop: { owner, _count, ...shop }, product, ...r }) => ({
+    ...r,
+    shop: {
+      ...shop,
+      verified: owner.profiles.some((p) => p.level >= 2),
+      products: owner._count.liveProducts,
+      ordersMonth: _count.inquiries,
+      reports: _count.reports,
+    },
+    product: product && {
+      id: product.id,
+      name: product.name,
+      price: product.price,
+      stock: product.stock,
+      orders: product.orders,
+      hiddenAt: product.hiddenAt,
+      imageUrl: imageUrl(env, ids(product.images)[0]),
+    },
+  }));
+}
+
+/** Asks the shop about a report; it answers from "Ma boutique". */
+async function askShop(env: Env, actor: StaffActor, id: string, question: string) {
+  const db = prismaFor(env);
+  const report = await db.marketReport.findUnique({
+    where: { id },
+    select: { shop: { select: { country: true, ownerId: true } }, product: { select: { name: true } } },
+  });
+  if (!report) fail(404, "Signalement introuvable");
+  assertCountry(actor, report.shop.country);
+  assertNotSelf(actor, report.shop.ownerId);
+  const now = new Date();
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE "MarketReport" SET "question" = ?, "askedAt" = ?, "answer" = NULL, "answeredAt" = NULL WHERE "id" = ? AND "resolvedAt" IS NULL`,
+    ).bind(question, dbDate(now), id),
+    auditStatement(
+      env,
+      { actor, action: "market.report.ask", entity: "MarketReport", entityId: id, reason: question },
+      { onlyIfChanged: true },
+      now,
+    ),
+  ]);
+  if (claimed.meta.changes !== 1) fail(409, "Ce signalement est déjà classé");
+  await notify(env, report.shop.ownerId, {
+    type: "SHOP_QUESTION",
+    title: report.product ? `Question sur « ${report.product.name} »` : "Question sur ta boutique",
+    body: question,
+    link: "/boutique/questions",
+  });
+  return { id, question, askedAt: now };
+}
+
+/** What the team asked this shop. The buyer's complaint itself is not shown. */
+const shopQuestions = (db: Db, ownerId: string) =>
+  db.marketReport.findMany({
+    where: { shop: { ownerId }, askedAt: { not: null } },
+    orderBy: { askedAt: "desc" },
+    take: 50,
+    select: {
+      id: true,
+      question: true,
+      askedAt: true,
+      answer: true,
+      answeredAt: true,
+      resolvedAt: true,
+      product: { select: { id: true, name: true } },
+    },
+  });
+
+async function answerQuestion(env: Env, ownerId: string, id: string, answer: string) {
+  const db = prismaFor(env);
+  const { count } = await db.marketReport.updateMany({
+    where: { id, shop: { ownerId }, askedAt: { not: null }, answeredAt: null, resolvedAt: null },
+    data: { answer, answeredAt: new Date() },
+  });
+  if (!count) fail(409, "Cette question n’attend plus de réponse");
+  return shopQuestions(db, ownerId);
 }
 
 async function resolveReport(env: Env, actor: StaffActor, id: string) {
@@ -1205,6 +1307,13 @@ sellerMarket.post("/orders/:id/delivery/cancel", async (c) =>
   c.json(await cancelDelivery(c.env, c.var.userId, uuidParam(c.req.param("id")))),
 );
 
+sellerMarket.get("/questions", async (c) => c.json(await shopQuestions(prismaFor(c.env), c.var.userId)));
+
+sellerMarket.post("/questions/:id/answer", async (c) => {
+  const dto = await body<{ answer: string }>(c, { answer: { rules: [isString, maxLength(1000), matches(/\S{2,}/)] } });
+  return c.json(await answerQuestion(c.env, c.var.userId, uuidParam(c.req.param("id")), dto.answer.trim()));
+});
+
 /**
  * Back-office, /staff/market: every member sees the shops of their
  * countries; moderation suspends shops, hides products and closes reports.
@@ -1270,12 +1379,18 @@ staffMarket.post("/products/:id/show", ...moderation, async (c) => {
 });
 
 staffMarket.get("/reports", ...anyStaff, async (c) =>
-  c.json(await staffReports(prismaFor(c.env), c.var.staff, c.req.query("done") !== "1")),
+  c.json(await staffReports(c.env, c.var.staff, c.req.query("done") !== "1")),
 );
 
 staffMarket.post("/reports/:id/resolve", ...moderation, async (c) =>
   c.json(await resolveReport(c.env, c.var.staff, uuidParam(c.req.param("id")))),
 );
+
+staffMarket.post("/reports/:id/ask", ...moderation, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ question: string }>(c, { question: { rules: [isString, maxLength(500), matches(/\S{3,}/)] } });
+  return c.json(await askShop(c.env, c.var.staff, id, dto.question.trim()));
+});
 
 staffMarket.get("/categories", ...anyStaff, async (c) =>
   c.json(

@@ -142,7 +142,7 @@ function toStaffView(account: StaffAccount) {
     autoRejection: account.autoRejection,
     autoCheckedAt: account.autoCheckedAt,
     submittedAt: account.submittedAt,
-    user: { id: account.user.id, phone: account.user.phone, email: account.user.email, country: account.user.country },
+    user: { id: account.user.id, firstName: account.user.firstName, phone: account.user.phone, email: account.user.email, country: account.user.country },
     // The creator's accounts on other networks, so the team sees the whole picture.
     otherAccounts: account.user.accounts
       .filter((a) => a.id !== account.id)

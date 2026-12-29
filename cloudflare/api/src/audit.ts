@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { requireAuth } from "./auth";
 import { prismaFor } from "./db";
 import type { Env } from "./env";
+import { actionsOf, describe, JOURNAL_GROUPS, type JournalGroup } from "./journal";
 import type { StaffActor, StaffVars } from "./staff";
 import { requireStaff } from "./staff";
-import { check, isString, isUuid, maxLength } from "./validate";
+import { check, isDateString, isEnum, isString, isUuid, maxLength } from "./validate";
 import { dbDate } from "./db";
 
 export interface AuditEntry {
@@ -62,6 +63,8 @@ export async function record(env: Pick<Env, "DB">, entry: AuditEntry) {
   await auditStatement(env, entry).run();
 }
 
+const JOURNAL_PAGE = 100;
+
 // The journal spans every country, so only super admins read it.
 export const audit = new Hono<{ Bindings: Env; Variables: StaffVars }>();
 audit.use("*", requireAuth, requireStaff(["SUPER_ADMIN"]));
@@ -82,4 +85,22 @@ audit.get("/", async (c) => {
     take: 200,
   });
   return c.json(rows);
+});
+
+/** The journal in words, newest first; `before` is the date of the last row read. */
+audit.get("/journal", async (c) => {
+  const f = check<{ group?: JournalGroup; before?: string }>(c.req.query(), {
+    group: { optional: true, rules: [isEnum([...JOURNAL_GROUPS])] },
+    before: { optional: true, rules: [isDateString] },
+  });
+  const db = prismaFor(c.env);
+  const rows = await db.auditLog.findMany({
+    where: {
+      ...(f.group ? { action: { in: actionsOf(f.group) } } : {}),
+      ...(f.before ? { createdAt: { lt: new Date(f.before) } } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: JOURNAL_PAGE + 1,
+  });
+  return c.json({ items: await describe(db, rows.slice(0, JOURNAL_PAGE)), more: rows.length > JOURNAL_PAGE });
 });

@@ -25,7 +25,7 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     db.creatorSkills.findUnique({ where: { userId } }),
     db.socialConnection.findMany(mine),
   ]);
-  const [campaigns, files, assignments, disputes, transactions, payments, notifications] = await Promise.all([
+  const [campaigns, files, assignments, disputes, transactions, payments, notifications, notes] = await Promise.all([
     db.campaign.findMany({ where: { advertiserId: userId }, orderBy: { createdAt: "asc" }, include: { tasks: true } }),
     db.campaignFile.findMany({ where: { ownerId: userId }, orderBy: { createdAt: "asc" } }),
     db.taskAssignment.findMany({
@@ -41,6 +41,7 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     db.transaction.findMany(mine),
     db.payment.findMany(mine),
     db.notification.findMany(mine),
+    db.staffNote.findMany(mine),
   ]);
   const [shop, products, sales, lives, orders, availability, reminders] = await Promise.all([
     db.shop.findUnique({ where: { ownerId: userId } }),
@@ -56,6 +57,8 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     exportedAt: now.toISOString(),
     account: toView(env, user),
     notificationSettings: readSettings(user.notificationSettings),
+    // What the team wrote down about this person.
+    teamNotes: notes.map((n) => ({ text: n.body, at: n.createdAt })),
     termsAccepted: terms.map((t) => ({ version: t.version, acceptedAt: t.acceptedAt, ip: t.ip })),
     devices: sessions.map((s) => ({
       ...deviceOf(s.userAgent),

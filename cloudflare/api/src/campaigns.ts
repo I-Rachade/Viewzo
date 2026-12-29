@@ -1188,7 +1188,17 @@ staffCampaigns.get("/", requireStaff(), async (c) => {
     orderBy: { createdAt: "asc" },
     include: {
       tasks: { orderBy: { position: "asc" } },
-      advertiser: { select: { phone: true, email: true, country: true } },
+      advertiser: {
+        select: {
+          firstName: true,
+          phone: true,
+          email: true,
+          country: true,
+          profiles: { where: { type: "ADVERTISER" }, select: { level: true } },
+          // Campaigns the team already accepted: a first one deserves a closer look.
+          _count: { select: { campaigns: { where: { status: { in: ["ACTIVE", "PAUSED", "COMPLETED"] } } } } },
+        },
+      },
     },
     take: 100,
   });
@@ -1198,7 +1208,14 @@ staffCampaigns.get("/", requireStaff(), async (c) => {
       // The moderator checks the files and the brief before anything is posted.
       ...toAdvertiserView(r, files.get(r.id)),
       advertiserId: r.advertiserId,
-      advertiser: r.advertiser,
+      advertiser: {
+        firstName: r.advertiser.firstName,
+        phone: r.advertiser.phone,
+        email: r.advertiser.email,
+        country: r.advertiser.country,
+        level: r.advertiser.profiles[0]?.level ?? 1,
+        accepted: r.advertiser._count.campaigns,
+      },
     })),
   );
 });
@@ -1207,15 +1224,24 @@ staffCampaigns.post("/:id/review", requireStaff(MODERATION), async (c) => {
   const id = uuidParam(c.req.param("id"));
   const raw = (await c.req.raw.clone().json().catch(() => ({}))) as { status?: string };
   const rejecting = raw.status === "REJECTED";
-  const dto = await body<{ status: "ACTIVE" | "REJECTED"; reason?: string }>(c, {
+  const dto = await body<{ status: "ACTIVE" | "REJECTED"; reason?: string; correction?: boolean }>(c, {
     status: { rules: [isEnum(["ACTIVE", "REJECTED"])] },
+    // The advertiser is asked to correct a copy and send it again.
+    correction: { optional: true, rules: [isBoolean] },
     // Shown to the advertiser when the campaign is rejected.
     reason: { optional: !rejecting, rules: rejecting ? [isString, maxLength(500)] : [] },
   });
-  return c.json(await reviewCampaign(c.env, c.var.staff, id, dto.status, dto.reason));
+  return c.json(await reviewCampaign(c.env, c.var.staff, id, dto.status, dto.reason, dto.correction));
 });
 
-async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "ACTIVE" | "REJECTED", reasonInput?: string) {
+async function reviewCampaign(
+  env: Env,
+  actor: StaffActor,
+  id: string,
+  status: "ACTIVE" | "REJECTED",
+  reasonInput?: string,
+  correction = false,
+) {
   const db = prismaFor(env);
   const campaign = await db.campaign.findUnique({ where: { id } });
   if (!campaign) fail(404, "Not Found");
@@ -1238,7 +1264,7 @@ async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "
       env,
       {
         actor,
-        action: status === "ACTIVE" ? "CAMPAIGN_APPROVE" : "CAMPAIGN_REJECT",
+        action: status === "ACTIVE" ? "CAMPAIGN_APPROVE" : correction ? "CAMPAIGN_CORRECT" : "CAMPAIGN_REJECT",
         entity: "Campaign",
         entityId: id,
         before: { status: campaign.status },
@@ -1274,13 +1300,15 @@ async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "
   const updated = await db.campaign.findUniqueOrThrow({ where: { id }, include: { tasks: { orderBy: { position: "asc" } } } });
   await notify(env, campaign.advertiserId, {
     type: "CAMPAIGN_REVIEWED",
-    title: status === "ACTIVE" ? `Campagne validée · #${campaign.code}` : `Campagne refusée · #${campaign.code}`,
+    title: `Campagne ${status === "ACTIVE" ? "validée" : correction ? "à corriger" : "refusée"} · #${campaign.code}`,
     body:
       status === "ACTIVE"
         ? updated.fundedAt
           ? "Les créateurs voient maintenant tes tâches."
           : "Paie la campagne pour que les créateurs la voient."
-        : (reason ?? "Le budget en séquestre revient sur ton solde."),
+        : correction
+          ? `${reason} Corrige-la et renvoie-la : ton budget est revenu sur ton solde.`
+          : (reason ?? "Le budget en séquestre revient sur ton solde."),
     link: `/campaigns/${campaign.id}`,
   });
   if (status === "ACTIVE" && updated.fundedAt) await notifyNewTasks(env, updated);

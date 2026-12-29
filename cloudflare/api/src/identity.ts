@@ -110,6 +110,8 @@ async function notifyDecision(env: Env, check: IdentityCheck) {
   const texts: Partial<Record<IdentityCheckStatus, [string, string]>> = {
     APPROVED: ["Identité vérifiée", "Tu passes au niveau 2 : toutes les tâches et les retraits sont ouverts."],
     DECLINED: ["Vérification d’identité refusée", check.reason ?? GENERIC_DECLINE],
+    // Only when the team asks for it: a check left by the person says nothing.
+    ABANDONED: ["Refais ton selfie", `${check.reason} Reprends la vérification quand tu veux, cela ne compte pas comme un refus.`],
     IN_REVIEW: ["Vérification d’identité en examen", "L’équipe Viewzo vérifie ton dossier, en général sous 48 h."],
   };
   const text = texts[check.status];
@@ -333,7 +335,7 @@ staffIdentity.get("/", requireStaff(), async (c) => {
     take: 100,
     include: {
       user: {
-        select: { phone: true, email: true, country: true, profiles: { select: { type: true, level: true } } },
+        select: { firstName: true, phone: true, email: true, country: true, profiles: { select: { type: true, level: true } } },
       },
     },
   });
@@ -369,24 +371,27 @@ staffIdentity.get("/", requireStaff(), async (c) => {
 
 staffIdentity.post("/:id/review", requireStaff(MODERATION), async (c) => {
   const id = uuidParam(c.req.param("id"));
-  const dto = await body<{ decision: "APPROVE" | "DECLINE"; reason?: string }>(c, {
-    decision: { rules: [isEnum(["APPROVE", "DECLINE"])] },
+  const dto = await body<{ decision: Decision; reason?: string }>(c, {
+    // RETRY: a new selfie, without counting as a refusal.
+    decision: { rules: [isEnum(["APPROVE", "DECLINE", "RETRY"])] },
     // Shown to the person when the check is declined.
     reason: { optional: true, rules: [isString, maxLength(500)] },
   });
   return c.json(await review(c.env, c.var.staff, id, dto.decision, dto.reason));
 });
 
-async function review(env: Env, actor: StaffActor, id: string, decision: "APPROVE" | "DECLINE", reason?: string) {
+type Decision = "APPROVE" | "DECLINE" | "RETRY";
+
+async function review(env: Env, actor: StaffActor, id: string, decision: Decision, reason?: string) {
   const db = prismaFor(env);
   const check = await db.identityCheck.findUnique({ where: { id }, include: { user: { select: { country: true } } } });
   if (!check) fail(404, "Not Found");
   assertCountry(actor, check.user.country);
   assertNotSelf(actor, check.userId);
   const note = reason?.trim() || null;
-  if (decision === "DECLINE" && !note) fail(400, "Indique le motif du refus");
+  if (decision !== "APPROVE" && !note) fail(400, decision === "DECLINE" ? "Indique le motif du refus" : "Dis pourquoi il faut un nouveau selfie");
   if (decision === "APPROVE" && isMinor(check.dateOfBirth)) fail(400, MINOR);
-  const status = decision === "APPROVE" ? "APPROVED" : "DECLINED";
+  const status = { APPROVE: "APPROVED", DECLINE: "DECLINED", RETRY: "ABANDONED" }[decision];
   const now = dbDate(new Date());
   // Claim the check so two members can't decide on it twice.
   const statements = [
@@ -398,7 +403,7 @@ async function review(env: Env, actor: StaffActor, id: string, decision: "APPROV
       env,
       {
         actor,
-        action: decision === "APPROVE" ? "identity.approve" : "identity.decline",
+        action: `identity.${decision.toLowerCase()}`,
         entity: "IdentityCheck",
         entityId: id,
         before: { status: check.status },
