@@ -172,7 +172,7 @@ describe("live reader", () => {
     const refused = (await startSelf(env, poor.user.id, mine.body.id, runner).catch((e: { getResponse(): Response }) =>
       e.getResponse().json(),
     )) as { message: string };
-    expect(refused.message).toMatch(/^Solde insuffisant : le service de lecture des commentaires coûte 2\s000 FCFA\. Recharge 1\s000 FCFA\.$/);
+    expect(refused.message).toMatch(/^Solde insuffisant : le service de lecture des commentaires coûte 2\s000\sFCFA\. Recharge 1\s000\sFCFA\.$/);
     expect(calls.start).toBe(0);
 
     const shop = await seller(5_000);
@@ -197,7 +197,7 @@ describe("live reader", () => {
     expect(await db().liveSale.findUniqueOrThrow({ where: { id: liveId } })).toMatchObject({ spent: 4_000, status: "ACTIVE" });
     expect(await db().liveCreatorStanding.findUniqueOrThrow({ where: { userId: creator.user.id } })).toMatchObject({ withdrawStreak: 0 });
     const told = await db().notification.findFirstOrThrow({ where: { userId: creator.user.id, title: "Live terminé : Pagnes wax" } });
-    expect(told.body).toMatch(/^1\s800 FCFA gagnés pour 450 spectateurs au plus fort\.$/);
+    expect(told.body).toMatch(/^1\s800\sFCFA gagnés pour 450 spectateurs au plus fort\.$/);
   });
 
   it("holds an unusual audience for the team, who pays the audience it accepts", async () => {

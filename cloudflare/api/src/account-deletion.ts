@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import { sendMail } from "./mail";
 import { balance, minWithdrawal } from "./wallet";
+import { fcfa } from "./french";
 
 // "Supprimer mon compte". The User row stays, emptied of everything that
 // names the person, because the wallet history, the campaigns other people
@@ -15,7 +16,6 @@ const DAY = 24 * 3600 * 1000;
 // A checkout page left open; the providers close theirs well before.
 const PAYIN_OPEN_MS = DAY;
 const DELETED = "Compte supprimé";
-const fcfa = (n: number) => `${n.toLocaleString("fr-FR")} FCFA`;
 const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" });
 const count = (n: number, one: string, many: string) => (n === 1 ? one : many.replace("%", String(n)));
 

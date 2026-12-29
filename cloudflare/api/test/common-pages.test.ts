@@ -199,7 +199,7 @@ describe("what is left to do", () => {
     expect(body[0].urgent && body[1].urgent).toBe(true);
     expect(body.find((t: any) => t.kind === "FIX_POST").detail).toBe("Lancement : Le son est coupé");
     expect(body.find((t: any) => t.kind === "CAPTURE").title).toBe("Envoyer ta capture (1 heure)");
-    expect(body.find((t: any) => t.kind === "IDENTITY").detail).toMatch(/20.000 FCFA/);
+    expect(body.find((t: any) => t.kind === "IDENTITY").detail).toMatch(/20\s000\sFCFA/);
   });
 
   it("lists an advertiser's campaigns to pay, fix or finish", async () => {

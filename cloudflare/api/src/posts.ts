@@ -16,6 +16,7 @@ import { refreshRisk } from "./proofs";
 import { assertCountry, assertNotSelf, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { jsonList } from "./users";
 import { body, check, isEnum, isInt, isString, length, max, maxLength, min, uuidParam } from "./validate";
+import { count as spaced, fcfa } from "./french";
 
 // Back-office for published posts and disputes (backend/src/posts:
 // staff-posts.service.ts, disputes.service.ts). Each decision is one D1 batch
@@ -191,11 +192,11 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
       label:
         p.kind === "LINK"
           ? "Lien envoyé"
-          : `Capture envoyée${p.declaredViews !== null ? ` (${p.declaredViews.toLocaleString("fr-FR")} vues)` : ""}`,
+          : `Capture envoyée${p.declaredViews !== null ? ` (${spaced(p.declaredViews)} vues)` : ""}`,
     })),
     ...a.snapshots
       .filter((s) => s.source === "API")
-      .map((s) => ({ at: s.takenAt, label: `Relevé automatique : ${s.views.toLocaleString("fr-FR")} vues` })),
+      .map((s) => ({ at: s.takenAt, label: `Relevé automatique : ${spaced(s.views)} vues` })),
     ...a.disputes.flatMap((d) => [
       {
         at: d.createdAt,
@@ -214,7 +215,7 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
     ]),
     ...a.reviews.map((r) => ({
       at: r.createdAt,
-      label: `${REVIEW_LABELS[r.action]}${r.views !== null ? ` · ${r.views.toLocaleString("fr-FR")} vues` : ""}${r.reason ? ` · ${r.reason}` : ""}`,
+      label: `${REVIEW_LABELS[r.action]}${r.views !== null ? ` · ${spaced(r.views)} vues` : ""}${r.reason ? ` · ${r.reason}` : ""}`,
       by: reviewers.get(r.reviewerId) ?? null,
     })),
   ].sort((x, y) => x.at.getTime() - y.at.getTime());
@@ -377,7 +378,7 @@ async function reviewPost(env: Env, actor: StaffActor, id: string, dto: { decisi
         await notify(env, a.creatorId, {
           type: "POST_VALIDATED",
           title: `Publication validée · ${code}`,
-          body: `${views.toLocaleString("fr-FR")} vues validées.`,
+          body: `${spaced(views)} vues validées.`,
           link: "/resultats",
         });
       }
@@ -447,7 +448,7 @@ async function reviewPost(env: Env, actor: StaffActor, id: string, dto: { decisi
         await notify(env, a.creatorId, {
           type: "POST_REJECTED",
           title: `Publication supprimée · ${code}`,
-          body: back.taken > 0 ? `${reason} ${back.taken.toLocaleString("fr-FR")} FCFA encore retenus ont été repris.` : reason!,
+          body: back.taken > 0 ? `${reason} ${fcfa(back.taken)} encore retenus ont été repris.` : reason!,
           link: "/resultats",
         });
       }

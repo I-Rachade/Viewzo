@@ -25,6 +25,7 @@ import {
   minLength,
   uuidParam,
 } from "./validate";
+import { fcfa } from "./french";
 
 export { dbDate };
 
@@ -329,7 +330,7 @@ async function applyPayout(
 }
 
 function notifyWithdrawal(env: Env, p: Payment) {
-  const amount = `${p.amount.toLocaleString("fr-FR")} FCFA`;
+  const amount = `${fcfa(p.amount)}`;
   const text: Partial<Record<PaymentStatus, [string, string]>> = {
     SUCCEEDED: ["Retrait envoyé", `${amount} envoyés sur ton Mobile Money.`],
     FAILED: ["Retrait échoué", `${amount} sont revenus sur ton solde. ${p.failureReason ?? ""}`.trim()],

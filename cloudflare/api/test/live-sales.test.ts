@@ -126,7 +126,7 @@ describe("live sales", () => {
     const second = await call("POST", "/me/live/sales", shop.token, offerForm());
     const short = await call("POST", `/me/live/sales/${second.body.id}/pay`, shop.token);
     expect(short.status).toBe(400);
-    expect(short.body.message).toMatch(/^Solde insuffisant : recharge 10\s000 FCFA$/);
+    expect(short.body.message).toMatch(/^Solde insuffisant : recharge 10\s000\sFCFA$/);
 
     const moderator = await staff("MODERATOR");
     expect((await call("POST", `/staff/live/sales/${id}/review`, moderator, { status: "ACTIVE" })).status).toBe(200);

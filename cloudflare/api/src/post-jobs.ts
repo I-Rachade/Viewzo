@@ -9,6 +9,7 @@ import { STATUS_PROOF_STEPS } from "./proof-views";
 import { refreshRisk } from "./proofs";
 import { connectionsFor } from "./connections";
 import { viewCounters, type ViewCounter } from "./view-counters";
+import { fcfa } from "./french";
 
 // The backend's posts.scheduler.ts and wallet.closeDueCampaigns, run by the
 // Cron Trigger. Every step claims its row with a compare-and-set first, so
@@ -228,7 +229,7 @@ async function closeCampaign(env: Env, campaignId: string, status: CampaignStatu
     title: `Campagne terminée · #${campaign.code}`,
     body:
       remaining > 0
-        ? `${remaining.toLocaleString("fr-FR")} FCFA non dépensés sont revenus sur ton solde. Le rapport final est disponible.`
+        ? `${fcfa(remaining)} non dépensés sont revenus sur ton solde. Le rapport final est disponible.`
         : "Tout le budget a été utilisé. Le rapport final est disponible.",
     link: `/campaigns/${campaign.id}`,
   });

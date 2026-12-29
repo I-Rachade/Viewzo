@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { isModuleEnabled } from "./modules";
 import { proofPlan } from "./proof-views";
 import { balance, minWithdrawal } from "./wallet";
+import { fcfa } from "./french";
 
 // "À faire maintenant": what waits for this person, read from the state of
 // their posts, accounts and campaigns. Unlike a notification it goes away by
@@ -52,7 +53,6 @@ const NETWORKS: Record<string, string> = {
   WHATSAPP_STATUS: "Statut WhatsApp",
 };
 const WHEN: Record<string, string> = { "H+1": "1 heure", "J+1": "1 jour", "J+7": "7 jours", "J+30": "30 jours" };
-const fcfa = (n: number) => `${n.toLocaleString("fr-FR")} FCFA`;
 
 export async function todoFor(env: Env, userId: string, now = new Date()): Promise<Todo[]> {
   const db = prismaFor(env);
