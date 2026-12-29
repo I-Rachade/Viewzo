@@ -263,7 +263,6 @@ button.coral:hover:not(:disabled),
   color: var(--danger);
 }
 
-.badge,
 .pill {
   align-self: flex-start;
   display: inline-block;
@@ -334,24 +333,6 @@ textarea {
   min-height: 0;
   padding: 0;
   accent-color: var(--accent);
-}
-
-.upload-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.upload-head strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.upload-head span,
-.upload-head .link {
-  flex: none;
 }
 
 .chips {
@@ -474,14 +455,6 @@ a.chip {
   white-space: nowrap;
 }
 
-.credit {
-  color: var(--paid-text);
-}
-
-.debit {
-  color: var(--text);
-}
-
 .row > button {
   align-self: end;
 }
@@ -530,12 +503,6 @@ a.chip {
 }
 
 /* Actions on one account in "Mes comptes": compact, on the right. */
-.account-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
 
 /* The dark balance card at the top of the wallet. */
 .balance {
@@ -560,12 +527,6 @@ a.chip {
   font-variant-numeric: tabular-nums;
 }
 
-.balance .pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 /* A horizontal bar whose fill grows in with a spring. */
 .bar {
   height: 8px;
@@ -587,19 +548,6 @@ a.chip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 8px;
-}
-
-.big-check {
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: var(--paid);
-  color: #fff;
-  font-size: 2rem;
-  align-self: center;
-  animation: vz-pop var(--bounce) var(--spring) both;
 }
 
 .skeleton {

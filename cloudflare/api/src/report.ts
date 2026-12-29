@@ -161,9 +161,12 @@ export async function campaignReport(env: Env, advertiserId: string, campaignId:
         id: p.id,
         network: p.task.network,
         country: p.creator.country,
+        // On WhatsApp it is the creator's phone number: theirs alone.
         handle:
-          p.creator.accounts.find((a) => a.network === p.task.network)
-            ?.handle ?? null,
+          p.task.network === "WHATSAPP_STATUS"
+            ? null
+            : (p.creator.accounts.find((a) => a.network === p.task.network)
+                ?.handle ?? null),
         postUrl: p.postUrl,
         views: p.validViews,
         imageUrl: p.proofs[0] ? proofSignedUrl(env, p.proofs[0].id) : null,

@@ -25,6 +25,9 @@ const PHONE_PAGE = "/telephone";
 const isMarket = (path: string) =>
   path === "/marche" || path.startsWith("/marche/") || path.startsWith("/b/");
 
+// A campaign report sent to someone, who may have no account.
+const SHARED_REPORT = "/rapport";
+
 interface Item {
   href: string;
   label: string;
@@ -154,7 +157,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // === false: an API from before the terms does not say.
   const asksTerms = user?.termsAccepted === false && pathname !== PROFILE_PAGE;
   // Its own frame, signed in or not.
-  const framed = isMarket(pathname) || isLegalPath(pathname);
+  const framed =
+    isMarket(pathname) || isLegalPath(pathname) || pathname === SHARED_REPORT;
 
   useEffect(() => {
     if (
@@ -184,7 +188,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const liveOn = modules.includes("LIVE_SALES");
   const marketOn = modules.includes("MARKETPLACE");
   const waiting = (href: string) =>
-    todo.filter((t) => t.side === mode && webLink(t.link) === href).length;
+    todo.filter((t) => {
+      const page = webLink(t.link)?.split("?")[0];
+      return (
+        t.side === mode && (page === href || page?.startsWith(`${href}/`))
+      );
+    }).length;
   const main = itemsFor(mode, liveOn, marketOn).map((item) => ({
     ...item,
     count: waiting(item.href),

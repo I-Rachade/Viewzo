@@ -798,6 +798,7 @@ campaigns.get("/campaigns/quote", requireAuth, (c) => {
   const allocation = (open ? proposeAllocation(dto.budget, usable) : []).map((a) => ({
     ...a,
     estimatedViews: estimatedViews(a.budget, kind(a.network)),
+    creatorRatePer1000: creatorRatePer1000(kind(a.network)),
   }));
   return c.json({
     ...result,

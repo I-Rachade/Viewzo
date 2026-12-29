@@ -1,284 +1,173 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import {
-  formatFcfa,
-  hasSession,
-  PAYMENT_STATUS_LABELS,
   PaymentView,
-  TRANSACTION_LABELS,
   walletApi,
   WalletSummary,
   WalletTransaction,
 } from "@/lib/api";
-import { day } from "@/lib/format";
+import { share } from "@/lib/campaigns";
+import { day, formatFcfa, stop } from "@/lib/format";
+import { payoutSteps } from "@/lib/wallet";
+import { Modal } from "../_ui/modal";
+import { PageHead } from "../_ui/page-head";
+import { Empty, Timeline } from "../_ui/parts";
 import { CountUp } from "../count-up";
 import { LoadingCard } from "../loading-card";
-import { Toast } from "../toast";
-import { loginHere } from "../_shell/session";
+import { History } from "./history";
+import { Recharge } from "./recharge";
+import { Withdraw } from "./withdraw";
 
-const PAYMENT_TONES: Record<PaymentView["status"], string> = {
-  REQUESTED: "pending",
-  PROCESSING: "pending",
-  SUCCEEDED: "paid",
-  FAILED: "refused",
-  REJECTED: "refused",
-};
-
-
-function fetchAll() {
-  return Promise.all([
-    walletApi.summary(),
-    walletApi.transactions(),
-    walletApi.withdrawals(),
-  ]);
+interface Data {
+  wallet: WalletSummary;
+  lines: WalletTransaction[];
+  payouts: PaymentView[];
 }
 
+// The advertiser's money: put some in first, see where it is, take it back.
 export function AdvertiserWallet() {
-  const router = useRouter();
-  const [summary, setSummary] = useState<WalletSummary | null>(null);
-  const [history, setHistory] = useState<WalletTransaction[]>([]);
-  const [withdrawals, setWithdrawals] = useState<PaymentView[]>([]);
-  const [depositAmount, setDepositAmount] = useState(10000);
-  const [amount, setAmount] = useState(0);
-  const [name, setName] = useState("");
-  const [operator, setOperator] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  // ?recharger=…: what a campaign still needs.
+  const wanted = Number(useSearchParams().get("recharger")) || 0;
+  const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<"IN" | "OUT" | null>(null);
 
-  function show([s, h, w]: Awaited<ReturnType<typeof fetchAll>>) {
-    setSummary(s);
-    setHistory(h);
-    setWithdrawals(w);
-  }
-
+  const load = useCallback(
+    () =>
+      Promise.all([
+        walletApi.summary(),
+        walletApi.transactions(),
+        walletApi.withdrawals(),
+      ]).then(
+        ([wallet, lines, payouts]) => setData({ wallet, lines, payouts }),
+        (e) => setError((e as Error).message),
+      ),
+    [],
+  );
   useEffect(() => {
-    if (!hasSession()) {
-      router.replace(loginHere());
-      return;
-    }
-    fetchAll()
-      .then(([s, h, w]) => {
-        setSummary(s);
-        setHistory(h);
-        setWithdrawals(w);
-      })
-      .catch((e) => setError((e as Error).message));
-  }, [router]);
+    void load();
+  }, [load]);
 
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await action();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  if (!data) return error ? <p className="error">{error}</p> : <LoadingCard />;
+  const { wallet, lines, payouts } = data;
+  const running = payouts.filter(
+    (p) => p.status === "REQUESTED" || p.status === "PROCESSING",
+  );
 
-  function deposit(e: FormEvent) {
-    e.preventDefault();
-    run(async () => {
-      const payment = await walletApi.deposit(depositAmount);
-      if (payment.checkoutUrl) window.location.assign(payment.checkoutUrl);
-    });
-  }
-
-  function withdraw(e: FormEvent) {
-    e.preventDefault();
-    run(async () => {
-      await walletApi.withdraw({
-        amount,
-        beneficiaryName: name,
-        ...(operator ? { operator } : {}),
-      });
-      setMessage("Demande envoyée. L’équipe Viewzo la valide avant l’envoi.");
-      setAmount(0);
-      show(await fetchAll());
-    });
-  }
-
-  if (!summary) {
-    return error ? <p className="error">{error}</p> : <LoadingCard />;
+  function recharge() {
+    // On a computer the form stands beside; on a phone it opens over the page.
+    const field = document.getElementById("recharge") as HTMLInputElement | null;
+    if (field?.offsetParent) field.select();
+    else setOpen("IN");
   }
 
   return (
-    <div className="card wide">
-      <h1>Portefeuille</h1>
-
-      <div className="balance">
-        <small>Disponible</small>
-        <span className="amount">
-          <CountUp value={summary.available} format={formatFcfa} />
-        </span>
-        <div className="pills">
-          <span className="pill pending">
-            En attente : {formatFcfa(summary.held)}
-          </span>
-          {summary.frozen > 0 && (
-            <span className="pill refused">
-              Gelé (litige) : {formatFcfa(summary.frozen)}
-            </span>
-          )}
-          {summary.escrow > 0 && (
-            <span className="pill">
-              En séquestre : {formatFcfa(summary.escrow)}
-            </span>
-          )}
-          {summary.pendingWithdrawals > 0 && (
-            <span className="pill neutral">
-              Retraits en cours : {formatFcfa(summary.pendingWithdrawals)}
-            </span>
-          )}
-        </div>
-      </div>
-      <p className="hint">
-        Les gains du mois deviennent disponibles le 1er du mois suivant.
-      </p>
-
-      <h2>Recharger par Mobile Money</h2>
-      <form className="row" onSubmit={deposit}>
-        <label>
-          Montant (FCFA)
-          <input
-            type="number"
-            min={500}
-            value={depositAmount || ""}
-            onChange={(e) => setDepositAmount(Number(e.target.value))}
-            required
-          />
-        </label>
-        <button className="secondary" disabled={busy}>
-          Recharger
-        </button>
-      </form>
-
-      <h2>Retirer</h2>
-      {summary.withdrawalsOpen ? (
-        <form className="card" onSubmit={withdraw}>
-          <div className="row">
-            <label>
-              Montant (FCFA)
-              <input
-                type="number"
-                min={summary.minWithdrawal}
-                max={summary.available}
-                value={amount || ""}
-                onChange={(e) => setAmount(Number(e.target.value))}
-                required
-              />
-            </label>
-            <label>
-              Nom du compte Mobile Money
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Comme sur ta pièce d’identité"
-                minLength={3}
-                required
-              />
-            </label>
-          </div>
-          {summary.operators.length > 0 && (
-            <label>
-              Opérateur
-              <select
-                value={operator}
-                onChange={(e) => setOperator(e.target.value)}
-                required
-              >
-                <option value="">Choisir</option>
-                {summary.operators.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <p className="hint">
-            Envoyé sur ton numéro Viewzo. Minimum{" "}
-            {formatFcfa(summary.minWithdrawal)}.
-          </p>
-          <button
-            className="coral"
-            disabled={busy || summary.available < summary.minWithdrawal}
-          >
-            Demander le retrait
-          </button>
-        </form>
-      ) : (
-        <div className="card">
-          <p>
-            Les retraits s’ouvrent au niveau 2, après la vérification de ton
-            identité : une pièce d’identité et un selfie, en quelques minutes.
-          </p>
-          <Link className="button" href="/identite">
-            Vérifier mon identité
-          </Link>
-        </div>
-      )}
-      {message && <Toast message={message} onDone={() => setMessage(null)} />}
-      {error && <p className="error">{error}</p>}
-
-      {withdrawals.length > 0 && (
-        <>
-          <h2>Mes retraits</h2>
-          <div className="stagger">
-            {withdrawals.map((w) => (
-              <div key={w.id} className="line">
-                <span>
-                  {formatFcfa(w.amount)}
-                  <br />
-                  <small>
-                    {day(w.createdAt)}
-                    {w.failureReason && ` · ${w.failureReason}`}
-                  </small>
-                </span>
-                <span className={`pill ${PAYMENT_TONES[w.status]}`}>
-                  {PAYMENT_STATUS_LABELS[w.status]}
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      <h2>Historique</h2>
-      {history.length === 0 && <p>Aucune opération pour l’instant.</p>}
-      <div className="stagger">
-        {history.map((t) => (
-          <div key={t.id} className="line">
-            <span>
-              {TRANSACTION_LABELS[t.type]}
-              {t.note && <small> · {t.note}</small>}
-              <br />
-              <small>
-                {day(t.createdAt)}
-                {t.status === "PENDING" && " · en attente"}
-                {t.status === "CANCELLED" && " · annulé"}
-                {t.type === "EARNING" &&
-                  new Date(t.availableAt) > new Date() &&
-                  ` · disponible le ${day(t.availableAt)}`}
-              </small>
-            </span>
-            <strong className={t.amount < 0 ? "debit" : "credit"}>
-              {t.amount > 0 ? "+" : ""}
-              {formatFcfa(t.amount)}
+    <div className="page">
+      <PageHead title="Portefeuille" />
+      <div className="split even">
+        <div className="col">
+          <section className="panel dark balance-card">
+            <span>Solde disponible</span>
+            <strong>
+              <CountUp value={wallet.available} format={formatFcfa} />
             </strong>
-          </div>
-        ))}
+            <div>
+              <button className="coral" onClick={recharge}>
+                Recharger
+              </button>
+              <button className="on-dark" onClick={() => setOpen("OUT")}>
+                Retirer
+              </button>
+            </div>
+          </section>
+          {wallet.held > 0 && (
+            <p className="note">
+              {formatFcfa(wallet.held)} arrivent
+              {wallet.nextRelease
+                ? ` le ${stop(day(wallet.nextRelease.at))}`
+                : " bientôt."}
+            </p>
+          )}
+          {running.map((p) => (
+            <section key={p.id} className="panel">
+              <div className="panel-head">
+                <h2>Retrait en cours</h2>
+                <strong>{formatFcfa(p.amount)}</strong>
+              </div>
+              <Timeline steps={payoutSteps(p)} />
+            </section>
+          ))}
+          <History
+            lines={lines}
+            filters={[
+              { label: "Recharges", keep: (t) => t.type === "DEPOSIT" },
+              {
+                label: "Campagnes",
+                keep: (t) => t.type === "ESCROW" || t.type === "REFUND",
+              },
+            ]}
+            empty="Tes recharges et le budget de tes campagnes s’affichent ici."
+          />
+        </div>
+        <div className="col">
+          <section className="panel">
+            <div className="panel-head">
+              <h2>En séquestre</h2>
+              <strong>{formatFcfa(wallet.escrow)}</strong>
+            </div>
+            <p className="hint">Réservé, pas encore dépensé</p>
+            {wallet.escrows.map((e) => (
+              <Link key={e.id} className="part" href={`/campaigns/${e.id}`}>
+                <strong>{e.title}</strong>
+                <span>{formatFcfa(e.left)}</span>
+                <div className="progress">
+                  <span style={{ width: share(e.left, e.budget) }} />
+                </div>
+                <small>Le reste te revient après la fin, le {day(e.endsAt)}</small>
+              </Link>
+            ))}
+            {wallet.escrows.length === 0 && (
+              <p className="hint">
+                Quand tu paies une campagne, son budget attend ici. Il ne part
+                que pour des vues vérifiées.
+              </p>
+            )}
+          </section>
+          <section className="panel beside">
+            <h2>Recharger</h2>
+            <Recharge key={wanted} wanted={wanted} />
+          </section>
+        </div>
       </div>
-
-      <Link className="button secondary" href="/dashboard">
-        Tableau de bord
-      </Link>
+      {open === "IN" && (
+        <Modal title="Recharger" onClose={() => setOpen(null)}>
+          <Recharge wanted={wanted} />
+        </Modal>
+      )}
+      {open === "OUT" && (
+        <Modal title="Portefeuille" onClose={() => setOpen(null)}>
+          {!wallet.withdrawalsOpen ? (
+            <Empty icon="shield" title="Vérifie ton identité pour retirer">
+              <p>
+                Ta pièce et un selfie, en deux minutes. Ainsi, ton argent ne peut
+                aller qu’à toi.
+              </p>
+              <Link className="button" href="/identite">
+                Vérifier mon identité
+              </Link>
+            </Empty>
+          ) : wallet.available < wallet.minWithdrawal && !running.length ? (
+            <Empty icon="card" title="Rien à retirer pour l’instant">
+              <p>Un retrait commence à {formatFcfa(wallet.minWithdrawal)}.</p>
+            </Empty>
+          ) : (
+            <Withdraw wallet={wallet} what="mon solde" onSent={load} />
+          )}
+        </Modal>
+      )}
     </div>
   );
 }

@@ -232,8 +232,8 @@ describe("advertiser space", () => {
       token,
     );
     expect(quote.body.allocation).toEqual([
-      { network: "TIKTOK", budget: 65_000, estimatedViews: 65_000 },
-      { network: "INSTAGRAM", budget: 65_000, estimatedViews: 50_000 },
+      { network: "TIKTOK", budget: 65_000, estimatedViews: 65_000, creatorRatePer1000: 450 },
+      { network: "INSTAGRAM", budget: 65_000, estimatedViews: 50_000, creatorRatePer1000: 585 },
     ]);
     expect(quote.body.estimatedViews).toBe(115_000);
   });

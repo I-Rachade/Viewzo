@@ -470,7 +470,13 @@ export interface Quote {
   }[];
   minBudget: number;
   overLimit: SocialNetwork[];
-  allocation: { network: SocialNetwork; budget: number }[];
+  allocation: {
+    network: SocialNetwork;
+    budget: number;
+    estimatedViews: number;
+    // What a creator earns there.
+    creatorRatePer1000: number;
+  }[];
   estimatedViews: number;
 }
 
@@ -547,6 +553,15 @@ export interface CampaignView extends CampaignBrief {
   // Null until the budget is in escrow.
   fundedAt: string | null;
   spent: number;
+  completedAt: string | null;
+  // Given back when it closed.
+  refunded: number;
+  // Paid so far.
+  verifiedViews: number;
+  // The refused campaign this one corrects, and why it was refused.
+  corrects: { id: string; reason: string | null } | null;
+  // The campaign made again from this one.
+  copyId: string | null;
   platforms: {
     network: SocialNetwork;
     contentType: ContentType;
@@ -559,12 +574,17 @@ export interface CampaignView extends CampaignBrief {
 }
 
 export const campaignsApi = {
-  quote: (pkg: CampaignPackage, budget: number, platforms: SocialNetwork[]) =>
+  quote: (
+    pkg: CampaignPackage,
+    budget: number,
+    platforms: { network: SocialNetwork; contentType: ContentType }[],
+  ) =>
     call<Quote>(
       `/campaigns/quote?${new URLSearchParams({
         package: pkg,
         budget: String(budget),
-        platforms: platforms.join(","),
+        platforms: platforms.map((p) => p.network).join(","),
+        contentTypes: platforms.map((p) => p.contentType).join(","),
       })}`,
     ),
   create: (input: CampaignInput) =>
@@ -585,6 +605,12 @@ export const campaignsApi = {
     call<CampaignView>(`/campaigns/${id}/pause`, { method: "POST" }),
   resume: (id: string) =>
     call<CampaignView>(`/campaigns/${id}/resume`, { method: "POST" }),
+  // A refused or finished campaign again, as a draft.
+  copy: (id: string) =>
+    call<CampaignView>(`/campaigns/${id}/copy`, { method: "POST" }),
+  // From the wallet, while the campaign runs.
+  addBudget: (id: string, amount: number) =>
+    call<{ budget: number }>(`/campaigns/${id}/budget`, post({ amount })),
   get: (id: string) => call<CampaignView>(`/me/campaigns/${id}`),
   list: () => call<CampaignView[]>("/me/campaigns"),
   // In one request; bigger files go through sendCampaignFile (campaign-upload.ts).
@@ -662,6 +688,16 @@ export interface WalletSummary {
   frozen: number;
   pendingWithdrawals: number;
   escrow: number;
+  // Where the money in escrow is.
+  escrows: {
+    id: string;
+    title: string;
+    code: string;
+    status: CampaignStatus;
+    budget: number;
+    left: number;
+    endsAt: string;
+  }[];
   minWithdrawal: number;
   // The next date money opens, and how much.
   nextRelease: { at: string; amount: number } | null;
@@ -682,8 +718,13 @@ export interface WalletTransaction {
   note: string | null;
   // What the line was for, and the views it paid.
   campaign: { title: string; code: string } | null;
+  campaignId: string | null;
   views: number | null;
-  payment: { reference: string; status: PaymentStatus } | null;
+  payment: {
+    reference: string;
+    status: PaymentStatus;
+    provider: string;
+  } | null;
   createdAt: string;
 }
 
@@ -1393,8 +1434,43 @@ export interface CampaignReport {
   }[];
 }
 
+/** The report behind a shared link. */
+export interface SharedReport
+  extends Pick<
+    CampaignReport,
+    | "code"
+    | "title"
+    | "status"
+    | "startsAt"
+    | "endsAt"
+    | "completedAt"
+    | "verifiedViews"
+    | "byNetwork"
+    | "byCountry"
+    | "daily"
+  > {
+  // Validated ones.
+  posts: number;
+  // Null when the advertiser left the amounts out.
+  money: Pick<
+    CampaignReport,
+    "budget" | "spent" | "refunded" | "costPer1000"
+  > | null;
+  gallery: Pick<
+    CampaignReport["gallery"][number],
+    "network" | "country" | "handle" | "postUrl" | "views"
+  >[];
+}
+
 export const reportApi = {
   campaign: (id: string) => call<CampaignReport>(`/me/campaigns/${id}/report`),
+  share: (id: string, amounts: boolean) =>
+    call<{ token: string; expiresAt: string }>(
+      `/me/campaigns/${id}/report/share`,
+      post({ amounts }),
+    ),
+  shared: (token: string) =>
+    call<SharedReport>(`/reports/${encodeURIComponent(token)}`),
 };
 
 // ---- Back-office: posts and creators --------------------------------------

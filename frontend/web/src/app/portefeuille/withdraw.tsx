@@ -14,9 +14,12 @@ const QUICK = [1000, 2000, 5000, 10_000, 25_000, 50_000];
 /** Three steps: how much, a last look, and where it stands. */
 export function Withdraw({
   wallet,
+  what = "mes gains",
   onSent,
 }: {
   wallet: WalletSummary;
+  // What is taken out, in the title.
+  what?: string;
   onSent: () => void;
 }) {
   const { user } = useSession();
@@ -42,7 +45,7 @@ export function Withdraw({
   if (sent) {
     return (
       <div className="stack">
-        <Head step={3} />
+        <Head step={3} what={what} />
         <strong className="big">{formatFcfa(sent.amount)}</strong>
         <Timeline steps={payoutSteps(sent)} />
         <p className="hint">
@@ -93,7 +96,7 @@ export function Withdraw({
     .join(" · ");
   return (
     <form className="stack" onSubmit={submit}>
-      <Head step={step} />
+      <Head step={step} what={what} />
       {step === 1 ? (
         <>
           <label>
@@ -216,11 +219,11 @@ export function Withdraw({
   );
 }
 
-function Head({ step }: { step: 1 | 2 | 3 }) {
+function Head({ step, what }: { step: 1 | 2 | 3; what: string }) {
   return (
     <div>
       <div className="panel-head">
-        <h2>{step === 3 ? "Retrait demandé" : "Retirer mes gains"}</h2>
+        <h2>{step === 3 ? "Retrait demandé" : `Retirer ${what}`}</h2>
         <span className="hint muted">Étape {step} sur 3</span>
       </div>
       <div className="progress" style={{ marginTop: 10 }}>

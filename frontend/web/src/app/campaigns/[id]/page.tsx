@@ -5,32 +5,30 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   CampaignReport,
+  campaignsApi,
   formatFcfa,
   NETWORK_LABELS,
   reportApi,
   STATUS_LABELS,
 } from "@/lib/api";
-import { count } from "@/lib/format";
+import { CAMPAIGN_TONES } from "@/lib/campaigns";
+import { downloadCsv } from "@/lib/csv";
+import { count, day, plural } from "@/lib/format";
 import { DisputeBox } from "../../dispute-box";
 import { LoadingCard } from "../../loading-card";
 import { Toast } from "../../toast";
-import { ViewsChart } from "../../views-chart";
 import { useRequireUser } from "../../_shell/session";
+import { PageHead } from "../../_ui/page-head";
+import { Empty, Kpi } from "../../_ui/parts";
+import { TaskThumb } from "../../_ui/task";
+import { ResultPanels } from "../results";
+import { ShareReport } from "../share";
+import { TopUp } from "../top-up";
 
-const DAY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
-const COUNTRY_NAMES = new Intl.DisplayNames(["fr"], { type: "region" });
-
-function csvCell(v: string | number | null) {
-  let s = v == null ? "" : String(v);
-  // A cell starting like a formula would run in the spreadsheet: keep it text.
-  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-// Validated posts as a spreadsheet the advertiser can keep.
-function downloadCsv(report: CampaignReport) {
-  const rows = [
-    ["Réseau", "Pays", "Compte", "Lien", "Vues validées", "Publié le"],
+/** Validated posts as a spreadsheet the advertiser can keep. */
+const exportPosts = (report: CampaignReport) =>
+  downloadCsv(`viewzo-${report.code}`, [
+    ["Réseau", "Pays", "Compte", "Lien", "Vues vérifiées", "Publié le"],
     ...report.gallery.map((p) => [
       NETWORK_LABELS[p.network],
       p.country,
@@ -39,17 +37,7 @@ function downloadCsv(report: CampaignReport) {
       p.views,
       p.submittedAt?.slice(0, 10) ?? null,
     ]),
-  ];
-  const csv = rows.map((r) => r.map(csvCell).join(";")).join("\n");
-  const url = URL.createObjectURL(
-    new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }),
-  );
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `viewzo-${report.code}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+  ]);
 
 // The advertiser's live report: verified views, cost and the posts behind them.
 export default function CampaignReportPage() {
@@ -58,170 +46,243 @@ export default function CampaignReportPage() {
   const [report, setReport] = useState<CampaignReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [open, setOpen] = useState<"BUDGET" | "SHARE" | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(
-    () => reportApi.campaign(id).then(setReport, (e) => setError((e as Error).message)),
+    () =>
+      reportApi
+        .campaign(id)
+        .then(setReport, (e) => setError((e as Error).message)),
     [id],
   );
-
   useEffect(() => {
-    if (user) load();
+    if (user) void load();
   }, [user, load]);
 
-  if (!report) return error ? <p className="error">{error}</p> : <LoadingCard />;
+  if (!report) {
+    return error ? <p className="error">{error}</p> : <LoadingCard />;
+  }
 
-  const maxNetwork = Math.max(1, ...report.byNetwork.map((n) => n.views));
+  async function act(action: () => Promise<unknown>, message: string) {
+    setBusy(true);
+    try {
+      await action();
+      await load();
+      setToast(message);
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const running = report.status === "ACTIVE" || report.status === "PAUSED";
+  const left = report.budget - report.spent - report.refunded;
+  const { posts } = report;
 
   return (
-    <div className="card full">
-      {toast && <Toast message={toast} onDone={() => setToast(null)} />}
-      <Link href="/campaigns" className="hint">
-        ← Mes campagnes
+    <div className="page">
+      <Link className="back" href="/campaigns">
+        ← Campagnes
       </Link>
-      <h1>
-        {report.title} <small className="hint">#{report.code}</small>
-      </h1>
-      <p className="hint">
-        {STATUS_LABELS[report.status]} · du {DAY.format(new Date(report.startsAt))} au{" "}
-        {DAY.format(new Date(report.endsAt))}
-      </p>
-      {report.completedAt && (
-        <p className="hint">
-          Rapport final · clôturée le {DAY.format(new Date(report.completedAt))}
-          {report.refunded > 0 &&
-            ` · ${formatFcfa(report.refunded)} non dépensés rendus sur ton solde`}
+      <PageHead
+        title={
+          <span className="with-pill">
+            {report.title}
+            <span className={`pill ${CAMPAIGN_TONES[report.status]}`}>
+              {STATUS_LABELS[report.status]}
+            </span>
+          </span>
+        }
+      >
+        {report.status === "ACTIVE" && (
+          <button
+            className="secondary small"
+            disabled={busy}
+            onClick={() =>
+              act(() => campaignsApi.pause(id), "Campagne en pause")
+            }
+          >
+            Mettre en pause
+          </button>
+        )}
+        {report.status === "PAUSED" && (
+          <button
+            className="secondary small"
+            disabled={busy}
+            onClick={() =>
+              act(() => campaignsApi.resume(id), "La campagne a repris")
+            }
+          >
+            Reprendre
+          </button>
+        )}
+        {(running || report.status === "COMPLETED") && (
+          <button className="secondary small" onClick={() => setOpen("SHARE")}>
+            <span>
+              Partager<span className="wide-only"> le rapport</span>
+            </span>
+          </button>
+        )}
+        {running && (
+          <button className="small" onClick={() => setOpen("BUDGET")}>
+            Ajouter du budget
+          </button>
+        )}
+        {report.status === "COMPLETED" && (
+          <Link className="button small" href={`/campaigns/new?corriger=${id}`}>
+            Refaire
+          </Link>
+        )}
+      </PageHead>
+
+      {report.status === "PENDING_REVIEW" && (
+        <p className="note">
+          Payée : {formatFcfa(report.budget)} sont en séquestre. L’équipe vérifie
+          la campagne, puis les créateurs la voient. Tu reçois une notification.
         </p>
       )}
-      <div className="stats">
-        <div>
-          <small>Vues vérifiées</small>
-          <strong>{count(report.verifiedViews)}</strong>
-        </div>
-        <div>
-          <small>Dépensé</small>
-          <strong>
-            {formatFcfa(report.spent)} / {formatFcfa(report.budget)}
-          </strong>
-        </div>
-        <div>
-          <small>Coût pour 1 000 vues</small>
-          <strong>
-            {report.costPer1000 == null ? "—" : formatFcfa(report.costPer1000)}
-          </strong>
-        </div>
-        <div>
-          <small>Publications validées</small>
-          <strong>
-            {report.posts.validated} / {report.posts.total}
-          </strong>
-        </div>
-      </div>
-      <p className="hint">
-        Seules les vues vérifiées par l’équipe Viewzo sont facturées.{" "}
-        {report.posts.toReview > 0 &&
-          `${report.posts.toReview} publication${report.posts.toReview > 1 ? "s" : ""} en vérification. `}
-        {report.unbilledViews > 0 &&
-          `${count(report.unbilledViews)} vues déclarées ne sont pas (encore) vérifiées, elles ne sont pas facturées.`}
-      </p>
-
-      <h2>Vues vérifiées, cumul par jour</h2>
-      <ViewsChart
-        label="Vues vérifiées cumulées"
-        points={report.daily.map((d) => ({ at: new Date(d.date).getTime(), views: d.views }))}
-        formatX={(t) => DAY.format(new Date(t))}
-      />
-
-      <div className="dossier">
-        <section>
-          <h2>Par réseau</h2>
-          {report.byNetwork.length === 0 && <p className="hint">Pas encore de vues.</p>}
-          {report.byNetwork.map((n) => (
-            <div key={n.network}>
-              <p>
-                {NETWORK_LABELS[n.network]} : {count(n.views)} vues ·{" "}
-                {n.posts} publication{n.posts > 1 ? "s" : ""}
-              </p>
-              <div className="bar" aria-hidden="true">
-                <span style={{ width: `${(n.views / maxNetwork) * 100}%` }} />
-              </div>
-            </div>
-          ))}
-        </section>
-        <section>
-          <h2>Par pays</h2>
-          {report.byCountry.length === 0 && <p className="hint">Pas encore de vues.</p>}
-          {report.byCountry.map((c) => (
-            <div key={c.country} className="line">
-              <span>{COUNTRY_NAMES.of(c.country) ?? c.country}</span>
-              <span>{count(c.views)} vues</span>
-            </div>
-          ))}
-        </section>
-      </div>
-
-      <h2>Publications validées</h2>
-      {report.gallery.length === 0 ? (
-        <p className="hint">Les publications apparaissent ici une fois validées.</p>
-      ) : (
-        <>
-          <button className="secondary" onClick={() => downloadCsv(report)}>
-            Exporter en CSV
-          </button>
-          <div className="shots">
-            {report.gallery.map((p) => (
-              <a
-                key={p.id}
-                className="shot"
-                href={p.postUrl ?? p.imageUrl ?? undefined}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {p.imageUrl ? (
-                  // Signed links from the API; next/image can't optimize them.
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.imageUrl} alt={`Publication ${NETWORK_LABELS[p.network]}`} />
-                ) : (
-                  <span className="shot-link">Voir la publication ↗</span>
-                )}
-                <span>
-                  {NETWORK_LABELS[p.network]} · {p.handle ?? p.country}
-                  <br />
-                  {count(p.views)} vues
-                </span>
-              </a>
-            ))}
-          </div>
-
-          <h2>Contester une publication</h2>
-          <p className="hint">
-            Une publication validée ne respecte pas ton brief ? Explique pourquoi :
-            l’équipe tranche, et une publication refusée ne t’est pas facturée.
-          </p>
-          {report.gallery.map((p) => (
-            <div key={p.id} className="line">
-              <span>
-                {NETWORK_LABELS[p.network]} · {p.handle ?? p.country} ·{" "}
-                {count(p.views)} vues
-              </span>
-              <span>
-                <DisputeBox
-                  postId={p.id}
-                  dispute={p.dispute}
-                  canOpen={
-                    !p.dispute ||
-                    (p.dispute.status === "RESOLVED" && p.dispute.side !== "ADVERTISER")
-                  }
-                  prompt="Qu’est-ce qui ne respecte pas le brief ?"
-                  onOpened={(message) => {
-                    setToast(message);
-                    load();
-                  }}
-                />
-              </span>
-            </div>
-          ))}
-        </>
+      {report.status === "PAUSED" && (
+        <p className="note">
+          Aucun nouveau créateur ne prend de tâche. Les publications déjà
+          commencées continuent.
+        </p>
       )}
+      {report.completedAt && (
+        <p className="note paid">
+          Terminée le {day(report.completedAt)}.
+          {report.refunded > 0 &&
+            ` ${formatFcfa(report.refunded)} non utilisés sont revenus sur ton solde.`}
+        </p>
+      )}
+
+      <div className="kpis">
+        <Kpi
+          dark
+          label="Vues vérifiées"
+          value={count(report.verifiedViews)}
+          hint={
+            report.unbilledViews > 0
+              ? `${count(report.unbilledViews)} autres déclarées, non facturées`
+              : "par l’équipe Viewzo"
+          }
+        />
+        <Kpi
+          label="Dépensé"
+          value={formatFcfa(report.spent)}
+          hint={`sur ${formatFcfa(report.budget)}`}
+        />
+        <Kpi
+          label="Coût pour 1 000 vues"
+          value={report.costPer1000 ? formatFcfa(report.costPer1000) : "–"}
+          hint="tu ne paies que le vérifié"
+        />
+        <Kpi
+          label="Publications"
+          value={plural(posts.validated, "validée")}
+          hint={
+            posts.toReview
+              ? `${count(posts.toReview)} en vérification`
+              : posts.rejected
+                ? plural(posts.rejected, "refusée")
+                : "aucune en attente"
+          }
+        />
+      </div>
+
+      <ResultPanels report={report}>
+        {running && (
+          <p className="hint part-foot">
+            Budget restant : <strong>{formatFcfa(left)}</strong>. Ce qui n’est pas
+            utilisé te revient à la fin.
+          </p>
+        )}
+      </ResultPanels>
+
+      <div className="panel-head">
+        <h2 className="section">Publications</h2>
+        {report.gallery.length > 0 && (
+          <span className="hint">
+            Meilleures d’abord ·{" "}
+            <button className="link" onClick={() => exportPosts(report)}>
+              Exporter en CSV
+            </button>
+          </span>
+        )}
+      </div>
+      {report.gallery.length === 0 ? (
+        <section className="panel">
+          <Empty icon="photo" title="Pas encore de publication validée">
+            <p>Elles arrivent ici dès que l’équipe a vérifié leurs vues.</p>
+          </Empty>
+        </section>
+      ) : (
+        <div className="cards posts">
+          {report.gallery.map((p) => (
+            <article key={p.id} className="panel post-card">
+              {p.imageUrl ? (
+                <a href={p.imageUrl} target="_blank" rel="noreferrer">
+                  {/* Signed links from the API; next/image can't optimize them. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.imageUrl} alt="Capture des vues" loading="lazy" />
+                </a>
+              ) : (
+                <TaskThumb network={p.network} />
+              )}
+              <div>
+                <h3>
+                  {NETWORK_LABELS[p.network]}
+                  {p.handle && ` · ${p.handle.replace(/^@/, "")}`}
+                </h3>
+                <strong className="big">{count(p.views)}</strong>
+                <span className="hint">vues vérifiées</span>
+                <div className="post-links">
+                  {p.postUrl && (
+                    <a href={p.postUrl} target="_blank" rel="noreferrer">
+                      Voir la publication
+                    </a>
+                  )}
+                  <DisputeBox
+                    postId={p.id}
+                    dispute={p.dispute}
+                    canOpen={
+                      !p.dispute ||
+                      (p.dispute.status === "RESOLVED" &&
+                        p.dispute.side !== "ADVERTISER")
+                    }
+                    prompt="Qu’est-ce qui ne respecte pas tes consignes ?"
+                    onOpened={(message) => {
+                      setToast(message);
+                      void load();
+                    }}
+                  />
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {open === "BUDGET" && (
+        <TopUp
+          campaign={report}
+          onClose={() => setOpen(null)}
+          onDone={(message) => {
+            setOpen(null);
+            setToast(message);
+            void load();
+          }}
+        />
+      )}
+      {open === "SHARE" && (
+        <ShareReport
+          id={id}
+          title={report.title}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {toast && <Toast message={toast} onDone={() => setToast(null)} />}
     </div>
   );
 }
