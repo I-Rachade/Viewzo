@@ -214,7 +214,7 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
         )
       : run(`DELETE FROM "IdentityCheck" WHERE "userId" = ?`, userId),
     run(`DELETE FROM "SocialAccount" WHERE "userId" = ? AND "status" <> 'SUSPENDED'`, userId),
-    ...["SocialConnection", "CreatorSkills", "Notification", "LiveReminder", "LiveAvailability", "Session", "UserProfile"].map(
+    ...["SocialConnection", "CreatorSkills", "Notification", "StaffNote", "LiveReminder", "LiveAvailability", "Session", "UserProfile"].map(
       (t) => run(`DELETE FROM "${t}" WHERE "userId" = ?`, userId),
     ),
     run(`DELETE FROM "LiveCreatorStanding" WHERE "userId" = ? AND "bannedAt" IS NULL`, userId),

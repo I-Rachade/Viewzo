@@ -24,12 +24,15 @@ const GROUP_OF: Record<NotificationType, NotificationGroup | null> = {
   IDENTITY_REVIEWED: "ACTIONS",
   DISPUTE_UPDATED: "ACTIONS",
   MARKET_DELIVERY: "ACTIONS",
+  SHOP_QUESTION: "ACTIONS",
   POST_VALIDATED: "MONEY",
   WITHDRAWAL_UPDATED: "MONEY",
   CAMPAIGN_COMPLETED: "MONEY",
   NEW_TASK: "TASKS",
   LIVE_UPDATED: "LIVES",
   LIVE_REMINDER: "LIVES",
+  // The team writes to one person, about their account: always shown.
+  TEAM_MESSAGE: null,
   // Nobody of the team can silence these; they have their own e-mail.
   OPS_ALERT: null,
 };

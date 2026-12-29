@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import {
   MarketCategory,
   MarketLiveCard,
@@ -10,8 +10,12 @@ import {
   MarketShopCard,
   MarketSort,
   marketApi,
+  modulesApi,
 } from "@/lib/api";
+import { plural } from "@/lib/format";
 import { LoadingCard } from "../loading-card";
+import { Icon } from "../_shell/icons";
+import { Filters } from "../_ui/filters";
 import {
   isOff,
   MarketFrame,
@@ -24,7 +28,7 @@ import { LiveCard, useReminders } from "./live-parts";
 
 const SORTS: { key: MarketSort; label: string }[] = [
   { key: "recent", label: "Plus récents" },
-  { key: "popular", label: "Populaires" },
+  { key: "popular", label: "Plus demandés" },
   { key: "price_asc", label: "Prix croissant" },
   { key: "price_desc", label: "Prix décroissant" },
 ];
@@ -42,11 +46,12 @@ export default function MarchePage() {
   );
 }
 
-// The public Marché: categories, shops and every published product.
+// The public Marché: the next live, every published product, the shops.
 function Marche() {
   const params = useSearchParams();
   const router = useRouter();
   const q = params.get("q") ?? "";
+  const city = params.get("ville") ?? "";
   const category = params.get("categorie") ?? "";
   const sort = (params.get("tri") as MarketSort | null) ?? "recent";
   const min = params.get("min") ?? "";
@@ -56,14 +61,10 @@ function Marche() {
   const [off, setOff] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<MarketCategory[] | null>(null);
-  const [lives, setLives] = useState<MarketLiveCard[]>([]);
+  const [live, setLive] = useState<MarketLiveCard | null>(null);
   const reminders = useReminders();
-  const [stats, setStats] = useState<{
-    shops: number;
-    products: number;
-    verifiedShops: number;
-  } | null>(null);
-  const [shops, setShops] = useState<Shop[] | null>(null);
+  const [promises, setPromises] = useState({ verified: false, delivery: false });
+  const [shops, setShops] = useState<Shop[]>([]);
   const [products, setProducts] = useState<MarketProduct[] | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -76,32 +77,48 @@ function Marche() {
   };
 
   useEffect(() => {
-    Promise.all([marketApi.categories(), marketApi.stats(), marketApi.shops()])
-      .then(([c, s, sh]) => {
-        setCategories(c);
-        setStats(s);
-        setShops(sh.items);
-      })
-      .catch(fail);
-    // The programme needs the live module too: without it, no section.
-    marketApi
-      .lives()
-      .then((r) => setLives(r.live))
-      .catch(() => {});
+    marketApi.categories().then(setCategories, fail);
+    Promise.all([marketApi.stats(), modulesApi.enabled()]).then(
+      ([s, modules]) =>
+        setPromises({
+          verified: s.verifiedShops > 0,
+          delivery: modules.includes("ZEDEKA"),
+        }),
+      () => {},
+    );
+    // The programme needs the live module too: without it, no card.
+    marketApi.lives().then(
+      (r) => setLive(r.live[0] ?? r.upcoming[0] ?? null),
+      () => {},
+    );
   }, []);
 
   useEffect(() => {
-    let live = true;
+    let current = true;
+    marketApi.shops({ q: q || undefined }).then(
+      (r) => current && setShops(r.items),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [q]);
+
+  const query = {
+    q: q || undefined,
+    city: city || undefined,
+    category: category || undefined,
+    sort,
+    min: min ? Number(min) : undefined,
+    max: max ? Number(max) : undefined,
+  };
+  const key = JSON.stringify(query);
+  useEffect(() => {
+    let current = true;
     marketApi
-      .products({
-        q: q || undefined,
-        category: category || undefined,
-        sort,
-        min: min ? Number(min) : undefined,
-        max: max ? Number(max) : undefined,
-      })
+      .products(JSON.parse(key))
       .then((r) => {
-        if (!live) return;
+        if (!current) return;
         setProducts(r.items);
         setTotal(r.total);
         setPage(1);
@@ -109,14 +126,16 @@ function Marche() {
       })
       .catch(fail);
     return () => {
-      live = false;
+      current = false;
     };
-  }, [q, category, sort, min, max]);
+  }, [key]);
 
-  function set(key: string, value: string) {
+  function set(changes: Record<string, string>) {
     const next = new URLSearchParams(params.toString());
-    if (value) next.set(key, value);
-    else next.delete(key);
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) next.set(name, value);
+      else next.delete(name);
+    }
     const s = next.toString();
     router.replace(s ? `/marche?${s}` : "/marche", { scroll: false });
   }
@@ -124,14 +143,7 @@ function Marche() {
   async function more() {
     setLoadingMore(true);
     try {
-      const r = await marketApi.products({
-        q: q || undefined,
-        category: category || undefined,
-        sort,
-        min: min ? Number(min) : undefined,
-        max: max ? Number(max) : undefined,
-        page: page + 1,
-      });
+      const r = await marketApi.products({ ...query, page: page + 1 });
       setProducts((prev) => [...(prev ?? []), ...r.items]);
       setPage(r.page);
       setPages(r.pages);
@@ -150,149 +162,119 @@ function Marche() {
     );
   }
 
+  const inCity = city
+    ? shops.filter((s) => s.city?.toLowerCase() === city.toLowerCase())
+    : shops;
+  const shopList = !category && !min && !max && inCity.length > 0 && (
+    <section className={styles.section}>
+      <h2>Boutiques</h2>
+      <div className={styles.shops}>
+        {inCity.map((s) => (
+          <ShopCard key={s.id} s={s} />
+        ))}
+      </div>
+    </section>
+  );
+
   return (
-    <MarketFrame search={q}>
+    <MarketFrame key={`${q}|${city}`} search={q} city={city}>
       {!filtered && (
-        <section className={styles.hero}>
-          <h1>Les boutiques en direct, au même endroit.</h1>
-          <p>
-            Trouve un produit, choisis ta taille ou ta couleur, puis commande
-            directement à la boutique sur WhatsApp avec ton code Viewzo.
-          </p>
-          {stats && (
-            <div className={styles.counters}>
-              <span>
-                <strong>{stats.shops}</strong> boutiques
-              </span>
-              <span>
-                <strong>{stats.verifiedShops}</strong> vérifiées
-              </span>
-              <span>
-                <strong>{stats.products}</strong> produits
-              </span>
+        <div className={`${styles.top2} ${live ? "" : styles.alone}`}>
+          <section className={styles.hero}>
+            <h1>Achète aux boutiques de chez toi, sur WhatsApp</h1>
+            <p>
+              Choisis un produit, reçois ton code, et parle directement à la
+              boutique.
+            </p>
+            {(promises.verified || promises.delivery) && (
+              <ul>
+                {promises.verified && (
+                  <li>
+                    <Icon name="shield" size={18} />
+                    Boutiques vérifiées par Viewzo
+                  </li>
+                )}
+                {promises.delivery && (
+                  <li>
+                    <Icon name="truck" size={18} />
+                    Livraison à Lomé, payée à la réception
+                  </li>
+                )}
+              </ul>
+            )}
+            <div className={styles.heroActions}>
+              <a className="button coral" href="#produits">
+                Voir les produits
+              </a>
+              <Link className="button on-dark" href="/boutique">
+                Vendre sur Viewzo
+              </Link>
             </div>
-          )}
-          <div className={styles.heroActions}>
-            <Link className="button coral" href="/boutique">
-              Ouvrir ma boutique
-            </Link>
-            <a className="button secondary" href="#produits">
-              Voir les produits
-            </a>
-          </div>
-        </section>
+          </section>
+          {live && <LiveCard live={live} reminders={reminders} />}
+        </div>
       )}
 
       {error && <p className="error">{error}</p>}
-
-      <nav className={styles.cats} aria-label="Catégories">
-        <button
-          type="button"
-          className={styles.cat}
-          aria-pressed={!category}
-          onClick={() => set("categorie", "")}
-        >
-          Tout
-        </button>
-        {categories
-          ?.filter((c) => c.count > 0 || c.id === category)
-          .map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={styles.cat}
-              aria-pressed={category === c.id}
-              onClick={() => set("categorie", c.id)}
-            >
-              {c.emoji} {c.name} <small>{c.count}</small>
-            </button>
-          ))}
-      </nav>
-
-      {!filtered && lives.length > 0 && (
-        <section className={styles.section}>
-          <div className={styles.sectionHead}>
-            <h2>En direct maintenant</h2>
-            <Link href="/marche/lives">Tous les lives</Link>
-          </div>
-          <div className={styles.liveGrid}>
-            {lives.slice(0, 2).map((l) => (
-              <LiveCard key={l.id} live={l} reminders={reminders} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {!filtered && shops && shops.length > 0 && (
-        <section className={styles.section}>
-          <div className={styles.sectionHead}>
-            <h2>Boutiques</h2>
-          </div>
-          <div className={styles.shops}>
-            {shops.map((s) => (
-              <ShopCard key={s.id} s={s} />
-            ))}
-          </div>
-        </section>
-      )}
+      {q && shopList}
 
       <section className={styles.section} id="produits">
-        <div className={styles.sectionHead}>
-          <h2>{q ? `Résultats pour « ${q} »` : "Tous les produits"}</h2>
+        {q ? (
+          <h1 className={styles.results}>Résultats pour « {q} »</h1>
+        ) : (
+          <h2 className="sr-only">Produits</h2>
+        )}
+        <div className={styles.tools}>
+          <Filters
+            label="Catégories"
+            value={category}
+            onChange={(id) => set({ categorie: id })}
+            options={[
+              { key: "", label: "Tout" },
+              ...(categories ?? [])
+                .filter((c) => c.count > 0 || c.id === category)
+                .map((c) => ({ key: c.id, label: c.name, count: c.count })),
+            ]}
+          />
+          <div className={styles.sorts}>
+            <PriceFilter
+              key={`${min}-${max}`}
+              min={min}
+              max={max}
+              onChange={(a, b) => set({ min: a, max: b })}
+            />
+            <select
+              value={sort}
+              onChange={(e) =>
+                set({ tri: e.target.value === "recent" ? "" : e.target.value })
+              }
+              aria-label="Trier"
+            >
+              {SORTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-        <div className={styles.filters}>
-          <select
-            value={sort}
-            onChange={(e) =>
-              set("tri", e.target.value === "recent" ? "" : e.target.value)
-            }
-            aria-label="Trier"
-          >
-            {SORTS.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            inputMode="numeric"
-            min={0}
-            key={`min-${min}`}
-            placeholder="Prix min"
-            aria-label="Prix minimum en FCFA"
-            defaultValue={min}
-            onBlur={(e) => set("min", e.target.value)}
-          />
-          <input
-            type="number"
-            inputMode="numeric"
-            min={0}
-            key={`max-${max}`}
-            placeholder="Prix max"
-            aria-label="Prix maximum en FCFA"
-            defaultValue={max}
-            onBlur={(e) => set("max", e.target.value)}
-          />
-          {filtered && (
-            <Link className="button secondary" href="/marche">
-              Effacer
+        {filtered && products && (
+          <p className={styles.found} aria-live="polite">
+            {plural(total, "produit")}
+            {city ? ` à ${city}` : ""}
+            <Link href={city ? `/marche?ville=${encodeURIComponent(city)}` : "/marche"}>
+              Tout effacer
             </Link>
-          )}
-          {products && (
-            <span className={styles.count}>
-              {total} produit{total > 1 ? "s" : ""}
-            </span>
-          )}
-        </div>
+          </p>
+        )}
         {products === null && !error && <div className="skeleton" />}
         {products?.length === 0 && (
           <div className={styles.empty}>
             <h2>Aucun produit ici pour l’instant.</h2>
-            <p>Essaie une autre catégorie ou un autre mot.</p>
+            <p>Essaie une autre catégorie, une autre ville ou un autre mot.</p>
           </div>
         )}
-        <div className={`${styles.grid} stagger`}>
+        <div className={styles.grid}>
           {products?.map((p) => (
             <ProductCard key={p.id} p={p} />
           ))}
@@ -307,6 +289,57 @@ function Marche() {
           </button>
         )}
       </section>
+      {!q && shopList}
     </MarketFrame>
+  );
+}
+
+function PriceFilter({
+  min,
+  max,
+  onChange,
+}: {
+  min: string;
+  max: string;
+  onChange: (min: string, max: string) => void;
+}) {
+  const [from, setFrom] = useState(min);
+  const [to, setTo] = useState(max);
+  const digits = (s: string) => s.replace(/\D/g, "").slice(0, 9);
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    onChange(from, to);
+  }
+  return (
+    <details className={styles.price}>
+      <summary aria-pressed={!!(min || max)}>
+        {min && max
+          ? `${min} à ${max} F`
+          : min
+            ? `Dès ${min} F`
+            : max
+              ? `Jusqu’à ${max} F`
+              : "Prix"}
+      </summary>
+      <form onSubmit={submit}>
+        <label>
+          De (FCFA)
+          <input
+            inputMode="numeric"
+            value={from}
+            onChange={(e) => setFrom(digits(e.target.value))}
+          />
+        </label>
+        <label>
+          À (FCFA)
+          <input
+            inputMode="numeric"
+            value={to}
+            onChange={(e) => setTo(digits(e.target.value))}
+          />
+        </label>
+        <button className="small">Voir</button>
+      </form>
+    </details>
   );
 }

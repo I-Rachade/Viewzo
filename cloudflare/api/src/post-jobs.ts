@@ -176,13 +176,14 @@ async function closeCampaign(env: Env, campaignId: string, status: CampaignStatu
     sql: `EXISTS (SELECT 1 FROM "Campaign" WHERE "id" = ? AND "status" = 'COMPLETED' AND "completedAt" = ?)`,
     params: [campaignId, stamp],
   };
-  // The money read above stays true: the close only happens if spent and
-  // refunded did not move (a validation landing at the same time).
+  // The money read above stays true: the close only happens if spent,
+  // refunded and the budget did not move (a validation or more budget landing
+  // at the same time).
   const statements = [
     env.DB.prepare(
       `UPDATE "Campaign" SET "status" = 'COMPLETED', "completedAt" = ?, "refunded" = "refunded" + ?, "updatedAt" = ?
-       WHERE "id" = ? AND "status" = ? AND "spent" = ? AND "refunded" = ?`,
-    ).bind(stamp, remaining, stamp, campaignId, status, campaign.spent, campaign.refunded),
+       WHERE "id" = ? AND "status" = ? AND "spent" = ? AND "refunded" = ? AND "budget" = ?`,
+    ).bind(stamp, remaining, stamp, campaignId, status, campaign.spent, campaign.refunded, campaign.budget),
     auditStatement(
       env,
       {

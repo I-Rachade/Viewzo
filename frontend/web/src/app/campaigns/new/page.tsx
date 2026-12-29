@@ -2,854 +2,349 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChangeEvent,
-  FormEvent,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import {
-  api,
-  CampaignFile,
-  CampaignInput,
-  CampaignObjective,
-  CampaignPackage,
   campaignsApi,
-  CONTENT_CASE_LABELS,
-  CONTENT_TYPE_LABELS,
-  ContentCase,
-  ContentType,
-  CampaignStatus,
   formatFcfa,
-  hasSession,
-  NETWORK_LABELS,
-  NoAssetsChoice,
-  OBJECTIVE_LABELS,
-  PACKAGE_LABELS,
   Quote,
-  SocialNetwork,
-  Unavailable,
-  UserView,
+  walletApi,
+  WalletSummary,
 } from "@/lib/api";
-import {
-  sendCampaignFile,
-  UploadCancelled,
-  UploadProgress,
-} from "@/lib/campaign-upload";
-import { count } from "@/lib/format";
-import { CountryMultiSelect } from "../../country-select";
+import { isToPay, nextStep, packageFor, STEPS } from "@/lib/campaigns";
+import { stop } from "@/lib/format";
 import { LoadingCard } from "../../loading-card";
-import { loginHere } from "../../_shell/session";
-
-// Content types that post the advertiser's ready content, or reuse material.
-const NEEDS_READY: ContentType[] = ["PROVIDED_ASSETS"];
-const NEEDS_MATERIAL: ContentType[] = ["VIDEO_WITH_POSTERS"];
-
-const KIND_LABELS: Record<CampaignFile["kind"], string> = {
-  IMAGE: "Image",
-  VIDEO: "Vidéo",
-  AUDIO: "Audio",
-  PDF: "PDF",
-};
-
-function sizeText(bytes: number) {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`
-    : `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-}
-
-const day = (iso: string) => {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-
-function lines(value: string) {
-  return value
-    .split(/[\n,]/)
-    .map((v) => v.trim())
-    .filter(Boolean);
-}
-
-function reasonText(u: Unavailable) {
-  return u.reason === "PACKAGE"
-    ? `Package ${PACKAGE_LABELS[u.requiredPackage]} requis`
-    : `Il manque ${formatFcfa(u.missingAmount)}`;
-}
+import { Icon } from "../../_shell/icons";
+import { useRequireUser, useSession } from "../../_shell/session";
+import { PageHead } from "../../_ui/page-head";
+import { Empty } from "../../_ui/parts";
+import { Form, platformsOf, problemOf } from "./form";
+import { Estimate, Preview } from "./parts";
+import { PayStep } from "./pay-step";
+import { BriefStep, ContentStep, GoalStep, NetworksStep } from "./steps";
+import { SaveState, useDraft } from "./use-draft";
 
 export default function NewCampaignPage() {
   return (
     <Suspense fallback={<LoadingCard />}>
-      <CampaignForm />
+      <NewCampaign />
     </Suspense>
   );
 }
 
-// Creates a campaign, or changes one that is not paid yet (?id=…).
-function CampaignForm() {
+const SAVE_TEXTS: Record<Exclude<SaveState["is"], "refused">, string> = {
+  new: "Ton brouillon s’enregistre tout seul",
+  saving: "Enregistrement…",
+  saved: "Brouillon enregistré à l’instant",
+  waiting: "Connexion coupée : on enregistre dès qu’elle revient",
+};
+
+/** The address of a step, so that the browser's back button goes one back. */
+function writeStep(id: string | null, step: number, push = false) {
+  const query = new URLSearchParams(window.location.search);
+  if (id) {
+    query.delete("corriger");
+    query.delete("modele");
+    query.set("id", id);
+  }
+  query.set("etape", String(step));
+  window.history[push ? "pushState" : "replaceState"](null, "", `?${query}`);
+}
+
+// Creates a campaign in five steps, goes on with a draft (?id=…), or makes a
+// refused or finished one again (?corriger=…).
+function NewCampaign() {
+  const user = useRequireUser();
+  const { refreshUnread } = useSession();
   const router = useRouter();
-  const editId = useSearchParams().get("id");
-  const [editStatus, setEditStatus] = useState<CampaignStatus | null>(null);
-  const [user, setUser] = useState<UserView | null>(null);
-  const [title, setTitle] = useState("");
-  const [objective, setObjective] = useState<CampaignObjective>("AWARENESS");
-  const [countries, setCountries] = useState<string[]>([]);
-  const [cities, setCities] = useState("");
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [pkg, setPkg] = useState<CampaignPackage>("BASIC");
-  const [budget, setBudget] = useState(25000);
-  // In the order the advertiser added them: the last ones stop fitting first.
-  const [platforms, setPlatforms] = useState<SocialNetwork[]>([]);
-  const [contentTypes, setContentTypes] = useState<
-    Partial<Record<SocialNetwork, ContentType>>
-  >({});
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [contentCase, setContentCase] = useState<ContentCase>("READY");
-  const [files, setFiles] = useState<CampaignFile[]>([]);
-  const [briefFiles, setBriefFiles] = useState<CampaignFile[]>([]);
-  // The file being sent, with its progress.
-  const [sending, setSending] = useState<
-    (UploadProgress & { name: string }) | null
-  >(null);
-  const uploading = sending !== null;
-  const cancelUpload = useRef<AbortController | null>(null);
-  const [assetUrls, setAssetUrls] = useState("");
-  const [keyMessage, setKeyMessage] = useState("");
-  const [callToAction, setCallToAction] = useState("");
-  const [caption, setCaption] = useState("");
-  const [sound, setSound] = useState("");
-  const [productDetails, setProductDetails] = useState("");
-  const [noAssetsChoice, setNoAssetsChoice] =
-    useState<NoAssetsChoice>("CREATOR_VIDEOS");
-  const [shipsProduct, setShipsProduct] = useState(false);
-  const [productPickup, setProductPickup] = useState("");
-  const [faceRequired, setFaceRequired] = useState(false);
-  const [language, setLanguage] = useState("Français");
-  const [minDuration, setMinDuration] = useState("");
-  const [maxDuration, setMaxDuration] = useState("");
-  const [tone, setTone] = useState("");
-  const [mandatory, setMandatory] = useState("");
-  const [forbidden, setForbidden] = useState("");
-  const [examples, setExamples] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const params = useSearchParams();
+  const wanted = Number(params.get("etape"));
+  const step = wanted >= 1 && wanted <= 5 ? wanted : 1;
 
-  function fill(c: Awaited<ReturnType<typeof campaignsApi.get>>) {
-    setEditStatus(c.status);
-    setTitle(c.title);
-    setObjective(c.objective);
-    setCountries(c.countries);
-    setCities(c.cities.join(", "));
-    setStartsAt(day(c.startsAt));
-    setEndsAt(day(c.endsAt));
-    setPkg(c.package);
-    setBudget(c.budget);
-    setPlatforms(c.platforms.map((p) => p.network));
-    setContentTypes(
-      Object.fromEntries(c.platforms.map((p) => [p.network, p.contentType])),
-    );
-    setContentCase(c.contentCase);
-    setFiles(c.files.filter((f) => f.purpose === "ASSET"));
-    setBriefFiles(c.files.filter((f) => f.purpose === "BRIEF"));
-    setAssetUrls(c.assetUrls.join("\n"));
-    if (c.noAssetsChoice) setNoAssetsChoice(c.noAssetsChoice);
-    setKeyMessage(c.keyMessage ?? "");
-    setCallToAction(c.callToAction ?? "");
-    setCaption(c.caption ?? "");
-    setSound(c.sound ?? "");
-    setProductDetails(c.productDetails ?? "");
-    setShipsProduct(c.shipsProduct);
-    setProductPickup(c.productPickup ?? "");
-    setFaceRequired(c.faceRequired);
-    setLanguage(c.language);
-    setMinDuration(c.minDurationSec ? String(c.minDurationSec) : "");
-    setMaxDuration(c.maxDurationSec ? String(c.maxDurationSec) : "");
-    setTone(c.tone ?? "");
-    setMandatory(c.mandatoryElements.join("\n"));
-    setForbidden(c.forbiddenElements.join("\n"));
-    setExamples(c.examples.join("\n"));
-  }
-
-  useEffect(() => {
-    if (!hasSession()) {
-      router.replace(loginHere());
-      return;
-    }
-    api
-      .me()
-      .then(async (u) => {
-        if (editId) {
-          fill(await campaignsApi.get(editId));
-        } else {
-          setCountries([u.country]);
-        }
-        setUser(u);
-      })
-      .catch((e) =>
-        editId ? setError((e as Error).message) : router.replace(loginHere()),
-      );
-  }, [router, editId]);
-
-  async function addFiles(
-    e: ChangeEvent<HTMLInputElement>,
-    purpose: CampaignFile["purpose"],
-  ) {
-    const picked = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (!picked.length) return;
-    const cancel = new AbortController();
-    cancelUpload.current = cancel;
-    setError(null);
-    try {
-      for (const file of picked) {
-        const saved = await sendCampaignFile(
-          file,
-          purpose,
-          (p) => setSending({ ...p, name: file.name }),
-          cancel.signal,
-        );
-        (purpose === "BRIEF" ? setBriefFiles : setFiles)((list) => [
-          ...list,
-          saved,
-        ]);
-      }
-    } catch (err) {
-      if (!(err instanceof UploadCancelled)) setError((err as Error).message);
-    } finally {
-      cancelUpload.current = null;
-      setSending(null);
-    }
-  }
-
-  // Live greying: ask the API what fits the package and budget.
-  useEffect(() => {
-    if (!user) return;
-    const timer = setTimeout(() => {
-      campaignsApi
-        .quote(pkg, budget || 0, platforms)
-        .then(setQuote)
-        .catch((e) => setError((e as Error).message));
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [user, pkg, budget, platforms]);
-
-  if (!user) return <LoadingCard />;
-
-  const advertiser = user.profiles.find((p) => p.type === "ADVERTISER");
-  if (!advertiser) {
-    return (
-      <div className="card">
-        <h1>Nouvelle campagne</h1>
-        <p>Active d’abord le profil Annonceur depuis ton tableau de bord.</p>
-        <Link className="button" href="/dashboard">
-          Tableau de bord
-        </Link>
-      </div>
-    );
-  }
-  const basicOnly = advertiser.level < 2;
-
-  function toggle(network: SocialNetwork) {
-    setPlatforms((current) =>
-      current.includes(network)
-        ? current.filter((n) => n !== network)
-        : [...current, network],
-    );
-  }
-
-  function contentOptions(network: SocialNetwork) {
-    return (Object.keys(CONTENT_TYPE_LABELS) as ContentType[]).filter(
-      (type) => {
-        if (contentCase !== "READY" && NEEDS_READY.includes(type)) {
-          return false;
-        }
-        if (contentCase === "NONE" && NEEDS_MATERIAL.includes(type)) {
-          return false;
-        }
-        // WhatsApp statuses need ready-made content or the studio.
-        if (
-          network === "WHATSAPP_STATUS" &&
-          contentCase !== "READY" &&
-          (contentCase !== "NONE" || noAssetsChoice !== "STUDIO")
-        ) {
-          return false;
-        }
-        return true;
+  const { form, set, campaign, setCampaign, state, error, flush, isDirty } =
+    useDraft(
+      user,
+      {
+        id: params.get("id"),
+        copyOf: params.get("corriger"),
+        model: params.get("modele"),
+      },
+      (c) => {
+        const now = Number(new URLSearchParams(window.location.search).get("etape"));
+        writeStep(c.id, now || (c.corrects ? 1 : nextStep(c)));
+        refreshUnread();
       },
     );
-  }
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [wallet, setWallet] = useState<WalletSummary | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
 
-  function contentTypeFor(network: SocialNetwork) {
-    const options = contentOptions(network);
-    const chosen = contentTypes[network];
-    return chosen && options.includes(chosen) ? chosen : options[0];
-  }
+  const verified =
+    (user?.profiles.find((p) => p.type === "ADVERTISER")?.level ?? 1) >= 2;
 
-  const allocation = new Map(
-    quote?.allocation.map((a) => [a.network, a.budget]) ?? [],
-  );
-  const overLimit = quote?.overLimit ?? [];
+  useEffect(() => {
+    if (user) walletApi.summary().then(setWallet, () => {});
+  }, [user]);
 
-  function input(draft: boolean): CampaignInput {
-    const none = contentCase === "NONE";
-    const text = (v: string) => (v.trim() ? v.trim() : undefined);
-    return {
-      title,
-      objective,
-      countries,
-      cities: lines(cities),
-      startsAt: new Date(`${startsAt}T00:00:00`).toISOString(),
-      endsAt: new Date(`${endsAt}T23:59:59`).toISOString(),
-      package: pkg,
-      budget,
-      platforms: platforms.map((network) => ({
-        network,
-        contentType: contentTypeFor(network)!,
-      })),
-      draft,
-      contentCase,
-      ...(none
-        ? { noAssetsChoice }
-        : { fileIds: files.map((f) => f.id), assetUrls: lines(assetUrls) }),
-      briefFileIds: briefFiles.map((f) => f.id),
-      keyMessage,
-      callToAction: text(callToAction),
-      caption: text(caption),
-      sound: text(sound),
-      productDetails: text(productDetails),
-      shipsProduct,
-      ...(shipsProduct && productPickup ? { productPickup } : {}),
-      faceRequired,
-      language,
-      ...(minDuration ? { minDurationSec: Number(minDuration) } : {}),
-      ...(maxDuration ? { maxDurationSec: Number(maxDuration) } : {}),
-      ...(tone ? { tone } : {}),
-      mandatoryElements: lines(mandatory),
-      forbiddenElements: lines(forbidden),
-      examples: lines(examples),
+  const budget = form?.budget ?? 0;
+  const platforms = form ? JSON.stringify(platformsOf(form)) : "[]";
+  useEffect(() => {
+    if (!user) return;
+    let live = true;
+    const chosen = JSON.parse(platforms) as ReturnType<typeof platformsOf>;
+    const timer = setTimeout(() => {
+      campaignsApi
+        .quote(packageFor(verified ? 10 : 1), budget, chosen)
+        .then((q) => live && setQuote(q), () => {});
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
     };
+  }, [user, verified, budget, platforms]);
+
+  const setFiles = useCallback(
+    (
+      key: "files" | "briefFiles",
+      change: (files: Form["files"]) => Form["files"],
+    ) => set((f) => ({ [key]: change(f[key]) })),
+    [set],
+  );
+
+  function show(next: number) {
+    setProblem(null);
+    writeStep(null, next, true);
+    top.current?.scrollIntoView({ block: "start" });
   }
 
-  // draft: keep it to come back later; otherwise it goes on to the payment.
-  async function save(e: FormEvent, draft: boolean) {
-    e.preventDefault();
-    setError(null);
-    if (!platforms.length) {
-      setError("Choisis au moins une plateforme");
-      return;
-    }
-    if (overLimit.length) {
-      setError("Retire les plateformes en rouge ou augmente le budget");
-      return;
-    }
-    const missing = platforms.find((n) => !contentTypeFor(n));
-    if (missing) {
-      setError(
-        `${NETWORK_LABELS[missing]} demande un contenu prêt ou le studio`,
-      );
-      return;
-    }
-    if (contentCase !== "NONE" && !files.length && !lines(assetUrls).length) {
-      setError(
-        contentCase === "READY"
-          ? "Ajoute les fichiers à publier"
-          : "Ajoute la matière que tu fournis : logo, photos, rushes",
-      );
-      return;
-    }
-    setBusy(true);
-    try {
-      if (editId) {
-        await campaignsApi.update(editId, input(draft));
-        if (!draft && editStatus === "DRAFT") await campaignsApi.send(editId);
-      } else {
-        await campaignsApi.create(input(draft));
-      }
-      router.push("/campaigns");
-    } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
-    }
+  if (error) {
+    return (
+      <div className="page">
+        <PageHead title="Nouvelle campagne" />
+        <section className="panel">
+          <Empty icon="megaphone" title={error}>
+            <Link className="button secondary" href="/campaigns">
+              Voir mes campagnes
+            </Link>
+          </Empty>
+        </section>
+      </div>
+    );
   }
+  if (!user || !form) return <LoadingCard />;
+  if (campaign && !["DRAFT", "PENDING_PAYMENT"].includes(campaign.status) && !isToPay(campaign)) {
+    return (
+      <div className="page">
+        <PageHead title={campaign.title} />
+        <section className="panel">
+          <Empty icon="check" title="Cette campagne ne se modifie plus">
+            <Link className="button" href={`/campaigns/${campaign.id}`}>
+              Voir le rapport
+            </Link>
+          </Empty>
+        </section>
+      </div>
+    );
+  }
+
+  /** Goes on, or says what is missing in this step. */
+  function go() {
+    const missing = uploading
+      ? "Attends la fin de l’envoi du fichier"
+      : problemOf(step, form!);
+    if (missing) {
+      setProblem(missing);
+      return;
+    }
+    void flush().catch(() => {});
+    show(step + 1);
+  }
+
+  async function send() {
+    for (const s of [1, 2, 3, 4]) {
+      const missing = problemOf(s, form!);
+      if (missing) throw new Error(`Étape ${s} : ${missing.toLowerCase()}`);
+    }
+    // Paid as it was sent, unless something changed since.
+    if (campaign && campaign.status !== "DRAFT" && !isDirty()) return campaign;
+    const kept = await flush();
+    if (kept.status !== "DRAFT") return kept;
+    const sent = await campaignsApi.send(kept.id);
+    setCampaign(sent);
+    return sent;
+  }
+
+  const save =
+    state.is === "refused" ? `Pas encore enregistré : ${state.why}` : SAVE_TEXTS[state.is];
+  const reason = campaign?.corrects?.reason;
+  const props = { form, set, setFiles, onBusy: setUploading };
+  // Gone as soon as it is put right.
+  const shown = uploading || problemOf(step, form) ? problem : null;
+  const cost =
+    quote?.estimatedViews ? Math.round((budget * 1000) / quote.estimatedViews) : null;
 
   return (
-    <form className="card wide" onSubmit={(e) => save(e, false)}>
-      <h1>{editId ? "Modifier la campagne" : "Nouvelle campagne"}</h1>
-
-      <h2>La campagne</h2>
-      <label>
-        Nom de la campagne
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          minLength={3}
-          maxLength={80}
-          required
-        />
-      </label>
-      <label>
-        Objectif
-        <select
-          value={objective}
-          onChange={(e) => setObjective(e.target.value as CampaignObjective)}
-        >
-          {(Object.keys(OBJECTIVE_LABELS) as CampaignObjective[]).map((o) => (
-            <option key={o} value={o}>
-              {OBJECTIVE_LABELS[o]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="row">
-        <label>
-          Pays
-          <CountryMultiSelect
-            value={countries}
-            onChange={setCountries}
-            required
-          />
-        </label>
-        <label>
-          Villes (facultatif)
-          <input value={cities} onChange={(e) => setCities(e.target.value)} />
-        </label>
-      </div>
-      <div className="row">
-        <label>
-          Début
-          <input
-            type="date"
-            value={startsAt}
-            onChange={(e) => setStartsAt(e.target.value)}
-            required
-          />
-        </label>
-        <label>
-          Fin
-          <input
-            type="date"
-            value={endsAt}
-            min={startsAt || undefined}
-            onChange={(e) => setEndsAt(e.target.value)}
-            required
-          />
-        </label>
-      </div>
-
-      <h2>Package et budget</h2>
-      <div className="row">
-        <label>
-          Package
-          <select
-            value={pkg}
-            onChange={(e) => setPkg(e.target.value as CampaignPackage)}
-          >
-            {(Object.keys(PACKAGE_LABELS) as CampaignPackage[]).map((p) => (
-              <option key={p} value={p} disabled={basicOnly && p !== "BASIC"}>
-                {PACKAGE_LABELS[p]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Budget (FCFA)
-          <input
-            type="number"
-            min={1}
-            value={budget || ""}
-            onChange={(e) => setBudget(Number(e.target.value))}
-            required
-          />
-        </label>
-      </div>
-      {basicOnly && (
-        <p className="hint">
-          Au niveau 1, seul le package Basique est disponible, jusqu’à{" "}
-          {formatFcfa(100000)} par mois.
-        </p>
-      )}
-
-      <h2>Plateformes</h2>
-      <div className="chips">
-        {quote?.options.map((o) => {
-          const over = overLimit.includes(o.network);
-          return (
-            <button
-              type="button"
-              key={o.network}
-              className={`chip${o.selected ? " selected" : ""}${over ? " over" : ""}`}
-              disabled={!o.selected && o.unavailable !== null}
-              onClick={() => toggle(o.network)}
-              title={o.unavailable ? reasonText(o.unavailable) : undefined}
+    <div className="page wizard" ref={top}>
+      <PageHead
+        title={
+          <>
+            <span className="wide-only">
+              {reason ? "Corriger la campagne" : "Nouvelle campagne"}
+            </span>
+            <span className="phone-only">{STEPS[step - 1]}</span>
+          </>
+        }
+        hint={
+          <>
+            <span className="phone-only">Étape {step} sur 5 · </span>
+            <span
+              role="status"
+              className={state.is === "refused" || state.is === "waiting" ? "warn" : undefined}
             >
-              {o.selected ? "✓ " : ""}
-              {NETWORK_LABELS[o.network]}
-              <small>
-                {o.unavailable && (!o.selected || over)
-                  ? reasonText(o.unavailable)
-                  : `dès ${formatFcfa(o.minBudget)}`}
-              </small>
-            </button>
-          );
-        })}
-      </div>
-      {overLimit.length > 0 && (
-        <p className="error">
-          {overLimit.map((n) => NETWORK_LABELS[n]).join(", ")} ne rentre plus
-          dans le package ou le budget.
-        </p>
-      )}
-
-      <h2>Ton contenu</h2>
-      <div className="chips">
-        {(Object.keys(CONTENT_CASE_LABELS) as ContentCase[]).map((c) => (
-          <button
-            type="button"
-            key={c}
-            className={`chip${contentCase === c ? " selected" : ""}`}
-            onClick={() => setContentCase(c)}
-          >
-            {contentCase === c ? "✓ " : ""}
-            {CONTENT_CASE_LABELS[c].title}
-            <small>{CONTENT_CASE_LABELS[c].hint}</small>
-          </button>
-        ))}
-      </div>
-      {contentCase === "NONE" ? (
-        <label>
-          Qui crée les vidéos ?
-          <select
-            value={noAssetsChoice}
-            onChange={(e) =>
-              setNoAssetsChoice(e.target.value as NoAssetsChoice)
-            }
-          >
-            <option value="CREATOR_VIDEOS">Les créateurs</option>
-            <option value="STUDIO">Le studio Viewzo</option>
-          </select>
-        </label>
-      ) : (
-        <>
-          <label>
-            {contentCase === "READY"
-              ? "Fichiers à publier"
-              : "Ta matière : logo, photos, rushes"}
-            <input
-              type="file"
-              multiple
-              accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,audio/*,application/pdf"
-              disabled={uploading}
-              onChange={(e) => addFiles(e, "ASSET")}
-            />
-          </label>
-          <p className="hint">
-            Images et PDF jusqu’à 10 Mo, audio 20 Mo, vidéos 100 Mo. Plus
-            lourd : mets un lien ci-dessous.
-          </p>
-          <FileList
-            files={files}
-            onRemove={(id) => setFiles((l) => l.filter((f) => f.id !== id))}
-          />
-          <label>
-            Liens (facultatif, un par ligne)
-            <textarea
-              value={assetUrls}
-              onChange={(e) => setAssetUrls(e.target.value)}
-              placeholder="https://drive.google.com/…"
-            />
-          </label>
-        </>
-      )}
-      {sending && (
-        <UploadStatus
-          upload={sending}
-          onCancel={() => cancelUpload.current?.abort()}
-        />
-      )}
-
-      <h2>Le brief</h2>
-      <label>
-        Message clé
-        <textarea
-          value={keyMessage}
-          onChange={(e) => setKeyMessage(e.target.value)}
-          placeholder="Ce que les gens doivent retenir, en une phrase"
-          minLength={3}
-          maxLength={300}
-          required
-        />
-      </label>
-      <label>
-        Brief vocal ou vidéo (facultatif)
-        <input
-          type="file"
-          accept="audio/*,video/mp4,video/quicktime,video/webm"
-          disabled={uploading || briefFiles.length >= 2}
-          onChange={(e) => addFiles(e, "BRIEF")}
-        />
-      </label>
-      <FileList
-        files={briefFiles}
-        onRemove={(id) => setBriefFiles((l) => l.filter((f) => f.id !== id))}
-      />
-      <div className="row">
-        <label>
-          Appel à l’action (facultatif)
-          <input
-            value={callToAction}
-            onChange={(e) => setCallToAction(e.target.value)}
-            placeholder="Commande sur WhatsApp au…"
-            maxLength={120}
-          />
-        </label>
-        <label>
-          Son ou musique (facultatif)
-          <input
-            value={sound}
-            onChange={(e) => setSound(e.target.value)}
-            placeholder="Nom ou lien du son"
-            maxLength={200}
-          />
-        </label>
-      </div>
-      <label>
-        Légende à mettre sous la publication (facultatif)
-        <textarea
-          value={caption}
-          onChange={(e) => setCaption(e.target.value)}
-          maxLength={500}
-        />
-      </label>
-      <label>
-        Le produit (facultatif)
-        <textarea
-          value={productDetails}
-          onChange={(e) => setProductDetails(e.target.value)}
-          placeholder="Nom, prix, où l’acheter, ce qui le rend unique"
-          maxLength={500}
-        />
-      </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={shipsProduct}
-          onChange={(e) => setShipsProduct(e.target.checked)}
-        />
-        J’envoie un produit aux créateurs
-      </label>
-      {shipsProduct && (
-        <label>
-          Où récupérer le produit
-          <input
-            value={productPickup}
-            onChange={(e) => setProductPickup(e.target.value)}
-            maxLength={300}
-          />
-        </label>
-      )}
-
-      {platforms.length > 0 && (
-        <>
-          <h2>Contenu par plateforme</h2>
-          {platforms.map((network) => (
-            <label key={network}>
-              {NETWORK_LABELS[network]}
-              {allocation.has(network) &&
-                ` (${formatFcfa(allocation.get(network)!)})`}
-              <select
-                value={contentTypeFor(network) ?? ""}
-                onChange={(e) =>
-                  setContentTypes((c) => ({
-                    ...c,
-                    [network]: e.target.value as ContentType,
-                  }))
-                }
-              >
-                {contentOptions(network).map((type) => (
-                  <option key={type} value={type}>
-                    {CONTENT_TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </>
-      )}
-
-      <h2>Consignes</h2>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={faceRequired}
-          onChange={(e) => setFaceRequired(e.target.checked)}
-        />
-        Le créateur doit montrer son visage
-      </label>
-      <div className="row">
-        <label>
-          Langue
-          <input
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            minLength={2}
-            maxLength={40}
-            required
-          />
-        </label>
-        <label>
-          Ton (facultatif)
-          <input
-            value={tone}
-            onChange={(e) => setTone(e.target.value)}
-            maxLength={100}
-          />
-        </label>
-      </div>
-      <div className="row">
-        <label>
-          Durée min. (secondes)
-          <input
-            type="number"
-            min={1}
-            max={3600}
-            value={minDuration}
-            onChange={(e) => setMinDuration(e.target.value)}
-          />
-        </label>
-        <label>
-          Durée max. (secondes)
-          <input
-            type="number"
-            min={1}
-            max={3600}
-            value={maxDuration}
-            onChange={(e) => setMaxDuration(e.target.value)}
-          />
-        </label>
-      </div>
-      <label>
-        Éléments obligatoires (un par ligne)
-        <textarea
-          value={mandatory}
-          onChange={(e) => setMandatory(e.target.value)}
-        />
-      </label>
-      <label>
-        Éléments interdits (un par ligne)
-        <textarea
-          value={forbidden}
-          onChange={(e) => setForbidden(e.target.value)}
-        />
-      </label>
-      <label>
-        Exemples de vidéos (liens, un par ligne)
-        <textarea
-          value={examples}
-          onChange={(e) => setExamples(e.target.value)}
-        />
-      </label>
-
-      <div className="summary">
-        <strong>Récapitulatif</strong>
-        <p>Budget : {formatFcfa(budget || 0)}</p>
-        <p>
-          Minimum pour ces plateformes : {formatFcfa(quote?.minBudget ?? 0)}
-        </p>
-        {quote && quote.estimatedViews > 0 && (
-          <p>
-            Environ {count(quote.estimatedViews)} vues
-            (éléments fournis, moins avec une création)
-          </p>
-        )}
-        <p className="hint">
-          Une fois payée, la campagne est vérifiée par l’équipe Viewzo avant
-          d’être visible par les créateurs.
-        </p>
-      </div>
-
-      {error && <p className="error">{error}</p>}
-      <button disabled={busy || uploading}>
-        {editStatus === "PENDING_PAYMENT"
-          ? "Enregistrer"
-          : "Continuer vers le paiement"}
-      </button>
-      {editStatus !== "PENDING_PAYMENT" && (
+              {save}
+            </span>
+          </>
+        }
+      >
         <button
           type="button"
-          className="secondary"
-          disabled={busy || uploading}
-          onClick={(e) => save(e, true)}
+          className="secondary small"
+          onClick={async () => {
+            if (isDirty()) await flush().catch(() => {});
+            router.push("/campaigns");
+          }}
         >
-          Enregistrer en brouillon
+          Quitter
         </button>
-      )}
-      <Link className="button secondary" href="/campaigns">
-        Annuler
-      </Link>
-    </form>
-  );
-}
+      </PageHead>
 
-function UploadStatus({
-  upload,
-  onCancel,
-}: {
-  upload: UploadProgress & { name: string };
-  onCancel: () => void;
-}) {
-  return (
-    <div className="summary" role="status">
-      <div className="upload-head">
-        <strong>{upload.name}</strong>
-        <span>{upload.percent} %</span>
-      </div>
-      <div className="bar">
-        <span style={{ width: `${upload.percent}%` }} />
-      </div>
-      <div className="upload-head">
-        <small>
-          {upload.waiting
-            ? "Connexion coupée : l’envoi reprend tout seul dès qu’elle revient."
-            : "Envoi en cours. Garde cette page ouverte."}
-        </small>
-        <button type="button" className="link" onClick={onCancel}>
-          Annuler
-        </button>
+      <ol className="steps-bar">
+        {STEPS.map((name, i) => {
+          const n = i + 1;
+          return (
+            <li
+              key={name}
+              className={n < step ? "done" : n === step ? "now" : undefined}
+              aria-current={n === step ? "step" : undefined}
+            >
+              {n < step ? (
+                <button type="button" className="link" onClick={() => show(n)}>
+                  {n}. {name}
+                </button>
+              ) : (
+                <span>
+                  {n}. {name}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+
+      {reason && (
+        <p className="note refused">
+          <strong>Refusée par l’équipe :</strong> {stop(reason)} Corrige ce
+          point, puis renvoie-la.
+        </p>
+      )}
+
+      <div className="split">
+        <section className="panel stack">
+          {step === 1 && <GoalStep {...props} />}
+          {step === 2 && <ContentStep {...props} />}
+          {step === 3 && (
+            <NetworksStep {...props} quote={quote} verified={verified} />
+          )}
+          {step === 4 && <BriefStep {...props} />}
+          {step === 5 && (
+            <PayStep
+              form={form}
+              wallet={wallet}
+              goTo={show}
+              send={send}
+              onPaid={(c) => {
+                // Going back here must not offer to pay again.
+                setCampaign({
+                  ...c,
+                  status: "PENDING_REVIEW",
+                  fundedAt: new Date().toISOString(),
+                });
+                refreshUnread();
+                router.push(`/campaigns/${c.id}`);
+              }}
+            />
+          )}
+          {shown && (
+            <p className="error" role="alert">
+              {shown}
+            </p>
+          )}
+          <div className="wizard-foot">
+            {step > 1 ? (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => show(step - 1)}
+              >
+                Retour
+              </button>
+            ) : (
+              <span />
+            )}
+            {step < 5 && (
+              <button type="button" onClick={go}>
+                <span>
+                  Continuer
+                  <span className="wide-only"> : {STEPS[step].toLowerCase()}</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </section>
+
+        {step === 1 && (
+          <section className="panel tint">
+            <h2>Combien de temps ?</h2>
+            <p>
+              Laisse au moins deux semaines : l’équipe valide la campagne, puis
+              les créateurs préparent et publient.
+            </p>
+          </section>
+        )}
+        {(step === 2 || step === 4) && <Preview form={form} quote={quote} />}
+        {step === 3 && (
+          <Estimate title="Ton estimation" quote={quote}>
+            {cost && <p>soit {formatFcfa(cost)} pour 1 000 vues</p>}
+            <dl>
+              <div>
+                <dt>Budget</dt>
+                <dd>{formatFcfa(budget)}</dd>
+              </div>
+              <div>
+                <dt>Ton solde</dt>
+                <dd>{wallet ? formatFcfa(wallet.available) : "…"}</dd>
+              </div>
+            </dl>
+            <p className="kept">
+              <Icon name="lock" size={18} />
+              L’argent reste en séquestre. Il ne part que pour des vues
+              vérifiées, le reste te revient.
+            </p>
+          </Estimate>
+        )}
+        {step === 5 && (
+          <Estimate title="Tu devrais obtenir" quote={quote}>
+            <h3>Et après ?</h3>
+            <ol>
+              <li>L’argent est placé en séquestre</li>
+              <li>L’équipe vérifie la campagne</li>
+              <li>Les créateurs publient, tu suis les vues</li>
+              <li>Le budget non utilisé te revient</li>
+            </ol>
+          </Estimate>
+        )}
       </div>
     </div>
-  );
-}
-
-function FileList({
-  files,
-  onRemove,
-}: {
-  files: CampaignFile[];
-  onRemove: (id: string) => void;
-}) {
-  if (!files.length) return null;
-  return (
-    <ul className="files">
-      {files.map((f) => (
-        <li key={f.id}>
-          <a href={f.url} target="_blank" rel="noreferrer">
-            {f.name}
-          </a>{" "}
-          <small>
-            {KIND_LABELS[f.kind]} · {sizeText(f.sizeBytes)}
-          </small>{" "}
-          <button
-            type="button"
-            className="link"
-            onClick={() => onRemove(f.id)}
-          >
-            Retirer
-          </button>
-        </li>
-      ))}
-    </ul>
   );
 }

@@ -67,6 +67,28 @@ describe("campaign report", () => {
     });
     expect(hidden.status).toBe(404);
   });
+
+  it("never shows a creator's WhatsApp number", async () => {
+    const { owner, campaign, creator, post } = await campaignWithPost();
+    await db().campaignTask.update({ where: { id: campaign.tasks[0].id }, data: { network: "WHATSAPP_STATUS" } });
+    await db().socialAccount.create({
+      data: {
+        userId: creator.user.id,
+        network: "WHATSAPP_STATUS",
+        handle: "+22890123456",
+        handleKey: "+22890123456",
+        verificationCode: "VZ-ABCDEF",
+        status: "ELIGIBLE",
+      },
+    });
+    await db().taskAssignment.update({ where: { id: post.id }, data: { reviewStatus: "VALIDATED", validViews: 2000, earned: 900 } });
+    const res = await SELF.fetch(`https://api.test/me/campaigns/${campaign.id}/report`, {
+      headers: { authorization: `Bearer ${await tokenFor(owner.email)}` },
+    });
+    const text = await res.text();
+    expect(JSON.parse(text).gallery).toMatchObject([{ network: "WHATSAPP_STATUS", handle: null }]);
+    expect(text).not.toContain("90123456");
+  });
 });
 
 describe("post jobs", () => {

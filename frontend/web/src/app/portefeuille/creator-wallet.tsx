@@ -144,7 +144,10 @@ export function CreatorWallet() {
 
           <History
             lines={lines}
-            names={{ in: "Gains", out: "Retraits" }}
+            filters={[
+              { label: "Gains", keep: (t) => t.amount > 0 },
+              { label: "Retraits", keep: (t) => t.amount < 0 },
+            ]}
             empty="Tes gains arrivent ici dès que l’équipe valide une publication."
           />
         </div>

@@ -1,8 +1,9 @@
 import { PaymentView, TransactionType, WalletTransaction } from "./api";
+import { downloadCsv } from "./csv";
 import { count, day } from "./format";
 
 const OTHER_TITLES: Record<TransactionType, string> = {
-  DEPOSIT: "Recharge",
+  DEPOSIT: "Recharge Mobile Money",
   ESCROW: "Budget mis de côté",
   EARNING: "Gain",
   COMMISSION: "Commission",
@@ -10,17 +11,28 @@ const OTHER_TITLES: Record<TransactionType, string> = {
   REFUND: "Remboursement",
 };
 
+/** « Soldes de janvier » out of the note of a live's escrow. */
+const liveTitle = (t: WalletTransaction) => t.note?.match(/« (.+) »/)?.[1];
+
 /** What a line of the history is about: the campaign's name when there is one. */
 export function lineTitle(t: WalletTransaction) {
   if (t.type === "EARNING") return t.campaign?.title ?? t.note ?? "Gain";
   if (t.type === "REFUND" && t.campaign) return `Remboursement · ${t.campaign.title}`;
-  if (t.type === "ESCROW" && t.campaign) return t.campaign.title;
+  if (t.type === "ESCROW") return t.campaign?.title ?? liveTitle(t) ?? OTHER_TITLES.ESCROW;
   return OTHER_TITLES[t.type];
 }
 
 /** "21 déc. · 14 200 vues · disponible le 1er janv." */
 export function lineDetail(t: WalletTransaction) {
   return [
+    t.type === "ESCROW"
+      ? t.note?.startsWith("Budget ajouté")
+        ? "Budget ajouté"
+        : t.campaign
+          ? "Campagne"
+          : "Live"
+      : null,
+    t.type === "DEPOSIT" && t.campaign ? `pour ${t.campaign.title}` : null,
     day(t.createdAt),
     t.type === "EARNING" && t.views ? `${count(t.views)} vues` : null,
     t.amount < 0 && t.type === "EARNING" ? "gain repris" : null,
@@ -33,6 +45,19 @@ export function lineDetail(t: WalletTransaction) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** The receipt of a line, for those that have one. */
+export function receiptLink(t: WalletTransaction) {
+  if (t.status !== "COMPLETED") return null;
+  if (t.payment) {
+    return t.payment.status === "SUCCEEDED"
+      ? `/portefeuille/recu?ref=${t.payment.reference}`
+      : null;
+  }
+  return t.type === "ESCROW" || t.type === "REFUND"
+    ? `/portefeuille/recu?ligne=${t.id}`
+    : null;
 }
 
 /** Where a withdrawal stands: asked, checked, sent. */
@@ -53,15 +78,9 @@ export function payoutSteps(p: PaymentView) {
   ];
 }
 
-const cell = (v: string | number) => {
-  // A leading =, +, - or @ would run as a formula in a spreadsheet.
-  const text = typeof v === "number" ? String(v) : v.replace(/^[=+\-@]/, "'$&");
-  return `"${text.replaceAll('"', '""')}"`;
-};
-
 /** Saves the lines as a file a spreadsheet opens. */
 export function exportLines(lines: WalletTransaction[]) {
-  const rows = [
+  downloadCsv(`viewzo-${new Date().toISOString().slice(0, 10)}`, [
     ["Date", "Opération", "Détail", "Montant (FCFA)", "Référence"],
     ...lines.map((t) => [
       t.createdAt.slice(0, 10),
@@ -70,13 +89,5 @@ export function exportLines(lines: WalletTransaction[]) {
       t.amount,
       t.payment?.reference ?? t.campaign?.code ?? "",
     ]),
-  ];
-  // The mark in front tells Excel that the text is UTF-8.
-  const text = "\ufeff" + rows.map((r) => r.map(cell).join(";")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `viewzo-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  ]);
 }

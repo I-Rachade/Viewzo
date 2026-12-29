@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { randomInt, randomUUID } from "node:crypto";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
-import { attachStatements, filesForCampaigns, type FileView } from "./campaign-files";
+import { attachStatements, copyFileStatements, filesForCampaigns, type FileView } from "./campaign-files";
 import { ONLINE_CHECK_AFTER } from "./captures";
 import { dbDate, insertStatement, prismaFor, sqlValue, type Db } from "./db";
 import { MIN_PAID_VIEWS } from "./earnings";
@@ -90,7 +90,8 @@ const CAMPAIGN_STATUSES: CampaignStatus[] = [
 
 // Level 1 advertisers: Basique only, at most this much per calendar month.
 const UNVERIFIED_MONTHLY_BUDGET = 100_000;
-const MONTHLY_CAP_MESSAGE = "Budget maximum de 100 000 FCFA par mois avant vérification";
+const DAY_MS = 24 * 3600 * 1000;
+export const MONTHLY_CAP_MESSAGE = "Budget maximum de 100 000 FCFA par mois avant vérification";
 // The advertiser may still change or delete a campaign until it is paid.
 const EDITABLE: CampaignStatus[] = ["DRAFT", "PENDING_PAYMENT"];
 const EDITABLE_SQL = `"fundedAt" IS NULL AND "status" IN ('DRAFT','PENDING_PAYMENT')`;
@@ -117,7 +118,7 @@ const monthStart = () => {
  * SQL condition: the advertiser's campaigns this month (sent ones, not the
  * one being changed) plus this budget stay within the cap.
  */
-function underMonthlyCap(advertiserId: string, budget: number, except: string) {
+export function underMonthlyCap(advertiserId: string, budget: number, except: string) {
   return {
     sql: `(SELECT COALESCE(SUM("budget"), 0) FROM "Campaign" WHERE "advertiserId" = ? AND "createdAt" >= ?
              AND "status" NOT IN ('REJECTED','DRAFT') AND "id" <> ?) + ? <= ${UNVERIFIED_MONTHLY_BUDGET}`,
@@ -125,7 +126,7 @@ function underMonthlyCap(advertiserId: string, budget: number, except: string) {
   };
 }
 
-async function monthlyBudgetLeft(db: Db, advertiserId: string, budget: number, except?: string) {
+export async function monthlyBudgetLeft(db: Db, advertiserId: string, budget: number, except?: string) {
   const spent = await db.campaign.aggregate({
     where: {
       advertiserId,
@@ -236,9 +237,22 @@ const CAMPAIGN_SPEC: Spec = {
   examples: { optional: true, rules: [isArray, arrayMaxSize(10), each(isUrl)] },
 };
 
+// A draft is saved while it is being written: what is missing is only asked
+// for when it is sent.
+const DRAFT_SPEC: Spec = {
+  ...CAMPAIGN_SPEC,
+  title: { rules: [isString, maxLength(80)] },
+  platforms: { rules: [isArray, arrayMaxSize(NETWORKS.length)] },
+  keyMessage: { rules: [isString, maxLength(300)] },
+  // A link half typed must not stop the rest from being saved.
+  assetUrls: textList(20, 500),
+  examples: textList(10, 500),
+};
+
 /** The campaign form, with the nested platforms checked one by one (ValidateNested). */
 function checkCampaign(input: unknown): CampaignDto {
-  const messages = problems(input, CAMPAIGN_SPEC);
+  const draft = (input as { draft?: unknown } | null)?.draft === true;
+  const messages = problems(input, draft ? DRAFT_SPEC : CAMPAIGN_SPEC);
   const platforms = (input as { platforms?: unknown } | null)?.platforms;
   if (Array.isArray(platforms)) {
     platforms.forEach((item, i) => {
@@ -284,6 +298,45 @@ function assertContent(dto: CampaignDto) {
   }
 }
 
+/** The form of a saved draft, as if it had just been sent. */
+function savedForm(c: CampaignWithTasks, files: FileView[]): CampaignDto {
+  const l = lists(c);
+  const ids = (purpose: string) => files.filter((f) => f.purpose === purpose).map((f) => f.id);
+  const none = c.contentCase === "NONE";
+  return {
+    title: c.title,
+    objective: c.objective,
+    countries: l.countries,
+    cities: l.cities,
+    startsAt: c.startsAt.toISOString(),
+    endsAt: c.endsAt.toISOString(),
+    package: c.package,
+    budget: c.budget,
+    platforms: c.tasks.map((t) => ({ network: t.network, contentType: t.contentType, budget: t.budget })),
+    contentCase: c.contentCase,
+    ...(none ? { noAssetsChoice: c.noAssetsChoice ?? undefined } : { fileIds: ids("ASSET"), assetUrls: l.assetUrls }),
+    keyMessage: c.keyMessage ?? "",
+    language: c.language,
+    examples: l.examples,
+    minDurationSec: c.minDurationSec ?? undefined,
+    maxDurationSec: c.maxDurationSec ?? undefined,
+  };
+}
+
+/** What the draft still lacks, said the way the form asks for it. */
+function assertComplete(dto: CampaignDto) {
+  if (dto.title.trim().length < 3) fail(400, "Donne un nom à ta campagne");
+  if (!dto.countries.length) fail(400, "Choisis au moins un pays");
+  if (!dto.platforms.length) fail(400, "Choisis au moins un réseau");
+  if (dto.keyMessage.trim().length < 3) fail(400, "Écris le message de ta campagne");
+  if (problems({ assetUrls: dto.assetUrls ?? [] }, { assetUrls: CAMPAIGN_SPEC.assetUrls }).length) {
+    fail(400, "Un lien vers tes fichiers n’est pas une adresse valable");
+  }
+  if (problems({ examples: dto.examples ?? [] }, { examples: CAMPAIGN_SPEC.examples }).length) {
+    fail(400, "Un lien d’exemple n’est pas une adresse valable");
+  }
+}
+
 function allocate(dto: CampaignDto) {
   const custom = dto.platforms.map((p) => p.budget);
   if (custom.every((b) => b === undefined)) {
@@ -301,8 +354,32 @@ function allocate(dto: CampaignDto) {
   return custom as number[];
 }
 
+/** A draft's split: the chosen one if it adds up, else the automatic one. */
+function draftAllocation(dto: CampaignDto) {
+  if (!dto.platforms.length) return [];
+  const chosen = dto.platforms.flatMap((p) => p.budget ?? []);
+  if (chosen.length === dto.platforms.length && chosen.reduce((a, b) => a + b, 0) === dto.budget) return chosen;
+  return proposeAllocation(
+    dto.budget,
+    dto.platforms.map((p) => p.network),
+  ).map((a) => a.budget);
+}
+
 /** Checks the form and returns the campaign's fields and tasks. */
 async function validated(db: Db, level: number, dto: CampaignDto) {
+  const draft = dto.draft === true;
+  const allocation = draft ? draftAllocation(dto) : await checked(db, level, dto);
+  if (draft) {
+    if (new Set(dto.platforms.map((p) => p.network)).size !== dto.platforms.length) {
+      fail(400, "Chaque plateforme une seule fois");
+    }
+    await assertCountriesAllowed(db, dto.countries);
+  }
+  return columnsOf(dto, allocation);
+}
+
+/** The rules a campaign must meet to be sent, and its budget per network. */
+async function checked(db: Db, level: number, dto: CampaignDto) {
   const startsAt = new Date(dto.startsAt);
   const endsAt = new Date(dto.endsAt);
   if (endsAt <= startsAt) fail(400, "La fin doit être après le début");
@@ -316,7 +393,12 @@ async function validated(db: Db, level: number, dto: CampaignDto) {
   const { overLimit } = platformOptions(dto.package, dto.budget, networks);
   if (overLimit.length) fail(400, `Budget ou package insuffisant pour : ${overLimit.join(", ")}`);
   assertContent(dto);
-  const allocation = allocate(dto);
+  return allocate(dto);
+}
+
+function columnsOf(dto: CampaignDto, allocation: number[]) {
+  const startsAt = new Date(dto.startsAt);
+  const endsAt = new Date(dto.endsAt);
   const none = dto.contentCase === "NONE";
   const txt = (v?: string) => v?.trim() || null;
   return {
@@ -409,7 +491,17 @@ function brief(c: Campaign, files: FileView[]) {
   };
 }
 
-function toAdvertiserView(c: CampaignWithTasks, counts?: Map<string, number>, files: FileView[] = []) {
+interface Extras {
+  counts?: Map<string, number>;
+  // Views paid so far.
+  views?: number;
+  // The refused campaign this one corrects, and why it was refused.
+  corrects?: { id: string; reason: string | null } | null;
+  // The campaign made from this one.
+  copyId?: string | null;
+}
+
+function toAdvertiserView(c: CampaignWithTasks, files: FileView[] = [], { counts, views, corrects, copyId }: Extras = {}) {
   const l = lists(c);
   return {
     id: c.id,
@@ -429,6 +521,9 @@ function toAdvertiserView(c: CampaignWithTasks, counts?: Map<string, number>, fi
     spent: c.spent,
     completedAt: c.completedAt,
     refunded: c.refunded,
+    verifiedViews: views ?? 0,
+    corrects: corrects ?? null,
+    copyId: copyId ?? null,
     ...brief(c, files),
     shipsProduct: c.shipsProduct,
     productPickup: c.productPickup,
@@ -529,8 +624,42 @@ async function getOwn(env: Env, advertiserId: string, id: string) {
     include: { tasks: { orderBy: { position: "asc" } } },
   });
   if (!campaign || campaign.advertiserId !== advertiserId) fail(404, "Not Found");
-  const [counts, files] = await Promise.all([assignmentCounts(db, [id]), filesForCampaigns(env, db, [id])]);
-  return toAdvertiserView(campaign, counts.get(id), files.get(id));
+  const [files, extras] = await Promise.all([filesForCampaigns(env, db, [id]), extrasFor(db, [campaign])]);
+  return toAdvertiserView(campaign, files.get(id), extras(campaign));
+}
+
+/** Creators, verified views and links to other campaigns, for these ones. */
+async function extrasFor(db: Db, rows: Campaign[]) {
+  const ids = rows.map((r) => r.id);
+  const sources = rows.flatMap((r) => r.copiedFromId ?? []);
+  const [counts, posts, refused, copies] = await Promise.all([
+    assignmentCounts(db, ids),
+    db.taskAssignment.findMany({
+      where: { task: { campaignId: { in: ids } }, validViews: { gte: MIN_PAID_VIEWS } },
+      select: { validViews: true, task: { select: { campaignId: true } } },
+    }),
+    sources.length
+      ? db.campaign.findMany({
+          where: { id: { in: sources }, status: "REJECTED" },
+          select: { id: true, statusReason: true },
+        })
+      : [],
+    db.campaign.findMany({
+      where: { copiedFromId: { in: ids } },
+      select: { id: true, copiedFromId: true },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
+  const views = new Map<string, number>();
+  for (const p of posts) views.set(p.task.campaignId, (views.get(p.task.campaignId) ?? 0) + p.validViews);
+  const reasons = new Map(refused.map((r) => [r.id, { id: r.id, reason: r.statusReason }]));
+  const copyOf = new Map(copies.map((r) => [r.copiedFromId, r.id]));
+  return (c: Campaign): Extras => ({
+    counts: counts.get(c.id),
+    views: views.get(c.id),
+    corrects: reasons.get(c.copiedFromId ?? ""),
+    copyId: copyOf.get(c.id),
+  });
 }
 
 // ---- Creators ---------------------------------------------------------------
@@ -647,20 +776,34 @@ campaigns.get("/campaigns/quote", requireAuth, (c) => {
     ...q,
     budget: q.budget === undefined ? undefined : Number(q.budget),
     platforms: q.platforms === undefined ? undefined : q.platforms.split(",").filter(Boolean),
+    contentTypes: q.contentTypes === undefined ? undefined : q.contentTypes.split(",").filter(Boolean),
   };
-  const dto = check<{ package: CampaignPackage; budget: number; platforms?: SocialNetwork[] }>(query, {
+  const dto = check<{
+    package: CampaignPackage;
+    budget: number;
+    platforms?: SocialNetwork[];
+    contentTypes?: ContentType[];
+  }>(query, {
     package: { rules: [isEnum(PACKAGES)] },
     budget: { rules: [isInt, min(0)] },
     platforms: { optional: true, rules: [isArray, each(isEnum(NETWORKS))] },
+    // What creators do on each platform, in the same order.
+    contentTypes: { optional: true, rules: [isArray, each(isEnum(CONTENT_TYPE_LIST))] },
   });
   const platforms = dto.platforms ?? [];
   const result = platformOptions(dto.package, dto.budget, platforms);
   const usable = platforms.filter((n) => !result.overLimit.includes(n));
   const open = usable.length && dto.budget >= result.minBudget;
+  const kind = (n: SocialNetwork) => dto.contentTypes?.[platforms.indexOf(n)] ?? "PROVIDED_ASSETS";
+  const allocation = (open ? proposeAllocation(dto.budget, usable) : []).map((a) => ({
+    ...a,
+    estimatedViews: estimatedViews(a.budget, kind(a.network)),
+    creatorRatePer1000: creatorRatePer1000(kind(a.network)),
+  }));
   return c.json({
     ...result,
-    allocation: open ? proposeAllocation(dto.budget, usable) : [],
-    estimatedViews: open ? estimatedViews(dto.budget, "PROVIDED_ASSETS") : 0,
+    allocation,
+    estimatedViews: allocation.reduce((sum, a) => sum + a.estimatedViews, 0),
   });
 });
 
@@ -733,11 +876,12 @@ campaigns.put("/campaigns/:id", requireAuth, async (c) => {
   // The update is a compare-and-set on "still editable" (and the monthly cap
   // when the campaign was sent); the rest only follows if it went through,
   // recognised by the updatedAt it wrote.
+  // Saved as a draft again: it no longer waits for the payment.
   const cap =
-    profile.level < 2 && current.status !== "DRAFT"
+    profile.level < 2 && current.status !== "DRAFT" && !dto.draft
       ? underMonthlyCap(advertiserId, dto.budget, id)
       : { sql: "1 = 1", params: [] as unknown[] };
-  const setCols = { ...fields, updatedAt: now };
+  const setCols = { ...fields, ...(dto.draft ? { status: "DRAFT" } : {}), updatedAt: now };
   const cols = Object.keys(setCols);
   const [updated] = await env.DB.batch([
     env.DB.prepare(
@@ -774,18 +918,84 @@ campaigns.post("/campaigns/:id/send", requireAuth, async (c) => {
   const campaign = await explainNotEditable(db, advertiserId, id, 2);
   if (campaign.status !== "DRAFT") fail(409, "Campagne déjà envoyée");
   if (campaign.endsAt <= new Date()) fail(400, "La date de fin est passée");
+  // Saved piece by piece: everything is checked now.
+  const tasks = await db.campaignTask.findMany({ where: { campaignId: id }, orderBy: { position: "asc" } });
+  const form = savedForm({ ...campaign, tasks }, (await filesForCampaigns(env, db, [id])).get(id) ?? []);
+  assertComplete(form);
+  await checked(db, profile.level, form);
   const cap = profile.level < 2 ? underMonthlyCap(advertiserId, campaign.budget, id) : { sql: "1 = 1", params: [] };
   const r = await env.DB.prepare(
     `UPDATE "Campaign" SET "status" = 'PENDING_PAYMENT', "updatedAt" = ?
-     WHERE "id" = ? AND "status" = 'DRAFT' AND "fundedAt" IS NULL AND ${cap.sql}`,
+     WHERE "id" = ? AND "status" = 'DRAFT' AND "fundedAt" IS NULL AND "updatedAt" = ? AND ${cap.sql}`,
   )
-    .bind(dbDate(new Date()), id, ...cap.params)
+    .bind(dbDate(new Date()), id, dbDate(campaign.updatedAt), ...cap.params)
     .run();
   if (r.meta.changes !== 1) {
     const now = await explainNotEditable(db, advertiserId, id, profile.level);
     if (now.status !== "DRAFT") fail(409, "Campagne déjà envoyée");
+    fail(409, "La campagne vient de changer : réessaie");
   }
   return c.json(await getOwn(env, advertiserId, id));
+});
+
+/**
+ * Makes a refused or finished campaign again, as a draft with the same brief
+ * and files. Asked twice, the draft already made is given back.
+ */
+campaigns.post("/campaigns/:id/copy", requireAuth, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const env = c.env;
+  const db = prismaFor(env);
+  const advertiserId = c.var.userId;
+  await advertiserProfile(db, advertiserId);
+  const source = await db.campaign.findUnique({ where: { id }, include: { tasks: { orderBy: { position: "asc" } } } });
+  if (!source || source.advertiserId !== advertiserId) fail(404, "Not Found");
+  if (source.status !== "REJECTED" && source.status !== "COMPLETED") {
+    fail(409, "Seule une campagne refusée ou terminée peut être refaite");
+  }
+  const started = await db.campaign.findFirst({
+    where: { copiedFromId: id, status: { in: ["DRAFT", "PENDING_PAYMENT"] } },
+    select: { id: true },
+  });
+  if (started) return c.json(await getOwn(env, advertiserId, started.id));
+
+  const now = new Date();
+  // As long as the first one, from tomorrow on if its dates are over.
+  const length = Math.max(DAY_MS, source.endsAt.getTime() - source.startsAt.getTime());
+  const keepDates = source.startsAt > now;
+  const startsAt = keepDates ? source.startsAt : new Date(now.getTime() + DAY_MS);
+  const copyId = randomUUID();
+  const { tasks, ...fields } = source;
+  const files = await copyFileStatements(env, db, id, copyId);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await env.DB.batch([
+        insertStatement(env, "Campaign", {
+          ...fields,
+          id: copyId,
+          code: `VZ${randomInt(1000, 1_000_000)}`,
+          startsAt,
+          endsAt: new Date(startsAt.getTime() + length),
+          status: "DRAFT",
+          statusReason: null,
+          fundedAt: null,
+          completedAt: null,
+          spent: 0,
+          refunded: 0,
+          copiedFromId: id,
+          createdAt: now,
+          updatedAt: now,
+        }),
+        ...tasks.map((t) => insertStatement(env, "CampaignTask", { ...t, id: randomUUID(), campaignId: copyId })),
+        ...files,
+      ]);
+      break;
+    } catch (e) {
+      if (attempt < 5 && /UNIQUE constraint failed: Campaign\.code/.test(String(e))) continue;
+      throw e;
+    }
+  }
+  return c.json(await getOwn(env, advertiserId, copyId), 201);
 });
 
 /** Stops new creators from taking the tasks, or opens them again. */
@@ -838,9 +1048,15 @@ campaigns.get("/me/campaigns", requireAuth, async (c) => {
     orderBy: { createdAt: "desc" },
     include: { tasks: { orderBy: { position: "asc" } } },
   });
-  const ids = rows.map((r) => r.id);
-  const [counts, files] = await Promise.all([assignmentCounts(db, ids), filesForCampaigns(env, db, ids)]);
-  return c.json(rows.map((r) => toAdvertiserView(r, counts.get(r.id), files.get(r.id))));
+  const [files, extras] = await Promise.all([
+    filesForCampaigns(
+      env,
+      db,
+      rows.map((r) => r.id),
+    ),
+    extrasFor(db, rows),
+  ]);
+  return c.json(rows.map((r) => toAdvertiserView(r, files.get(r.id), extras(r))));
 });
 
 campaigns.get("/me/campaigns/:id", requireAuth, async (c) =>
@@ -972,7 +1188,17 @@ staffCampaigns.get("/", requireStaff(), async (c) => {
     orderBy: { createdAt: "asc" },
     include: {
       tasks: { orderBy: { position: "asc" } },
-      advertiser: { select: { phone: true, email: true, country: true } },
+      advertiser: {
+        select: {
+          firstName: true,
+          phone: true,
+          email: true,
+          country: true,
+          profiles: { where: { type: "ADVERTISER" }, select: { level: true } },
+          // Campaigns the team already accepted: a first one deserves a closer look.
+          _count: { select: { campaigns: { where: { status: { in: ["ACTIVE", "PAUSED", "COMPLETED"] } } } } },
+        },
+      },
     },
     take: 100,
   });
@@ -980,9 +1206,16 @@ staffCampaigns.get("/", requireStaff(), async (c) => {
   return c.json(
     rows.map((r) => ({
       // The moderator checks the files and the brief before anything is posted.
-      ...toAdvertiserView(r, undefined, files.get(r.id)),
+      ...toAdvertiserView(r, files.get(r.id)),
       advertiserId: r.advertiserId,
-      advertiser: r.advertiser,
+      advertiser: {
+        firstName: r.advertiser.firstName,
+        phone: r.advertiser.phone,
+        email: r.advertiser.email,
+        country: r.advertiser.country,
+        level: r.advertiser.profiles[0]?.level ?? 1,
+        accepted: r.advertiser._count.campaigns,
+      },
     })),
   );
 });
@@ -991,15 +1224,24 @@ staffCampaigns.post("/:id/review", requireStaff(MODERATION), async (c) => {
   const id = uuidParam(c.req.param("id"));
   const raw = (await c.req.raw.clone().json().catch(() => ({}))) as { status?: string };
   const rejecting = raw.status === "REJECTED";
-  const dto = await body<{ status: "ACTIVE" | "REJECTED"; reason?: string }>(c, {
+  const dto = await body<{ status: "ACTIVE" | "REJECTED"; reason?: string; correction?: boolean }>(c, {
     status: { rules: [isEnum(["ACTIVE", "REJECTED"])] },
+    // The advertiser is asked to correct a copy and send it again.
+    correction: { optional: true, rules: [isBoolean] },
     // Shown to the advertiser when the campaign is rejected.
     reason: { optional: !rejecting, rules: rejecting ? [isString, maxLength(500)] : [] },
   });
-  return c.json(await reviewCampaign(c.env, c.var.staff, id, dto.status, dto.reason));
+  return c.json(await reviewCampaign(c.env, c.var.staff, id, dto.status, dto.reason, dto.correction));
 });
 
-async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "ACTIVE" | "REJECTED", reasonInput?: string) {
+async function reviewCampaign(
+  env: Env,
+  actor: StaffActor,
+  id: string,
+  status: "ACTIVE" | "REJECTED",
+  reasonInput?: string,
+  correction = false,
+) {
   const db = prismaFor(env);
   const campaign = await db.campaign.findUnique({ where: { id } });
   if (!campaign) fail(404, "Not Found");
@@ -1022,7 +1264,7 @@ async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "
       env,
       {
         actor,
-        action: status === "ACTIVE" ? "CAMPAIGN_APPROVE" : "CAMPAIGN_REJECT",
+        action: status === "ACTIVE" ? "CAMPAIGN_APPROVE" : correction ? "CAMPAIGN_CORRECT" : "CAMPAIGN_REJECT",
         entity: "Campaign",
         entityId: id,
         before: { status: campaign.status },
@@ -1058,13 +1300,15 @@ async function reviewCampaign(env: Env, actor: StaffActor, id: string, status: "
   const updated = await db.campaign.findUniqueOrThrow({ where: { id }, include: { tasks: { orderBy: { position: "asc" } } } });
   await notify(env, campaign.advertiserId, {
     type: "CAMPAIGN_REVIEWED",
-    title: status === "ACTIVE" ? `Campagne validée · #${campaign.code}` : `Campagne refusée · #${campaign.code}`,
+    title: `Campagne ${status === "ACTIVE" ? "validée" : correction ? "à corriger" : "refusée"} · #${campaign.code}`,
     body:
       status === "ACTIVE"
         ? updated.fundedAt
           ? "Les créateurs voient maintenant tes tâches."
           : "Paie la campagne pour que les créateurs la voient."
-        : (reason ?? "Le budget en séquestre revient sur ton solde."),
+        : correction
+          ? `${reason} Corrige-la et renvoie-la : ton budget est revenu sur ton solde.`
+          : (reason ?? "Le budget en séquestre revient sur ton solde."),
     link: `/campaigns/${campaign.id}`,
   });
   if (status === "ACTIVE" && updated.fundedAt) await notifyNewTasks(env, updated);

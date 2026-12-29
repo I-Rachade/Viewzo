@@ -1,3 +1,4 @@
+import { nightlyBooks } from "./books";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
 import { backupDatabase, backupFiles } from "./backup";
 import type { Env } from "./env";
@@ -49,7 +50,7 @@ export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
  * every 5 minutes), Zedeka deliveries whose webhook was missed
  * (market-delivery.service.ts every 5 minutes), orphan campaign files, captures at the end
  * of their keeping time (src/retention.ts), files of deleted accounts, and the
- * daily backup (src/backup.ts). One failing step does not stop the others; the
+ * daily backup (src/backup.ts), and the nightly check of the books (src/books.ts). One failing step does not stop the others; the
  * team is told (src/alerts.ts).
  */
 export async function runAllJobs(env: Env, now = new Date()) {
@@ -67,6 +68,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["filesToErase", () => eraseFiles(env)],
     ["backupDatabase", () => backupDatabase(env, now)],
     ["backupFiles", () => backupFiles(env, now)],
+    ["books", () => nightlyBooks(env, now)],
     ["oldAlerts", () => forgetOldAlerts(env, now)],
     ["alerts", () => tellTeam(env, now)],
   ]);

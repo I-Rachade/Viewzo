@@ -9,7 +9,12 @@ import { creatorEarning } from "./earnings";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import type { DisputeOutcome, DisputeStatus, PostReviewAction, PostReviewStatus, Prisma, SocialNetwork } from "./generated/prisma/client";
+import { parseHandle, profileUrl } from "./handle";
+import { balance } from "./wallet";
+import { verifiedNames } from "./identity";
+import { peopleNames } from "./journal";
 import { notify } from "./notifications";
+import { halfPhone, notesOf } from "./people";
 import { recordViews, setFrozenStatement, takeBackStatements } from "./post-money";
 import { disputeView, proofView } from "./proof-views";
 import { refreshRisk } from "./proofs";
@@ -23,7 +28,7 @@ import { count as spaced, fcfa } from "./french";
 // behind a compare-and-set on the post (or the dispute), so a double click or
 // two moderators at once decide only once.
 
-const CONTACT = { id: true, phone: true, email: true, country: true } as const;
+const CONTACT = { id: true, firstName: true, phone: true, email: true, country: true } as const;
 const NETWORKS: SocialNetwork[] = [
   "TIKTOK",
   "INSTAGRAM",
@@ -65,12 +70,14 @@ const REVIEW_LABELS: Record<PostReviewAction, string> = {
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // How a team member is named in the audit trail.
-async function contacts(db: Db, ids: string[]) {
-  const unique = [...new Set(ids)];
-  if (!unique.length) return new Map<string, string>();
-  const users = await db.user.findMany({ where: { id: { in: unique } }, select: { id: true, phone: true, email: true } });
-  return new Map(users.map((u) => [u.id, u.phone ?? u.email ?? u.id]));
-}
+const contacts = peopleNames;
+
+/** A creator in a list: enough to recognise them, not to call them. */
+const halfHidden = <T extends { phone: string | null; email: string | null }>(u: T) => ({
+  ...u,
+  phone: halfPhone(u.phone),
+  email: u.phone ? null : u.email,
+});
 
 // ---- Back-office posts (mounted on /staff) -----------------------------------
 
@@ -105,6 +112,8 @@ staffPosts.get("/posts", requireAuth, requireStaff(), async (c) => {
             { task: { campaign: { code: q.toUpperCase() } } },
             { creator: { phone: { contains: q } } },
             { creator: { email: { contains: q } } },
+            { creator: { firstName: { contains: q } } },
+            { creator: { accounts: { some: { handle: { contains: q.replace(/^@/, "") } } } } },
           ],
         }
       : {}),
@@ -115,7 +124,7 @@ staffPosts.get("/posts", requireAuth, requireStaff(), async (c) => {
     orderBy: f.sort === "date" ? [{ submittedAt: "desc" }] : [{ riskScore: "desc" }, { submittedAt: "asc" }],
     take: 200,
     include: {
-      creator: { select: CONTACT },
+      creator: { select: { ...CONTACT, accounts: { select: { network: true, handle: true } } } },
       task: { include: { campaign: { select: { id: true, code: true, title: true } } } },
       snapshots: { orderBy: { takenAt: "desc" }, take: 1 },
       _count: { select: { proofs: true } },
@@ -130,12 +139,13 @@ staffPosts.get("/posts", requireAuth, requireStaff(), async (c) => {
       ...Object.fromEntries(REVIEW_STATUSES.map((s) => [s, counts.find((r) => r.reviewStatus === s)?._count ?? 0])),
       ONLINE_CHECK: onlineChecks,
     },
-    items: rows.map((a) => ({
+    items: rows.map(({ creator: { accounts, ...creator }, ...a }) => ({
       id: a.id,
       network: a.task.network,
       contentType: a.task.contentType,
       campaign: a.task.campaign,
-      creator: a.creator,
+      creator: halfHidden(creator),
+      handle: accounts.find((x) => x.network === a.task.network)?.handle ?? null,
       postUrl: a.postUrl,
       submittedAt: a.submittedAt,
       latestViews: a.snapshots[0]?.views ?? null,
@@ -184,6 +194,7 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
     ? await db.user.findMany({ where: { id: { in: risk.sharedCreatorIds } }, select: CONTACT })
     : [];
   const latest = a.snapshots.at(-1)?.views ?? 0;
+  const name = account ? parseHandle(task.network, account.handle)?.name : null;
   const count = (s: PostReviewStatus) => history.find((h) => h.reviewStatus === s)?._count ?? 0;
   const timeline = [
     { at: a.acceptedAt, label: "Tâche acceptée" },
@@ -247,6 +258,9 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
       id: campaign.id,
       code: campaign.code,
       title: campaign.title,
+      keyMessage: campaign.keyMessage,
+      callToAction: campaign.callToAction,
+      caption: campaign.caption,
       endsAt: campaign.endsAt,
       language: campaign.language,
       faceRequired: campaign.faceRequired,
@@ -266,6 +280,7 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
         followers: account.followers,
         avgStatusViews: account.avgStatusViews,
       },
+      profileUrl: account && name ? profileUrl(task.network, name) : null,
       history: {
         validated: count("VALIDATED"),
         rejected: count("REJECTED"),
@@ -552,15 +567,17 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
     select: {
       ...CONTACT,
       createdAt: true,
+      deletedAt: true,
       priorityRank: true,
       profiles: true,
       skills: true,
       accounts: { orderBy: { createdAt: "asc" } },
     },
   });
-  if (!user) fail(404, "Not Found");
+  if (!user || user.deletedAt) fail(404, "Not Found");
   assertCountry(c.var.staff, user.country);
-  const [posts, accountReviews, earnings, payouts] = await Promise.all([
+  const [posts, accountReviews, earnings, payouts, identityChecks, disputes, campaigns, reviews, available, names, notes] =
+    await Promise.all([
     db.taskAssignment.findMany({
       where: { creatorId: userId },
       orderBy: { acceptedAt: "desc" },
@@ -578,6 +595,42 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
       take: 50,
       select: { id: true, amount: true, status: true, operator: true, phone: true, failureReason: true, createdAt: true },
     }),
+    db.identityCheck.findMany({
+      where: { userId, status: { not: "STARTED" } },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      select: { id: true, status: true, reason: true, reviewedAt: true, updatedAt: true },
+    }),
+    db.dispute.findMany({
+      where: { assignment: { creatorId: userId } },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: {
+        id: true,
+        side: true,
+        status: true,
+        outcome: true,
+        reason: true,
+        createdAt: true,
+        decidedAt: true,
+        assignment: { select: { task: { select: { campaign: { select: { title: true } } } } } },
+      },
+    }),
+    db.campaign.findMany({
+      where: { advertiserId: userId, status: { not: "DRAFT" } },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, code: true, title: true, status: true, budget: true, spent: true, fundedAt: true, createdAt: true, statusReason: true },
+    }),
+    db.postReview.findMany({
+      where: { assignment: { creatorId: userId }, action: { not: "VIEWS" } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: { id: true, action: true, reason: true, reviewerId: true, assignmentId: true, createdAt: true },
+    }),
+    balance(db, userId),
+    verifiedNames(db, [userId]),
+    notesOf(db, userId),
   ]);
   const devices = await db.postProof.findMany({
     where: { assignment: { creatorId: userId }, deviceId: { not: null } },
@@ -594,7 +647,7 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
     : [];
   const reviewers = await contacts(
     db,
-    accountReviews.map((r) => r.reviewerId).filter((x): x is string => !!x),
+    [...accountReviews, ...reviews].map((r) => r.reviewerId).filter((x): x is string => !!x),
   );
   const sharedById = new Map(sharedWith.map((s) => [s.assignment.creator.id, s.assignment.creator]));
   const skills = user.skills
@@ -603,7 +656,14 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
   return c.json({
     ...user,
     skills,
+    verifiedName: names.get(userId) ?? null,
     earned: earnings._sum.amount ?? 0,
+    available,
+    identityChecks,
+    disputes: disputes.map(({ assignment, ...d }) => ({ ...d, campaign: assignment.task.campaign.title })),
+    campaigns,
+    notes,
+    reviews: reviews.map(({ reviewerId, ...r }) => ({ ...r, by: reviewers.get(reviewerId) ?? null })),
     devices: devices.length,
     sharedDevice: [...sharedById.values()],
     posts: posts.map((a) => ({
@@ -717,7 +777,19 @@ staffDisputes.get("/", requireStaff(), async (c) => {
         assignment: {
           include: {
             creator: { select: CONTACT },
-            task: { select: { network: true, campaign: { select: { id: true, code: true, title: true } } } },
+            task: {
+              select: {
+                network: true,
+                creatorRatePer1000: true,
+                campaign: {
+                  select: { id: true, code: true, title: true, status: true, advertiser: { select: { firstName: true } } },
+                },
+              },
+            },
+            snapshots: { orderBy: { takenAt: "desc" }, take: 1, select: { views: true } },
+            proofs: { where: { kind: "SCREENSHOT" }, orderBy: { uploadedAt: "desc" }, take: 1 },
+            // What the team last said about the post, before the dispute.
+            reviews: { where: { reason: { not: null } }, orderBy: { createdAt: "desc" }, take: 1 },
           },
         },
       },
@@ -738,6 +810,12 @@ staffDisputes.get("/", requireStaff(), async (c) => {
         creator: d.assignment.creator,
         postUrl: d.assignment.postUrl,
         reviewStatus: d.assignment.reviewStatus,
+        reviewReason: d.assignment.reviewReason ?? d.assignment.reviews[0]?.reason ?? null,
+        latestViews: d.assignment.snapshots[0]?.views ?? null,
+        proof: d.assignment.proofs[0] ? proofView(c.env, d.assignment.proofs[0]) : null,
+        creatorRatePer1000: d.assignment.task.creatorRatePer1000,
+        // A closed campaign gave its budget back: no view can be paid any more.
+        canSetViews: d.assignment.task.campaign.status !== "COMPLETED",
         validViews: d.assignment.validViews,
         earned: d.assignment.earned,
       },

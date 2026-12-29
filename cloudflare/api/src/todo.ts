@@ -196,7 +196,7 @@ async function creatorTodo(env: Env, creatorId: string, level: number, livesOn: 
 
 async function advertiserTodo(env: Env, advertiserId: string, livesOn: boolean, now: Date): Promise<Todo[]> {
   const db = prismaFor(env);
-  const [campaigns, lives] = await Promise.all([
+  const [campaigns, copies, lives] = await Promise.all([
     db.campaign.findMany({
       where: {
         advertiserId,
@@ -209,6 +209,13 @@ async function advertiserTodo(env: Env, advertiserId: string, livesOn: boolean, 
       orderBy: { updatedAt: "desc" },
       take: 20,
     }),
+    // Refused campaigns already corrected in a new one.
+    db.campaign.findMany({
+      where: { advertiserId, copiedFromId: { not: null } },
+      select: { copiedFromId: true },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    }),
     livesOn
       ? db.liveSale.findMany({
           where: { sellerId: advertiserId, status: "PENDING_PAYMENT", OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
@@ -216,9 +223,10 @@ async function advertiserTodo(env: Env, advertiserId: string, livesOn: boolean, 
         })
       : [],
   ]);
+  const corrected = new Set(copies.map((c) => c.copiedFromId));
   const base = { side: "ADVERTISER", urgent: false, dueAt: null } as const;
   return [
-    ...campaigns.map((c): Todo => {
+    ...campaigns.filter((c) => !corrected.has(c.id)).map((c): Todo => {
       if (c.status === "PENDING_PAYMENT") {
         return {
           ...base,
@@ -227,7 +235,7 @@ async function advertiserTodo(env: Env, advertiserId: string, livesOn: boolean, 
           title: "Payer ta campagne",
           detail: `${c.title} · ${fcfa(c.budget)}`,
           action: "Payer",
-          link: "/campaigns",
+          link: `/campaigns/new?id=${c.id}&etape=5`,
           urgent: true,
           dueAt: c.endsAt,
         };
@@ -240,7 +248,7 @@ async function advertiserTodo(env: Env, advertiserId: string, livesOn: boolean, 
           title: "Corriger ta campagne",
           detail: c.statusReason ? `${c.title} : ${c.statusReason}` : c.title,
           action: "Corriger",
-          link: "/campaigns",
+          link: `/campaigns/new?corriger=${c.id}`,
         };
       }
       return {
@@ -248,7 +256,7 @@ async function advertiserTodo(env: Env, advertiserId: string, livesOn: boolean, 
         id: `finish:${c.id}`,
         kind: "FINISH_CAMPAIGN",
         title: "Finir ta campagne",
-        detail: c.title,
+        detail: c.title || "Brouillon sans nom",
         action: "Continuer",
         link: `/campaigns/new?id=${c.id}`,
       };

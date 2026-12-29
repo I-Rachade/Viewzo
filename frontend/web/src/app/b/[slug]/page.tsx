@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { MarketShopPage, marketApi } from "@/lib/api";
-import { countryName } from "../../country-select";
+import { MarketCategory, MarketShopPage, marketApi } from "@/lib/api";
+import { Icon } from "../../_shell/icons";
+import { Badge } from "../../_ui/parts";
+import { Filters } from "../../_ui/filters";
 import {
   isOff,
   MarketFrame,
@@ -16,7 +18,8 @@ import {
   Unavailable,
   Verified,
 } from "../../marche/market-parts";
-import { LiveBanner } from "../../marche/live-parts";
+import { LiveBanner, useReminders } from "../../marche/live-parts";
+import { ShopPoster } from "../../marche/shop-poster";
 
 const SINCE = new Intl.DateTimeFormat("fr-FR", {
   month: "long",
@@ -27,8 +30,12 @@ const SINCE = new Intl.DateTimeFormat("fr-FR", {
 export default function ShopPage() {
   const { slug } = useParams<{ slug: string }>();
   const [shop, setShop] = useState<MarketShopPage | null>(null);
+  const [categories, setCategories] = useState<MarketCategory[]>([]);
+  const [category, setCategory] = useState("");
+  const [poster, setPoster] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
+  const reminders = useReminders();
 
   useEffect(() => {
     marketApi
@@ -38,6 +45,7 @@ export default function ShopPage() {
         if (isOff(e)) setOff(true);
         else setError((e as Error).message);
       });
+    marketApi.categories().then(setCategories, () => {});
   }, [slug]);
 
   if (off) {
@@ -67,9 +75,17 @@ export default function ShopPage() {
     );
   }
 
+  const inCategory = (id: string) =>
+    shop.products.filter((p) => p.categoryId === id);
+  const own = categories.filter((c) => inCategory(c.id).length > 0);
+  const products = category ? inCategory(category) : shop.products;
+  const delivery =
+    shop.terms.deliveryInfo ??
+    (shop.zedeka ? "À Lomé avec Zedeka, payée à la réception" : null);
+
   return (
     <MarketFrame>
-      <div>
+      <div className={`panel ${styles.shopHead}`}>
         <div className={styles.cover}>
           {shop.coverUrl && (
             // eslint-disable-next-line @next/next/no-img-element
@@ -82,22 +98,102 @@ export default function ShopPage() {
             <h1>
               {shop.name} {shop.verified && <Verified />}
             </h1>
-            {shop.tagline && <p>{shop.tagline}</p>}
+            <p>
+              {[shop.tagline, shop.address ?? shop.city]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          <div className={styles.shopActions}>
+            <a
+              className={`button ${styles.whatsapp}`}
+              href={shop.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Icon name="chat" />
+              Écrire
+            </a>
+            <ShareButton title={shop.name} />
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setPoster(true)}
+            >
+              QR à imprimer
+            </button>
           </div>
         </div>
       </div>
 
-      {shop.live && <LiveBanner live={shop.live} shopName={shop.name} />}
+      {(shop.terms.hours || delivery || shop.live) && (
+        <div className={styles.factCards}>
+          {shop.terms.hours && (
+            <div className={`panel ${styles.fact}`}>
+              <Badge icon="clock" />
+              <div>
+                <strong>Horaires</strong>
+                <small>{shop.terms.hours}</small>
+              </div>
+            </div>
+          )}
+          {delivery && (
+            <div className={`panel ${styles.fact}`}>
+              <Badge icon="truck" />
+              <div>
+                <strong>Livraison</strong>
+                <small>
+                  {[delivery, shop.terms.deliveryDelay]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </div>
+            </div>
+          )}
+          {shop.live && (
+            <LiveBanner
+              live={shop.live}
+              shopName={shop.name}
+              reminders={reminders}
+            />
+          )}
+        </div>
+      )}
+
+      {shop.description && <p className={styles.desc}>{shop.description}</p>}
+
+      <section className={styles.section}>
+        <h2 className="sr-only">Produits</h2>
+        {own.length > 1 && (
+          <Filters
+            label="Catégories"
+            value={category}
+            onChange={setCategory}
+            options={[
+              { key: "", label: "Tout", count: shop.products.length },
+              ...own.map((c) => ({
+                key: c.id,
+                label: c.name,
+                count: inCategory(c.id).length,
+              })),
+            ]}
+          />
+        )}
+        {shop.products.length === 0 ? (
+          <div className={styles.empty}>
+            <p>Cette boutique n’a encore rien publié.</p>
+          </div>
+        ) : (
+          <div className={styles.grid}>
+            {products.map((p) => (
+              <ProductCard key={p.id} p={p} />
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className={styles.small}>
-        <span>
-          📍{" "}
-          {[shop.address, shop.city, countryName(shop.country)]
-            .filter(Boolean)
-            .join(", ")}
-        </span>
         <span>Sur Viewzo depuis {SINCE.format(new Date(shop.since))}</span>
-        {shop.zedeka && <span>🛵 Livraison Zedeka à Lomé</span>}
         {shop.tiktok && (
           <a
             href={`https://www.tiktok.com/@${shop.tiktok}`}
@@ -107,44 +203,15 @@ export default function ShopPage() {
             TikTok @{shop.tiktok}
           </a>
         )}
-      </div>
-
-      <div className={styles.shopActions}>
-        <a
-          className={`button ${styles.whatsapp}`}
-          href={shop.whatsappUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Écrire sur WhatsApp
-        </a>
-        <ShareButton title={shop.name} />
-      </div>
-
-      {shop.description && <p className={styles.desc}>{shop.description}</p>}
-
-      <section className={styles.section}>
-        <div className={styles.sectionHead}>
-          <h2>
-            {shop.products.length} produit{shop.products.length > 1 ? "s" : ""}
-          </h2>
-        </div>
-        {shop.products.length === 0 ? (
-          <div className={styles.empty}>
-            <p>Cette boutique n’a encore rien publié.</p>
-          </div>
-        ) : (
-          <div className={`${styles.grid} stagger`}>
-            {shop.products.map((p) => (
-              <ProductCard key={p.id} p={p} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <div className={styles.small}>
         <ReportButton shopId={shop.id} />
       </div>
+      {poster && (
+        <ShopPoster
+          name={shop.name}
+          slug={shop.slug}
+          onClose={() => setPoster(false)}
+        />
+      )}
     </MarketFrame>
   );
 }

@@ -56,4 +56,22 @@ describe("Prisma queries of the backend on D1", () => {
     const types = await db.userProfile.findMany({ where: { userId: user.id }, distinct: ["userId"] });
     expect(types).toHaveLength(1);
   });
+
+  it("takes lists of any length, sorted, grouped or with relations", async () => {
+    const db = prismaFor(env);
+    const { user } = await makeUser();
+    const ids = [...Array.from({ length: 300 }, () => crypto.randomUUID()), user.id];
+    const rows = await db.user.findMany({
+      where: { id: { in: ids }, country: "TG" },
+      orderBy: { createdAt: "desc" },
+      include: { profiles: { orderBy: { type: "asc" } } },
+    });
+    expect(rows.map((r) => r.id)).toEqual([user.id]);
+    expect(rows[0].profiles).toHaveLength(1);
+    const ranks = [...Array.from({ length: 200 }, (_, i) => 1_000_000 + i), user.priorityRank];
+    expect(await db.user.count({ where: { priorityRank: { in: ranks }, id: user.id } })).toBe(1);
+    const groups = await db.userProfile.groupBy({ by: ["userId"], where: { userId: { in: ids } }, _count: true });
+    expect(groups).toHaveLength(1);
+    expect((await db.user.updateMany({ where: { id: { in: ids } }, data: { firstName: "Afi" } })).count).toBe(1);
+  });
 });

@@ -218,6 +218,7 @@ export async function sendDelivery(env: Env, ownerId: string, inquiryId: string)
   const inquiry = await ownInquiry(db, ownerId, inquiryId);
   const shop = inquiry.shop;
   if (shop.suspendedAt) fail(403, "Ta boutique est suspendue");
+  if (inquiry.handedOverAt || inquiry.cancelledAt) fail(409, "Cette commande est fermée : rouvre-la d’abord");
   if (
     inquiry.deliveryLatitude == null ||
     inquiry.deliveryLongitude == null ||
@@ -435,6 +436,9 @@ export async function trackOrder(db: Db, code: string, phone: string) {
     address: inquiry.deliveryAddress,
     shop: inquiry.shop,
     createdAt: inquiry.createdAt,
+    // Closed by the shop itself, without Zedeka.
+    handedOverAt: inquiry.handedOverAt,
+    cancelledAt: inquiry.cancelledAt,
     delivery: d ? deliveryView(d) : null,
   };
 }

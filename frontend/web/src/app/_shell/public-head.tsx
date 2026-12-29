@@ -4,10 +4,13 @@ import Link from "next/link";
 import { Logo } from "../logo";
 import { useSession } from "./session";
 
-/** Bar on top of a public page; signed in, the menu is there instead. */
-export function PublicHead() {
+/**
+ * Bar on top of a public page; signed in, the menu is there instead, except
+ * on pages without it ([always]).
+ */
+export function PublicHead({ always }: { always?: boolean }) {
   const { user } = useSession();
-  if (user) return null;
+  if (user && !always) return null;
   return (
     <header className="public-head">
       <Link href="/" className="brand">

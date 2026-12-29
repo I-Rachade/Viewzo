@@ -248,6 +248,29 @@ describe("the public Marché", () => {
     expect((await call("POST", path, undefined, { variant: "Noir" }, ip)).status).toBe(429);
   });
 
+  it("shows buyers the shop's hours, delivery and exchange, kept when an older app saves the shop", async () => {
+    const s = await shopWithProduct({}, { hours: "Lundi à samedi, 9 h à 18 h", deliveryInfo: "Lomé 1 000 F", deliveryDelay: " ", exchangePolicy: "Sous 3 jours" });
+    const terms = { hours: "Lundi à samedi, 9 h à 18 h", deliveryInfo: "Lomé 1 000 F", deliveryDelay: null, exchangePolicy: "Sous 3 jours" };
+    expect((await call("GET", `/market/products/${s.product.id}`)).body.terms).toEqual(terms);
+    await call("PUT", "/me/market/shop", s.token, { name: "Chez Ama", country: "TG", city: "Lomé", whatsapp: "90 11 22 33", exchangePolicy: null });
+    expect((await call("GET", `/market/shops/${s.shop.slug}`)).body.terms).toEqual({ ...terms, exchangePolicy: null });
+    expect((await call("GET", "/market/stats")).body.cities).toContain("Lomé");
+  });
+
+  it("lets the shop close an order it settled on WhatsApp, and open it again", async () => {
+    const s = await shopWithProduct();
+    await call("POST", `/market/products/${s.product.id}/order`, undefined, {});
+    const [order] = (await call("GET", "/me/market/orders", s.token)).body;
+    expect(order).toMatchObject({ state: "WHATSAPP", imageUrl: s.product.images[0].url });
+    const path = `/me/market/orders/${order.id}`;
+    expect((await call("PATCH", path, s.token, { state: "DELIVERED" })).body.state).toBe("DELIVERED");
+    expect((await call("PATCH", path, s.token, { state: "CANCELLED" })).body).toMatchObject({ state: "CANCELLED", handedOverAt: null });
+    expect((await call("PATCH", path, s.token, { state: "OPEN" })).body.state).toBe("WHATSAPP");
+    expect((await call("PATCH", path, s.token, { state: "WHATSAPP" })).status).toBe(400);
+    const other = await seller();
+    expect((await call("PATCH", path, other.token, { state: "CANCELLED" })).status).toBe(404);
+  });
+
   it("takes reports and lets moderation hide, suspend and resolve them with a journal", async () => {
     const s = await shopWithProduct();
     expect((await call("POST", "/market/reports", undefined, { productId: s.product.id, reason: "Contrefaçon" })).status).toBe(200);
@@ -440,9 +463,19 @@ describe("deliveries by Zedeka", () => {
     const ordered = await call("POST", `/market/products/${s.product.id}/order`, undefined, { delivery: buyer });
     const inquiry = await db().marketInquiry.findFirstOrThrow({ where: { code: ordered.body.code } });
     const path = `/me/market/orders/${inquiry.id}/delivery`;
+    const state = async () => (await call("GET", "/me/market/orders", s.token)).body[0].state;
+    const close = (to: string) => call("PATCH", `/me/market/orders/${inquiry.id}`, s.token, { state: to });
+    expect(await state()).toBe("TO_CONFIRM");
+    // An order the shop cancelled is not sent; opened again, it can be.
+    expect((await close("CANCELLED")).status).toBe(200);
+    expect((await call("POST", path, s.token)).status).toBe(409);
+    await close("OPEN");
     await call("POST", path, s.token);
+    expect(await state()).toBe("DELIVERING");
+    expect((await close("CANCELLED")).status).toBe(409);
     const cancelled = await call("POST", `${path}/cancel`, s.token);
     expect(cancelled.body.status).toBe("CANCELLED");
+    expect(await state()).toBe("TO_CONFIRM");
     expect((await call("POST", `${path}/cancel`, s.token)).status).toBe(409);
 
     const again = await call("POST", path, s.token);

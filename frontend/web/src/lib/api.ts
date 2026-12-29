@@ -470,7 +470,13 @@ export interface Quote {
   }[];
   minBudget: number;
   overLimit: SocialNetwork[];
-  allocation: { network: SocialNetwork; budget: number }[];
+  allocation: {
+    network: SocialNetwork;
+    budget: number;
+    estimatedViews: number;
+    // What a creator earns there.
+    creatorRatePer1000: number;
+  }[];
   estimatedViews: number;
 }
 
@@ -547,6 +553,15 @@ export interface CampaignView extends CampaignBrief {
   // Null until the budget is in escrow.
   fundedAt: string | null;
   spent: number;
+  completedAt: string | null;
+  // Given back when it closed.
+  refunded: number;
+  // Paid so far.
+  verifiedViews: number;
+  // The refused campaign this one corrects, and why it was refused.
+  corrects: { id: string; reason: string | null } | null;
+  // The campaign made again from this one.
+  copyId: string | null;
   platforms: {
     network: SocialNetwork;
     contentType: ContentType;
@@ -559,12 +574,17 @@ export interface CampaignView extends CampaignBrief {
 }
 
 export const campaignsApi = {
-  quote: (pkg: CampaignPackage, budget: number, platforms: SocialNetwork[]) =>
+  quote: (
+    pkg: CampaignPackage,
+    budget: number,
+    platforms: { network: SocialNetwork; contentType: ContentType }[],
+  ) =>
     call<Quote>(
       `/campaigns/quote?${new URLSearchParams({
         package: pkg,
         budget: String(budget),
-        platforms: platforms.join(","),
+        platforms: platforms.map((p) => p.network).join(","),
+        contentTypes: platforms.map((p) => p.contentType).join(","),
       })}`,
     ),
   create: (input: CampaignInput) =>
@@ -585,6 +605,12 @@ export const campaignsApi = {
     call<CampaignView>(`/campaigns/${id}/pause`, { method: "POST" }),
   resume: (id: string) =>
     call<CampaignView>(`/campaigns/${id}/resume`, { method: "POST" }),
+  // A refused or finished campaign again, as a draft.
+  copy: (id: string) =>
+    call<CampaignView>(`/campaigns/${id}/copy`, { method: "POST" }),
+  // From the wallet, while the campaign runs.
+  addBudget: (id: string, amount: number) =>
+    call<{ budget: number }>(`/campaigns/${id}/budget`, post({ amount })),
   get: (id: string) => call<CampaignView>(`/me/campaigns/${id}`),
   list: () => call<CampaignView[]>("/me/campaigns"),
   // In one request; bigger files go through sendCampaignFile (campaign-upload.ts).
@@ -662,6 +688,16 @@ export interface WalletSummary {
   frozen: number;
   pendingWithdrawals: number;
   escrow: number;
+  // Where the money in escrow is.
+  escrows: {
+    id: string;
+    title: string;
+    code: string;
+    status: CampaignStatus;
+    budget: number;
+    left: number;
+    endsAt: string;
+  }[];
   minWithdrawal: number;
   // The next date money opens, and how much.
   nextRelease: { at: string; amount: number } | null;
@@ -682,8 +718,13 @@ export interface WalletTransaction {
   note: string | null;
   // What the line was for, and the views it paid.
   campaign: { title: string; code: string } | null;
+  campaignId: string | null;
   views: number | null;
-  payment: { reference: string; status: PaymentStatus } | null;
+  payment: {
+    reference: string;
+    status: PaymentStatus;
+    provider: string;
+  } | null;
   createdAt: string;
 }
 
@@ -700,6 +741,8 @@ export interface PaymentView {
   phone?: string | null;
   beneficiaryName?: string | null;
   operator?: string | null;
+  // The team waits before sending it, and says why.
+  holdReason?: string | null;
   createdAt: string;
   completedAt: string | null;
 }
@@ -847,10 +890,18 @@ export const identityApi = {
 };
 
 interface StaffUser {
+  firstName?: string | null;
   phone: string | null;
   email?: string | null;
   country: string;
 }
+
+/** How the team calls a person: first name, else how they sign in. */
+export const nameOf = (user: {
+  firstName?: string | null;
+  phone: string | null;
+  email?: string | null;
+}) => user.firstName ?? contactOf(user);
 
 // How the team recognises an account: its number, else its email.
 export function contactOf(user: {
@@ -923,16 +974,166 @@ export interface StaffAccount {
 }
 
 export interface StaffCampaign extends CampaignView {
-  advertiser: StaffUser;
+  // accepted: campaigns the team already let through.
+  advertiser: StaffUser & { level: number; accepted: number };
 }
 
+export type JournalGroup =
+  | "MONEY"
+  | "POSTS"
+  | "CAMPAIGNS"
+  | "PEOPLE"
+  | "MARKET"
+  | "SETTINGS";
+
+export interface JournalEntry {
+  id: string;
+  at: string;
+  // Null: done by Viewzo on its own.
+  by: string | null;
+  byTeam: boolean;
+  group: JournalGroup;
+  title: string;
+  tone: "good" | "bad" | "wait" | "neutral";
+  subject: string;
+  reason: string | null;
+  link: string | null;
+}
+
+export type BookCheckKey =
+  | "payins"
+  | "payouts"
+  | "campaigns"
+  | "posts"
+  | "lives"
+  | "balances";
+
+export interface BookCheck {
+  key: BookCheckKey;
+  problems: number;
+  // References of the first ones, to look them up.
+  examples: string[];
+}
+
+interface MoneyHeld {
+  escrow: { campaigns: number; lives: number };
+  wallets: { available: number; held: number };
+  requested: { amount: number; count: number };
+}
+
+/** What each queue holds and how long its first entry has waited. */
+export interface StaffHome {
+  posts: { oldest: string | null; views: number };
+  accounts: { oldest: string | null };
+  identity: {
+    oldest: string | null;
+    liveness: number | null;
+    faceMatch: number | null;
+  };
+  campaigns: { oldest: string | null; paid: number };
+  disputes: { oldest: string | null; frozen: number };
+  withdrawals: { oldest: string | null; amount: number | null };
+  // Null while the module is off.
+  lives: number | null;
+  reports: number | null;
+  // Finance only.
+  money: MoneyHeld | null;
+  checks: BookCheck[] | null;
+  decisions: JournalEntry[];
+}
+
+export interface StaffFinances extends MoneyHeld {
+  // Six months, oldest first; the last one is under way.
+  months: {
+    month: string;
+    in: number;
+    inCount: number;
+    out: number;
+    outCount: number;
+    commission: number;
+  }[];
+  checks: BookCheck[];
+  checkedAt: string;
+}
+
+export interface BookLine {
+  at: string;
+  kind: "PAYIN" | "PAYOUT" | "COMMISSION";
+  reference: string;
+  provider?: string | null;
+  name?: string | null;
+  label: string | null;
+  amount: number;
+}
+
+export type PeopleKind = "ALL" | "CREATOR" | "ADVERTISER" | "SUSPENDED";
+
+export interface StaffPerson {
+  id: string;
+  name: string;
+  firstName: string | null;
+  // Half hidden: the whole number is in the person's file.
+  phone: string | null;
+  email: string | null;
+  country: string;
+  createdAt: string;
+  profiles: { type: ProfileType; level: number }[];
+  shopSuspended: boolean;
+  identity: IdentityStatus | null;
+  balance: number;
+  accountsToReview: number;
+  accountsSuspended: number;
+  postsToReview: number;
+  postsToFix: number;
+  withdrawals: number;
+  campaignsToPay: number;
+  campaignsToReview: number;
+  campaignsActive: number;
+  disputes: number;
+}
+
+export type FoundRecord =
+  | {
+      kind: "CAMPAIGN";
+      title: string;
+      code: string;
+      status: CampaignStatus;
+      userId: string;
+    }
+  | {
+      kind: "ACCOUNT";
+      title: string;
+      code: string;
+      status: AccountStatus;
+      network: SocialNetwork;
+    };
+
+export interface StaffNote {
+  id: string;
+  body: string;
+  at: string;
+  by: string | null;
+}
+
+/** The queue, then what was sent or refused. */
+export type WithdrawalView = "REQUESTED" | "PROCESSING" | "DONE" | "REFUSED";
+
 export interface StaffWithdrawal extends PaymentView {
+  userId: string;
   beneficiaryName: string | null;
   phone: string | null;
   operator: string | null;
   // Large withdrawals need two different finance members.
   needsSecondApproval: boolean;
   firstApprovedById: string | null;
+  firstApprovedBy: string | null;
+  reviewedBy: string | null;
+  heldAt: string | null;
+  // False: well above what this person usually takes out. Null: a first one.
+  usualAmount: boolean | null;
+  sentBefore: number;
+  enoughBalance: boolean;
+  openDisputes: string[];
   // Name on the verified ID and whether the Mobile Money holder matches it.
   verifiedName: string | null;
   nameMatches: boolean | null;
@@ -954,6 +1155,7 @@ export interface StaffIdentityCheck extends IdentityCheckView {
 
 export interface StaffMember {
   id: string;
+  firstName: string | null;
   phone: string | null;
   email: string | null;
   country: string;
@@ -974,6 +1176,30 @@ const post = (body: object) => ({
 
 export const staffApi = {
   overview: () => call<StaffOverview>("/staff/overview"),
+  home: () => call<StaffHome>("/staff/home"),
+  finances: () => call<StaffFinances>("/staff/finances"),
+  // month: "2026-12"
+  bookLines: (month: string) =>
+    call<BookLine[]>(`/staff/finances/export?month=${month}`),
+  journal: (group?: JournalGroup, before?: string) =>
+    call<{ items: JournalEntry[]; more: boolean }>(
+      `/staff/audit/journal${query({ group, before })}`,
+    ),
+  people: (q?: string, kind?: PeopleKind, page = 0) =>
+    call<{
+      total: number;
+      more: boolean;
+      found: FoundRecord[];
+      items: StaffPerson[];
+    }>(`/staff/users${query({ q, kind, page: String(page) })}`),
+  addNote: (id: string, text: string) =>
+    call<StaffNote[]>(`/staff/users/${id}/notes`, post({ text })),
+  writeTo: (id: string, text: string) =>
+    call(`/staff/users/${id}/message`, post({ text })),
+  suspend: (id: string, reason: string) =>
+    call(`/staff/users/${id}/suspend`, post({ reason })),
+  restore: (id: string, reason: string) =>
+    call(`/staff/users/${id}/restore`, post({ reason })),
   accounts: () => call<StaffAccount[]>("/staff/accounts"),
   // Accounts the system refused on its own, so the team can catch mistakes.
   autoRejectedAccounts: () => call<StaffAccount[]>("/staff/accounts?auto=1"),
@@ -991,10 +1217,23 @@ export const staffApi = {
   campaigns: () => call<StaffCampaign[]>("/staff/campaigns"),
   reviewCampaign: (
     id: string,
-    input: { status: "ACTIVE" | "REJECTED"; reason?: string },
+    input: {
+      status: "ACTIVE" | "REJECTED";
+      reason?: string;
+      // Refused for now: the advertiser corrects a copy.
+      correction?: boolean;
+    },
   ) => call<CampaignView>(`/staff/campaigns/${id}/review`, post(input)),
-  withdrawals: (status: "REQUESTED" | "PROCESSING" = "REQUESTED") =>
-    call<StaffWithdrawal[]>(`/staff/withdrawals?status=${status}`),
+  withdrawals: (status: WithdrawalView = "REQUESTED", month?: string) =>
+    call<StaffWithdrawal[]>(`/staff/withdrawals${query({ status, month })}`),
+  holdWithdrawal: (id: string, hold: boolean, reason?: string) =>
+    call<PaymentView>(`/staff/withdrawals/${id}/hold`, post({ hold, reason })),
+  // One member prepares the group, another one sends it.
+  groupWithdrawals: (step: "PREPARE" | "SEND", ids: string[]) =>
+    call<{ done: string[]; failed: { id: string; message: string }[] }>(
+      "/staff/withdrawals/group",
+      post({ step, ids }),
+    ),
   reviewWithdrawal: (
     id: string,
     input: { decision: "APPROVE" | "REJECT"; reason?: string },
@@ -1011,7 +1250,7 @@ export const staffApi = {
   identityChecks: () => call<StaffIdentityCheck[]>("/staff/identity"),
   reviewIdentity: (
     id: string,
-    input: { decision: "APPROVE" | "DECLINE"; reason?: string },
+    input: { decision: "APPROVE" | "DECLINE" | "RETRY"; reason?: string },
   ) => call<IdentityCheckView>(`/staff/identity/${id}/review`, post(input)),
   members: () => call<StaffMember[]>("/staff/members"),
   addMember: (phone: string, rights: MemberRights) =>
@@ -1393,8 +1632,43 @@ export interface CampaignReport {
   }[];
 }
 
+/** The report behind a shared link. */
+export interface SharedReport
+  extends Pick<
+    CampaignReport,
+    | "code"
+    | "title"
+    | "status"
+    | "startsAt"
+    | "endsAt"
+    | "completedAt"
+    | "verifiedViews"
+    | "byNetwork"
+    | "byCountry"
+    | "daily"
+  > {
+  // Validated ones.
+  posts: number;
+  // Null when the advertiser left the amounts out.
+  money: Pick<
+    CampaignReport,
+    "budget" | "spent" | "refunded" | "costPer1000"
+  > | null;
+  gallery: Pick<
+    CampaignReport["gallery"][number],
+    "network" | "country" | "handle" | "postUrl" | "views"
+  >[];
+}
+
 export const reportApi = {
   campaign: (id: string) => call<CampaignReport>(`/me/campaigns/${id}/report`),
+  share: (id: string, amounts: boolean) =>
+    call<{ token: string; expiresAt: string }>(
+      `/me/campaigns/${id}/report/share`,
+      post({ amounts }),
+    ),
+  shared: (token: string) =>
+    call<SharedReport>(`/reports/${encodeURIComponent(token)}`),
 };
 
 // ---- Back-office: posts and creators --------------------------------------
@@ -1404,12 +1678,9 @@ export interface StaffPostRow {
   network: SocialNetwork;
   contentType: ContentType;
   campaign: { id: string; code: string; title: string };
-  creator: {
-    id: string;
-    phone: string | null;
-    email: string | null;
-    country: string;
-  };
+  // Number half hidden.
+  creator: StaffUser & { id: string };
+  handle: string | null;
   postUrl: string | null;
   submittedAt: string | null;
   latestViews: number | null;
@@ -1451,6 +1722,9 @@ export interface PostDossier {
     id: string;
     code: string;
     title: string;
+    keyMessage: string | null;
+    callToAction: string | null;
+    caption: string | null;
     endsAt: string;
     language: string;
     faceRequired: boolean;
@@ -1460,13 +1734,11 @@ export interface PostDossier {
     forbiddenElements: string[];
     assetUrls: string[];
   };
-  creator: {
+  creator: StaffUser & {
     id: string;
-    phone: string | null;
-    email: string | null;
-    country: string;
     createdAt: string;
     level: number;
+    profileUrl: string | null;
     account: {
       id: string;
       handle: string;
@@ -1480,12 +1752,7 @@ export interface PostDossier {
       toReview: number;
       needsFix: number;
     };
-    sharedDevice: {
-      id: string;
-      phone: string | null;
-      email: string | null;
-      country: string;
-    }[];
+    sharedDevice: (StaffUser & { id: string })[];
   };
   proofs: (ProofView & {
     sha256: string | null;
@@ -1501,11 +1768,9 @@ export interface PostDossier {
   timeline: { at: string; label: string; by?: string | null }[];
 }
 
-export interface CreatorFile {
+export interface CreatorFile extends StaffUser {
   id: string;
-  phone: string | null;
-  email: string | null;
-  country: string;
+  verifiedName: string | null;
   createdAt: string;
   priorityRank: number;
   profiles: { type: ProfileType; level: number }[];
@@ -1527,12 +1792,46 @@ export interface CreatorFile {
     avgStatusViews: number | null;
   }[];
   earned: number;
+  available: number;
   devices: number;
-  sharedDevice: {
+  sharedDevice: (StaffUser & { id: string })[];
+  identityChecks: {
     id: string;
-    phone: string | null;
-    email: string | null;
-    country: string;
+    status: IdentityStatus;
+    reason: string | null;
+    reviewedAt: string | null;
+    updatedAt: string;
+  }[];
+  disputes: {
+    id: string;
+    side: DisputeSide;
+    status: "OPEN" | "RESOLVED";
+    outcome: DisputeOutcome | null;
+    reason: string;
+    createdAt: string;
+    decidedAt: string | null;
+    campaign: string;
+  }[];
+  campaigns: {
+    id: string;
+    code: string;
+    title: string;
+    status: CampaignStatus;
+    budget: number;
+    spent: number;
+    fundedAt: string | null;
+    createdAt: string;
+    statusReason: string | null;
+  }[];
+  notes: StaffNote[];
+  // Decisions on this person's posts.
+  reviews: {
+    id: string;
+    action: PostAction;
+    reason: string | null;
+    assignmentId: string;
+    createdAt: string;
+    by: string | null;
   }[];
   posts: {
     id: string;
@@ -1567,6 +1866,8 @@ export interface CreatorFile {
   }[];
 }
 
+export type PostAction = PostDecision | "VIEWS";
+
 export type PostDecision =
   | "VALIDATE"
   | "NEEDS_FIX"
@@ -1583,15 +1884,23 @@ export interface StaffDispute extends DisputeView {
   post: {
     id: string;
     network: SocialNetwork;
-    campaign: { id: string; code: string; title: string };
-    creator: {
+    campaign: {
       id: string;
-      phone: string | null;
-      email: string | null;
-      country: string;
+      code: string;
+      title: string;
+      advertiser: { firstName: string | null };
     };
+    creator: StaffUser & { id: string };
     postUrl: string | null;
     reviewStatus: PostReviewStatus;
+    // What the team last said about the post.
+    reviewReason: string | null;
+    latestViews: number | null;
+    // The last screenshot.
+    proof: ProofView | null;
+    creatorRatePer1000: number;
+    // False once the campaign is closed: its budget went back.
+    canSetViews: boolean;
     validViews: number;
     earned: number;
   };
@@ -1642,7 +1951,20 @@ export const staffPostsApi = {
 
 // ---- Modules switched on by the team ----------------------------------------
 
-export type ModuleKey = "LIVE_SALES" | "MARKETPLACE";
+export type ModuleKey = "LIVE_SALES" | "MARKETPLACE" | "ZEDEKA";
+
+/** What each module holds today. */
+export interface ModuleActivity {
+  LIVE_SALES: {
+    lives: number;
+    running: number;
+    shops: number;
+    creators: number;
+    held: number;
+  };
+  MARKETPLACE: { shops: number; products: number };
+  ZEDEKA: { deliveries: number };
+}
 
 export interface PlatformModuleView {
   key: ModuleKey;
@@ -1661,8 +1983,9 @@ const patch = (body: object) => ({
 export const modulesApi = {
   enabled: () => call<ModuleKey[]>("/modules"),
   all: () => call<PlatformModuleView[]>("/staff/modules"),
+  activity: () => call<ModuleActivity>("/staff/modules/activity"),
   set: (key: ModuleKey, enabled: boolean) =>
-    call<{ key: ModuleKey; enabled: boolean }>(
+    call<{ key: ModuleKey; enabled: boolean; cancelled?: number }>(
       `/staff/modules/${key}`,
       patch({ enabled }),
     ),
@@ -1757,15 +2080,6 @@ export const LEAD_STATUS_LABELS: Record<LiveLeadStatus, string> = {
   CANCELLED: "Annulé",
 };
 
-export const INTENT_LABELS: Record<LiveIntent, string> = {
-  achat: "Achat",
-  question_prix: "Prix",
-  question_produit: "Question",
-  question_livraison: "Livraison",
-  annulation: "Annulation",
-  autre: "Autre",
-};
-
 export interface LiveProduct {
   id: string;
   name: string;
@@ -1848,6 +2162,8 @@ export interface LiveLead {
   intent: LiveIntent;
   items: LiveLeadItem[];
   total: number | null;
+  // Their last words in the live.
+  comment: string | null;
   // Ends by sending the buyer to the shop's WhatsApp with their code.
   reply: string | null;
   whatsappLink: string | null;
@@ -1880,6 +2196,7 @@ export interface LiveStats {
 
 export type LiveBoardProduct = Omit<LiveProduct, "active"> & {
   left: number | null;
+  imageUrl: string | null;
 };
 
 export interface LiveBoard {
@@ -1912,21 +2229,19 @@ export interface LiveCandidate {
   country: string;
   tiktokUsername: string;
   followers: number;
+  exampleLinks: string[];
 }
 
 export type LiveSaleRow = LiveSale & {
-  sessions: Pick<LiveSession, "status" | "tiktokUsername" | "scheduledAt">[];
+  sessions: Pick<
+    LiveSession,
+    "id" | "status" | "tiktokUsername" | "scheduledAt" | "startedAt"
+  >[];
   _count: { leads: number };
 };
 
 export const liveApi = {
   products: () => call<LiveProduct[]>("/me/live/products"),
-  addProduct: (input: Omit<LiveProduct, "id" | "active">) =>
-    call<LiveProduct>("/me/live/products", post(input)),
-  updateProduct: (id: string, input: Partial<Omit<LiveProduct, "id">>) =>
-    call<LiveProduct>(`/me/live/products/${id}`, patch(input)),
-  deleteProduct: (id: string) =>
-    call<void>(`/me/live/products/${id}`, { method: "DELETE" }),
   sales: () => call<LiveSaleRow[]>("/me/live/sales"),
   create: (input: LiveInput) =>
     call<{ id: string; status: LiveSaleStatus }>("/me/live/sales", post(input)),
@@ -1974,7 +2289,7 @@ export interface LiveOfferForCreator {
   // What the creator earns per 100 viewers at the peak, and at most.
   ratePer100: number;
   maxEarning: number;
-  products: { name: string; price: number }[];
+  products: { name: string; price: number; imageUrl: string | null }[];
   placesLeft?: number;
 }
 
@@ -2033,6 +2348,7 @@ export interface BookableCreator {
   tiktokUsername: string;
   followers: number;
   specialties: string[];
+  exampleLinks: string[];
   livesDone: number;
   hourlyRate: number;
   windows: BookingWindow[];
@@ -2124,7 +2440,7 @@ type StaffSession = Omit<LiveSession, "creator"> & {
 };
 
 export interface StaffLiveRow extends LiveSale {
-  seller: StaffUser & { firstName: string | null; country: string };
+  seller: StaffUser & { shop: { name: string } | null };
   sessions: StaffSession[];
   _count: { leads: number; comments: number };
 }
@@ -2138,6 +2454,7 @@ export type StaffLiveSession = StaffSession & {
     startsAt: string;
     endsAt: string | null;
     budget: number;
+    seller: { firstName: string | null; shop: { name: string } | null };
   };
   lastSeenAt: string | null;
 };
@@ -2237,6 +2554,9 @@ export interface MarketLiveBadge {
   sessionId: string;
   status: "LIVE" | "SCHEDULED";
   at: string;
+  title: string;
+  // The creator who sells, when it is not the shop itself.
+  with: string | null;
   tiktokUrl: string;
 }
 
@@ -2257,7 +2577,23 @@ export interface MarketLiveCard {
   products: MarketProduct[];
 }
 
+/** What a shop writes to its buyers. */
+export interface ShopTerms {
+  hours: string | null;
+  deliveryInfo: string | null;
+  deliveryDelay: string | null;
+  exchangePolicy: string | null;
+}
+
+export interface MarketStats {
+  shops: number;
+  products: number;
+  verifiedShops: number;
+  cities: string[];
+}
+
 export interface MarketProductPage extends MarketProduct {
+  terms: ShopTerms;
   live: MarketLiveBadge | null;
   // The shop delivers in Lomé with Zedeka.
   zedeka: boolean;
@@ -2284,6 +2620,7 @@ export interface MarketShopPage extends MarketShopCard {
   live: MarketLiveBadge | null;
   description: string | null;
   address: string | null;
+  terms: ShopTerms;
   zedeka: boolean;
   whatsappUrl: string;
   products: MarketProduct[];
@@ -2318,7 +2655,7 @@ export interface MarketOrder {
   whatsappUrl: string;
 }
 
-export interface OwnShop {
+export interface OwnShop extends ShopTerms {
   id: string;
   slug: string;
   name: string;
@@ -2350,7 +2687,7 @@ export interface OwnShopStats {
   views: number;
 }
 
-export interface ShopInput {
+export interface ShopInput extends Partial<ShopTerms> {
   name: string;
   slug?: string;
   tagline?: string | null;
@@ -2432,8 +2769,17 @@ export interface DeliveryInput {
   longitude: number;
 }
 
+export type OrderState =
+  | "TO_CONFIRM"
+  | "DELIVERING"
+  | "WHATSAPP"
+  | "DELIVERED"
+  | "CANCELLED";
+
 export interface MarketInquiry {
   id: string;
+  state: OrderState;
+  imageUrl: string | null;
   code: string;
   productId: string | null;
   name: string;
@@ -2446,6 +2792,10 @@ export interface MarketInquiry {
   deliveryAddress: string | null;
   deliveryLatitude: number | null;
   deliveryLongitude: number | null;
+  handedOverAt: string | null;
+  cancelledAt: string | null;
+  // The live it came from.
+  sessionId: string | null;
   delivery: MarketDelivery | null;
 }
 
@@ -2458,6 +2808,8 @@ export interface TrackedOrder {
   address: string | null;
   shop: { name: string; slug: string; whatsapp: string };
   createdAt: string;
+  handedOverAt: string | null;
+  cancelledAt: string | null;
   delivery: MarketDelivery | null;
 }
 
@@ -2480,10 +2832,7 @@ const query = (q: object) => {
 
 export const marketApi = {
   categories: () => call<MarketCategory[]>("/market/categories"),
-  stats: () =>
-    call<{ shops: number; products: number; verifiedShops: number }>(
-      "/market/stats",
-    ),
+  stats: () => call<MarketStats>("/market/stats"),
   products: (q: MarketQuery = {}) =>
     call<Paged<MarketProduct>>(`/market/products${query(q)}`),
   product: (id: string) => call<MarketProductPage>(`/market/products/${id}`),
@@ -2541,6 +2890,8 @@ export const sellerMarketApi = {
   remove: (id: string) =>
     call<void>(`/me/market/products/${id}`, { method: "DELETE" }),
   orders: () => call<MarketInquiry[]>("/me/market/orders"),
+  setOrder: (orderId: string, state: "DELIVERED" | "CANCELLED" | "OPEN") =>
+    call<MarketInquiry>(`/me/market/orders/${orderId}`, patch({ state })),
   sendDelivery: (orderId: string) =>
     call<MarketDelivery>(`/me/market/orders/${orderId}/delivery`, post({})),
   cancelDelivery: (orderId: string) =>
@@ -2665,9 +3016,50 @@ export interface StaffMarketReport {
   reason: string;
   createdAt: string;
   resolvedAt: string | null;
-  shop: { id: string; slug: string; name: string; country: string };
-  product: { id: string; name: string; hiddenAt: string | null } | null;
+  question: string | null;
+  askedAt: string | null;
+  answer: string | null;
+  answeredAt: string | null;
+  shop: {
+    id: string;
+    slug: string;
+    name: string;
+    country: string;
+    createdAt: string;
+    suspendedAt: string | null;
+    verified: boolean;
+    products: number;
+    // Orders of the last 30 days.
+    ordersMonth: number;
+    reports: number;
+  };
+  product: {
+    id: string;
+    name: string;
+    price: number;
+    stock: number | null;
+    orders: number;
+    hiddenAt: string | null;
+    imageUrl: string | null;
+  } | null;
 }
+
+/** What the team asked a shop about a report. */
+export interface ShopQuestion {
+  id: string;
+  question: string;
+  askedAt: string;
+  answer: string | null;
+  answeredAt: string | null;
+  resolvedAt: string | null;
+  product: { id: string; name: string } | null;
+}
+
+export const shopQuestionsApi = {
+  list: () => call<ShopQuestion[]>("/me/market/questions"),
+  answer: (id: string, answer: string) =>
+    call<ShopQuestion[]>(`/me/market/questions/${id}/answer`, post({ answer })),
+};
 
 export interface StaffMarketCategory {
   id: string;
@@ -2705,6 +3097,8 @@ export const staffMarketApi = {
     call<StaffMarketReport[]>(`/staff/market/reports${done ? "?done=1" : ""}`),
   resolve: (id: string) =>
     call(`/staff/market/reports/${id}/resolve`, post({})),
+  askShop: (id: string, question: string) =>
+    call(`/staff/market/reports/${id}/ask`, post({ question })),
   lives: () => call<StaffMarketLive[]>("/staff/market/lives"),
   hideLive: (id: string, reason: string) =>
     call(`/staff/market/lives/${id}/hide`, post({ reason })),

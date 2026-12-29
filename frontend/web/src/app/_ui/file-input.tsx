@@ -14,6 +14,7 @@ export function FileInput({
   multiple,
   required,
   disabled,
+  drop,
   onFiles,
 }: {
   label: string;
@@ -22,12 +23,14 @@ export function FileInput({
   multiple?: boolean;
   required?: boolean;
   disabled?: boolean;
+  // A big area to drop files on, that forgets them once they are taken.
+  drop?: boolean;
   onFiles: (files: File[]) => void;
 }) {
   const id = useId();
   const [names, setNames] = useState<string[]>([]);
   return (
-    <div className="file-input">
+    <div className={`file-input${drop ? " drop" : ""}`}>
       <input
         id={id}
         type="file"
@@ -37,7 +40,8 @@ export function FileInput({
         disabled={disabled}
         onChange={(e) => {
           const files = [...(e.target.files ?? [])];
-          setNames(files.map((f) => f.name));
+          if (drop) e.target.value = "";
+          else setNames(files.map((f) => f.name));
           onFiles(files);
         }}
       />

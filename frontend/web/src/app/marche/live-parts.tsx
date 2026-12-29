@@ -2,40 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import {
-  formatFcfa,
-  MarketLiveBadge,
-  MarketLiveCard,
-  sellerMarketApi,
-} from "@/lib/api";
+import { MarketLiveBadge, MarketLiveCard, sellerMarketApi } from "@/lib/api";
+import { hour, nearDay, plural } from "@/lib/format";
+import { Icon } from "../_shell/icons";
 import { useSession } from "../_shell/session";
-import { ShopLogo, styles, Verified } from "./market-parts";
+import { addToCalendar } from "./calendar";
+import { Picture, styles } from "./market-parts";
 
-const TIME = new Intl.DateTimeFormat("fr-FR", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const DAY = new Intl.DateTimeFormat("fr-FR", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-});
-
-const dayKey = (d: Date) =>
-  `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-
-/** "Aujourd'hui", "Demain" or "samedi 19 décembre", in the visitor's time. */
-export function dayLabel(at: string, now = new Date()) {
-  const d = new Date(at);
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  if (dayKey(d) === dayKey(now)) return "Aujourd’hui";
-  if (dayKey(d) === dayKey(tomorrow)) return "Demain";
-  const label = DAY.format(d);
-  return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
-export const liveTime = (at: string) => TIME.format(new Date(at));
+/** "demain à 11 h 45": the visitor's own time. */
+export const liveWhen = (at: string) => `${nearDay(at)} à ${hour(at)}`;
 
 /** The lives the signed-in visitor asked to be reminded of. */
 export function useReminders() {
@@ -64,145 +39,178 @@ export function useReminders() {
   return { user, ids, toggle };
 }
 
-function RemindButton({
-  sessionId,
+type Coming = Parameters<typeof addToCalendar>[0];
+
+/**
+ * A notification before the live for people with an account; the others get
+ * the live in their phone's calendar, which rings too.
+ */
+export function RemindButton({
+  live,
   reminders,
+  className = "button",
 }: {
-  sessionId: string;
+  live: Coming;
   reminders: ReturnType<typeof useReminders>;
+  className?: string;
 }) {
-  if (reminders.user === undefined) return null;
-  if (!reminders.user) {
-    return (
-      <Link className="button secondary" href="/login">
-        Me rappeler
-      </Link>
-    );
-  }
-  const on = reminders.ids.has(sessionId);
+  const { user, ids, toggle } = reminders;
+  if (!user) return <CalendarButton live={live} className={className} />;
+  const on = ids.has(live.id);
   return (
     <button
       type="button"
-      className="button secondary"
+      className={className}
       aria-pressed={on}
-      onClick={() => reminders.toggle(sessionId)}
+      onClick={() => toggle(live.id)}
     >
-      {on ? "Rappel activé ✓" : "Me rappeler"}
+      <Icon name={on ? "check" : "bell"} size={18} />
+      {on ? "Rappel activé" : "Me rappeler"}
     </button>
   );
 }
 
-/** One live of the programme: who, when, and the products to buy. */
+export function CalendarButton({
+  live,
+  className = "button secondary",
+}: {
+  live: Coming;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      onClick={() => addToCalendar(live)}
+    >
+      Ajouter à mon agenda
+    </button>
+  );
+}
+
+export function LivePill({ live }: { live: Pick<MarketLiveCard, "status" | "at"> }) {
+  return live.status === "LIVE" ? (
+    <span className={styles.onAir}>
+      <i aria-hidden /> En direct
+    </span>
+  ) : (
+    <span className="pill">Live {liveWhen(live.at)}</span>
+  );
+}
+
+/** "Wax & Co, avec Ama (@ama.lome)". */
+export function liveHost(live: MarketLiveCard) {
+  const { host, shop } = live;
+  return host.kind === "CREATOR"
+    ? `${shop.name}, avec ${host.name ?? "un créateur"} (@${host.tiktokUsername})`
+    : `${shop.name} (@${host.tiktokUsername})`;
+}
+
+/** One live of the programme: when, who, and what is sold. */
 export function LiveCard({
   live,
   reminders,
-  full = false,
 }: {
   live: MarketLiveCard;
   reminders: ReturnType<typeof useReminders>;
-  full?: boolean;
 }) {
   const on = live.status === "LIVE";
-  const products = full ? live.products : live.products.slice(0, 4);
+  const shown = live.products.slice(0, 3);
   return (
-    <article className={`${styles.liveCard} ${on ? styles.liveOn : ""}`}>
-      <header className={styles.liveHead}>
-        <Link href={`/b/${live.shop.slug}`} className={styles.liveShop}>
-          <ShopLogo name={live.shop.name} url={live.shop.logoUrl} />
-          <span>
-            <strong>
-              {live.shop.name} {live.shop.verified && <Verified />}
-            </strong>
-            <small>
-              {live.host.kind === "CREATOR"
-                ? `Avec ${live.host.name ?? "un créateur"} · @${live.host.tiktokUsername}`
-                : `@${live.host.tiktokUsername}`}
-            </small>
-          </span>
-        </Link>
-        {on ? (
-          <span className={styles.onAir}>
-            <i aria-hidden /> En direct
-            {live.viewers ? ` · ${live.viewers} spectateurs` : ""}
-          </span>
-        ) : (
-          <span className={styles.liveWhen}>{liveTime(live.at)}</span>
-        )}
-      </header>
-      <Link href={`/marche/lives/${live.id}`} className={styles.liveTitle}>
-        {live.title}
-      </Link>
-      {products.length > 0 && (
+    <article className={`panel ${styles.liveCard} ${on ? styles.liveOn : ""}`}>
+      <div className={styles.liveHead}>
+        <LivePill live={live} />
+        <small>
+          {on && live.viewers
+            ? plural(live.viewers, "spectateur")
+            : `@${live.host.tiktokUsername}`}
+        </small>
+      </div>
+      <div>
+        <h3>
+          <Link href={`/marche/lives/${live.id}`}>{live.title}</Link>
+        </h3>
+        <small>{live.shop.name}</small>
+      </div>
+      {shown.length > 0 && (
         <div className={styles.liveProducts}>
-          {products.map((p) => (
+          {shown.map((p, i) => (
             <Link
               key={p.id}
               href={`/marche/p/${p.id}?live=${live.id}`}
-              className={styles.liveProduct}
+              aria-label={p.name}
             >
-              {p.images[0] ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={p.images[0]} alt="" loading="lazy" />
-              ) : (
-                <span>🛍️</span>
+              <Picture url={p.images[0]} />
+              {i === 2 && live.productCount > 3 && (
+                <span>+{live.productCount - 3}</span>
               )}
-              <small>{p.name}</small>
-              <strong>{formatFcfa(p.price)}</strong>
-              <em>Acheter</em>
             </Link>
           ))}
-          {!full && live.productCount > products.length && (
-            <Link
-              href={`/marche/lives/${live.id}`}
-              className={styles.liveMore}
-            >
-              +{live.productCount - products.length}
-            </Link>
-          )}
         </div>
       )}
-      <div className={styles.liveActions}>
+      {on ? (
         <a
-          className={on ? "button" : "button secondary"}
+          className="button coral"
           href={live.host.tiktokUrl}
           target="_blank"
           rel="noopener noreferrer"
         >
-          {on ? "Regarder sur TikTok" : "Voir le compte TikTok"}
+          <Icon name="play" size={18} />
+          Regarder sur TikTok
         </a>
-        {!on && <RemindButton sessionId={live.id} reminders={reminders} />}
-      </div>
+      ) : (
+        <RemindButton
+          live={{ ...live, shop: live.shop.name }}
+          reminders={reminders}
+        />
+      )}
     </article>
   );
 }
 
-/** "En direct" or "Live prévu" on a shop or product page. */
+/** "En direct" or the next live, on a shop or product page. */
 export function LiveBanner({
   live,
   shopName,
+  reminders,
 }: {
   live: MarketLiveBadge;
   shopName: string;
+  reminders: ReturnType<typeof useReminders>;
 }) {
   const on = live.status === "LIVE";
   return (
-    <Link
-      href={`/marche/lives/${live.sessionId}`}
-      className={`${styles.liveBanner} ${on ? styles.liveOn : ""}`}
-    >
-      {on ? (
-        <span className={styles.onAir}>
-          <i aria-hidden /> En direct
-        </span>
-      ) : (
-        <span className={styles.liveWhen}>Live</span>
-      )}
-      <span>
-        {on
-          ? `${shopName} est en live sur TikTok en ce moment`
-          : `Prochain live : ${dayLabel(live.at).toLowerCase()} à ${liveTime(live.at)}`}
+    <div className={`panel ${styles.fact} ${on ? styles.liveOn : ""}`}>
+      <span className={styles.liveIcon}>
+        <Icon name="live" />
       </span>
-      <strong aria-hidden>→</strong>
-    </Link>
+      <div>
+        <Link href={`/marche/lives/${live.sessionId}`}>
+          {on ? "En live en ce moment" : `Live ${liveWhen(live.at)}`}
+        </Link>
+        <small>{live.with ? `avec ${live.with}` : live.title}</small>
+      </div>
+      {on ? (
+        <a
+          className="link"
+          href={live.tiktokUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Regarder
+        </a>
+      ) : (
+        <RemindButton
+          className="link"
+          live={{
+            id: live.sessionId,
+            title: live.title,
+            at: live.at,
+            shop: shopName,
+          }}
+          reminders={reminders}
+        />
+      )}
+    </div>
   );
 }

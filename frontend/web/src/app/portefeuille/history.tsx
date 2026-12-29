@@ -4,26 +4,24 @@ import Link from "next/link";
 import { useState } from "react";
 import { WalletTransaction } from "@/lib/api";
 import { formatFcfa } from "@/lib/format";
-import { exportLines, lineDetail, lineTitle } from "@/lib/wallet";
+import { exportLines, lineDetail, lineTitle, receiptLink } from "@/lib/wallet";
 import { Filters } from "../_ui/filters";
 import { Empty, Row } from "../_ui/parts";
-
-type Filter = "ALL" | "IN" | "OUT";
 
 /** Each line says what the money was for. */
 export function History({
   lines,
-  names,
+  filters,
   empty,
 }: {
   lines: WalletTransaction[];
-  // What money in and money out are called here.
-  names: { in: string; out: string };
+  // Beside "Tout".
+  filters: { label: string; keep: (t: WalletTransaction) => boolean }[];
   empty: string;
 }) {
-  const [filter, setFilter] = useState<Filter>("ALL");
+  const [filter, setFilter] = useState("Tout");
   const shown = lines.filter(
-    (t) => filter === "ALL" || t.amount > 0 === (filter === "IN"),
+    filters.find((f) => f.label === filter)?.keep ?? (() => true),
   );
   return (
     <section className="panel">
@@ -45,11 +43,10 @@ export function History({
             label="Opérations"
             value={filter}
             onChange={setFilter}
-            options={[
-              { key: "ALL", label: "Tout" },
-              { key: "IN", label: names.in },
-              { key: "OUT", label: names.out },
-            ]}
+            options={["Tout", ...filters.map((f) => f.label)].map((label) => ({
+              key: label,
+              label,
+            }))}
           />
           <ul className="list">
             {shown.map((t) => (
@@ -61,12 +58,10 @@ export function History({
                 detail={
                   <>
                     {lineDetail(t)}
-                    {t.type === "WITHDRAWAL" && t.payment?.status === "SUCCEEDED" && (
+                    {receiptLink(t) && (
                       <>
                         {" · "}
-                        <Link href={`/portefeuille/recu?ref=${t.payment.reference}`}>
-                          voir le reçu
-                        </Link>
+                        <Link href={receiptLink(t)!}>voir le reçu</Link>
                       </>
                     )}
                   </>

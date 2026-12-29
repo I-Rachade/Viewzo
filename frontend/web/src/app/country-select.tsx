@@ -188,6 +188,7 @@ function CountryPicker({
           ) : (
             <span className="country-empty">{emptyLabel}</span>
           )}
+          {value.length > 0 && <span className="country-names">{title}</span>}
         </span>
         <span aria-hidden className="country-chevron">
           ▾

@@ -1,5 +1,14 @@
 // Copy of backend/src/market/market-rules.ts.
 import { randomInt } from 'node:crypto';
+import type { Env } from './env';
+
+/** Address of a shop's picture. */
+export const imageUrl = (env: Env, id: string | null | undefined) =>
+  id ? `${env.API_PUBLIC_URL ?? 'http://localhost:3001'}/files/shop/${id}` : null;
+
+/** The pictures of a product, the first one being its cover. */
+export const imageIds = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 
 // Links that would clash with pages or read as official.
 const RESERVED = new Set([

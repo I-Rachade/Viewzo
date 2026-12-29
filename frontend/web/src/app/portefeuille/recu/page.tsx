@@ -3,8 +3,14 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { PAYMENT_STATUS_LABELS, PaymentView, walletApi } from "@/lib/api";
+import {
+  PAYMENT_STATUS_LABELS,
+  PaymentView,
+  walletApi,
+  WalletTransaction,
+} from "@/lib/api";
 import { dayTime, formatFcfa } from "@/lib/format";
+import { lineTitle } from "@/lib/wallet";
 import { showNumber } from "../../_auth/phone-field";
 import { useRequireUser } from "../../_shell/session";
 import { PageHead } from "../../_ui/page-head";
@@ -12,26 +18,75 @@ import { Empty } from "../../_ui/parts";
 import { LoadingCard } from "../../loading-card";
 import { Logo } from "../../logo";
 
-// The proof of a withdrawal, to print, save or send.
+interface Receipt {
+  title: string;
+  what: string;
+  amount: number;
+  lines: [string, string | null | undefined][];
+}
+
+const KINDS: Record<PaymentView["kind"], [string, string]> = {
+  PAYOUT: ["Reçu de retrait", "Retrait vers Mobile Money"],
+  PAYIN: ["Reçu de recharge", "Recharge par Mobile Money"],
+};
+
+function ofPayment(p: PaymentView): Receipt {
+  const [title, what] = KINDS[p.kind];
+  return {
+    title,
+    what,
+    amount: p.amount,
+    lines: [
+      ["Référence", p.reference],
+      ["Demandé le", dayTime(p.createdAt)],
+      [
+        p.kind === "PAYOUT" ? "Envoyé le" : "Reçu le",
+        p.completedAt && dayTime(p.completedAt),
+      ],
+      ["Au nom de", p.beneficiaryName],
+      [p.operator ?? "Mobile Money", p.phone && showNumber(p.phone)],
+      ["État", PAYMENT_STATUS_LABELS[p.status]],
+    ],
+  };
+}
+
+const ofLine = (t: WalletTransaction): Receipt => ({
+  title: "Reçu",
+  what:
+    t.type === "REFUND" ? "Budget rendu sur ton solde" : "Budget mis en séquestre",
+  amount: Math.abs(t.amount),
+  lines: [
+    [t.campaign ? "Campagne" : "Pour", lineTitle(t)],
+    ["Code", t.campaign?.code],
+    ["Date", dayTime(t.createdAt)],
+    ["Payé avec", t.type === "ESCROW" ? "Solde Viewzo" : null],
+  ],
+});
+
+async function find(reference: string | null, line: string | null) {
+  if (reference) return ofPayment(await walletApi.payment(reference));
+  const found = (await walletApi.transactions()).find((t) => t.id === line);
+  if (!found) throw new Error("Ce reçu n’existe pas.");
+  return ofLine(found);
+}
+
+// The proof of a payment, to print, save or send.
 export default function ReceiptPage() {
   const user = useRequireUser();
-  const reference = useSearchParams().get("ref");
-  const [payment, setPayment] = useState<PaymentView | null>(null);
+  const query = useSearchParams();
+  const reference = query.get("ref");
+  const line = query.get("ligne");
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
-    walletApi.withdrawals().then(
-      (all) => {
-        const found = all.find((p) => p.reference === reference);
-        if (found) setPayment(found);
-        else setError("Ce reçu n’existe pas.");
-      },
-      (e) => setError((e as Error).message),
+    find(reference, line).then(setReceipt, () =>
+      setError("Ce reçu n’existe pas."),
     );
-  }, [user, reference]);
+  }, [user, reference, line]);
 
-  if (!payment) {
+  if (!receipt) {
     return error ? (
       <div className="page">
         <PageHead title="Reçu" />
@@ -48,17 +103,9 @@ export default function ReceiptPage() {
     );
   }
 
-  const lines: [string, string | null | undefined][] = [
-    ["Référence", payment.reference],
-    ["Demandé le", dayTime(payment.createdAt)],
-    ["Envoyé le", payment.completedAt && dayTime(payment.completedAt)],
-    ["Au nom de", payment.beneficiaryName],
-    [payment.operator ?? "Mobile Money", payment.phone && showNumber(payment.phone)],
-    ["État", PAYMENT_STATUS_LABELS[payment.status]],
-  ];
   return (
     <div className="page receipt-page">
-      <PageHead title="Reçu de retrait">
+      <PageHead title={receipt.title}>
         <Link className="button secondary small" href="/portefeuille">
           Portefeuille
         </Link>
@@ -71,10 +118,10 @@ export default function ReceiptPage() {
           <Logo size={30} />
           Viewzo
         </span>
-        <p>Retrait vers Mobile Money</p>
-        <strong className="big">{formatFcfa(payment.amount)}</strong>
+        <p>{receipt.what}</p>
+        <strong className="big">{formatFcfa(receipt.amount)}</strong>
         <dl className="sums">
-          {lines
+          {receipt.lines
             .filter(([, value]) => value)
             .map(([name, value]) => (
               <div key={name}>

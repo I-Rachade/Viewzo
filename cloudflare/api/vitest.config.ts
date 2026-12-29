@@ -26,6 +26,10 @@ export default defineConfig(async () => {
         },
       }),
     ],
-    test: { setupFiles: ["./test/apply-migrations.ts"] },
+    test: {
+      setupFiles: ["./test/apply-migrations.ts"],
+      // The longest ones play a whole campaign or live; 5 s is short on a busy machine.
+      testTimeout: 15_000,
+    },
   };
 });

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { MarketLiveCard, marketApi } from "@/lib/api";
-import { dayLabel, LiveCard, useReminders } from "../live-parts";
+import { capital, nearDay } from "@/lib/format";
+import { LiveCard, useReminders } from "../live-parts";
 import { isOff, MarketFrame, styles, Unavailable } from "../market-parts";
 
 // The programme of the lives: on now, then each day of the coming week.
@@ -40,67 +41,41 @@ export default function LivesPage() {
   }
 
   const days = new Map<string, MarketLiveCard[]>();
+  if (data?.live.length) days.set("En direct maintenant", data.live);
   for (const l of data?.upcoming ?? []) {
-    const label = dayLabel(l.at);
+    const label = capital(nearDay(l.at));
     days.set(label, [...(days.get(label) ?? []), l]);
   }
 
   return (
     <MarketFrame>
-      <nav className={styles.small} aria-label="Fil d’Ariane">
-        <Link href="/marche">Marché</Link>
-        <span>Lives</span>
-      </nav>
-      <div className={styles.livesIntro}>
+      <div className={styles.intro}>
         <h1>Les lives du Marché</h1>
         <p>
-          Les boutiques vendent en direct sur TikTok. Regarde le live, puis
-          appuie sur « Acheter » : tu reçois un code de commande pour le
-          WhatsApp du vendeur.
+          Les boutiques vendent en direct sur TikTok. Choisis un live, on te le
+          rappelle.
         </p>
       </div>
       {error && <p className="error">{error}</p>}
       {!data && !error && <div className="skeleton" />}
-      {data && (
-        <>
-          <section className={styles.section}>
-            <div className={styles.sectionHead}>
-              <h2>En direct maintenant</h2>
-            </div>
-            {data.live.length ? (
-              <div className={styles.liveGrid}>
-                {data.live.map((l) => (
-                  <LiveCard key={l.id} live={l} reminders={reminders} />
-                ))}
-              </div>
-            ) : (
-              <p className={styles.muted}>
-                Personne n’est en direct pour l’instant.
-              </p>
-            )}
-          </section>
-          {[...days].map(([label, list]) => (
-            <section className={styles.section} key={label}>
-              <div className={styles.sectionHead}>
-                <h2>{label}</h2>
-              </div>
-              <div className={styles.liveGrid}>
-                {list.map((l) => (
-                  <LiveCard key={l.id} live={l} reminders={reminders} />
-                ))}
-              </div>
-            </section>
-          ))}
-          {!data.live.length && !data.upcoming.length && (
-            <div className={styles.empty}>
-              <h2>Aucun live prévu cette semaine.</h2>
-              <p>Les boutiques programment leurs lives depuis Ma boutique.</p>
-              <Link className="button" href="/marche">
-                Voir les produits
-              </Link>
-            </div>
-          )}
-        </>
+      {[...days].map(([label, list]) => (
+        <section className={styles.section} key={label}>
+          <h2>{label}</h2>
+          <div className={styles.liveGrid}>
+            {list.map((l) => (
+              <LiveCard key={l.id} live={l} reminders={reminders} />
+            ))}
+          </div>
+        </section>
+      ))}
+      {data && days.size === 0 && (
+        <div className={styles.empty}>
+          <h2>Aucun live prévu cette semaine.</h2>
+          <p>Les produits des boutiques sont là, eux.</p>
+          <Link className="button" href="/marche">
+            Voir les produits
+          </Link>
+        </div>
       )}
     </MarketFrame>
   );

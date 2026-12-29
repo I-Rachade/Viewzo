@@ -3,12 +3,15 @@ import { Hono } from "hono";
 import { auditStatement } from "./audit";
 import { requireAuth, type AuthVars } from "./auth";
 import { dbDate, insertStatement, prismaFor, type Db } from "./db";
+import { notify } from "./notifications";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sniffFile } from "./file-types";
 import type { LiveSaleStatus, Prisma, ProductCondition } from "./generated/prisma/client";
 import {
   cleanVariants,
+  imageIds as ids,
+  imageUrl,
   isReservedSlug,
   newOrderCode,
   normalizeTiktok,
@@ -121,6 +124,15 @@ const DELIVERY_FIELDS = {
   pickupLongitude: true,
 } as const;
 
+// What the shop tells buyers about itself, on its page and its products.
+const TERMS_FIELDS = { hours: true, deliveryInfo: true, deliveryDelay: true, exchangePolicy: true } as const;
+const terms = (s: Prisma.ShopGetPayload<{ select: typeof TERMS_FIELDS }>) => ({
+  hours: s.hours,
+  deliveryInfo: s.deliveryInfo,
+  deliveryDelay: s.deliveryDelay,
+  exchangePolicy: s.exchangePolicy,
+});
+
 export const PRODUCT_FIELDS = {
   id: true,
   name: true,
@@ -144,15 +156,11 @@ export const PRODUCT_FIELDS = {
 export type ProductRow = Prisma.LiveProductGetPayload<{ select: typeof PRODUCT_FIELDS }>;
 export type ShopCardRow = Prisma.ShopGetPayload<{ select: typeof SHOP_CARD }>;
 
-const ids = (value: Prisma.JsonValue): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 const variantsOf = (value: Prisma.JsonValue): Variant[] => (Array.isArray(value) ? (value as unknown as Variant[]) : []);
 const isUnique = (e: unknown) => isUniqueViolation(e) || /UNIQUE constraint failed/.test(String(e));
 
 // --- Pictures ------------------------------------------------------------------
 
-export const imageUrl = (env: Env, id: string | null | undefined) =>
-  id ? `${env.API_PUBLIC_URL ?? "http://localhost:3001"}/files/shop/${id}` : null;
 
 async function assertOwnImages(db: Db, ownerId: string, list: (string | null | undefined)[]) {
   const wanted = [...new Set(list.filter((v): v is string => !!v))];
@@ -214,6 +222,10 @@ interface ShopInput {
   pickupAddress?: string | null;
   pickupLatitude?: number | null;
   pickupLongitude?: number | null;
+  hours?: string | null;
+  deliveryInfo?: string | null;
+  deliveryDelay?: string | null;
+  exchangePolicy?: string | null;
 }
 
 async function saveShop(env: Env, ownerId: string, dto: ShopInput) {
@@ -234,6 +246,9 @@ async function saveShop(env: Env, ownerId: string, dto: ShopInput) {
   const taken = await db.shop.findUnique({ where: { slug }, select: { ownerId: true } });
   const slugTaken = () => fail(409, "Ce lien est déjà pris : choisis-en un autre", { code: "SLUG_TAKEN" });
   if (taken && taken.ownerId !== ownerId) slugTaken();
+  // The app does not send these yet: missing means unchanged.
+  const kept = (field: keyof typeof TERMS_FIELDS) =>
+    dto[field] === undefined ? (existing?.[field] ?? null) : dto[field]?.trim() || null;
   const data = {
     name: dto.name.trim(),
     slug,
@@ -250,6 +265,10 @@ async function saveShop(env: Env, ownerId: string, dto: ShopInput) {
     pickupAddress: dto.pickupAddress === undefined ? (existing?.pickupAddress ?? null) : dto.pickupAddress?.trim() || null,
     pickupLatitude: dto.pickupLatitude === undefined ? (existing?.pickupLatitude ?? null) : dto.pickupLatitude,
     pickupLongitude: dto.pickupLongitude === undefined ? (existing?.pickupLongitude ?? null) : dto.pickupLongitude,
+    hours: kept("hours"),
+    deliveryInfo: kept("deliveryInfo"),
+    deliveryDelay: kept("deliveryDelay"),
+    exchangePolicy: kept("exchangePolicy"),
   };
   assertPickup(data);
   try {
@@ -358,31 +377,81 @@ async function updateProduct(env: Env, sellerId: string, id: string, dto: Produc
   return productView(env, updated);
 }
 
-async function myOrders(db: Db, ownerId: string) {
+const ORDER_FIELDS = {
+  id: true,
+  code: true,
+  productId: true,
+  name: true,
+  variant: true,
+  quantity: true,
+  unitPrice: true,
+  createdAt: true,
+  buyerName: true,
+  buyerPhone: true,
+  deliveryAddress: true,
+  deliveryLatitude: true,
+  deliveryLongitude: true,
+  handedOverAt: true,
+  cancelledAt: true,
+  sessionId: true,
+  product: { select: { images: true } },
+  deliveries: { orderBy: { createdAt: "desc" }, take: 1 },
+} as const;
+type OrderRow = Prisma.MarketInquiryGetPayload<{ select: typeof ORDER_FIELDS }>;
+
+export type OrderState = "TO_CONFIRM" | "DELIVERING" | "WHATSAPP" | "DELIVERED" | "CANCELLED";
+
+/**
+ * Where an order stands for the shop. A delivery by Zedeka says it by itself;
+ * the shop marks the orders it settles on WhatsApp.
+ */
+function orderState(o: Pick<OrderRow, "handedOverAt" | "cancelledAt" | "deliveryAddress" | "deliveries">): OrderState {
+  const delivery = o.deliveries[0]?.status;
+  if (delivery === "DELIVERED" || o.handedOverAt) return "DELIVERED";
+  if (delivery === "PENDING" || delivery === "ACCEPTED" || delivery === "PICKED_UP") return "DELIVERING";
+  if (o.cancelledAt) return "CANCELLED";
+  return o.deliveryAddress ? "TO_CONFIRM" : "WHATSAPP";
+}
+
+function orderView(env: Env, { deliveries, product, ...o }: OrderRow) {
+  return {
+    ...o,
+    state: orderState({ ...o, deliveries }),
+    imageUrl: imageUrl(env, product && ids(product.images)[0]),
+    delivery: deliveries[0] ? deliveryView(deliveries[0]) : null,
+  };
+}
+
+async function myOrders(env: Env, ownerId: string) {
+  const db = prismaFor(env);
   const shop = await db.shop.findUnique({ where: { ownerId }, select: { id: true } });
   if (!shop) return [];
   const rows = await db.marketInquiry.findMany({
     where: { shopId: shop.id },
-    select: {
-      id: true,
-      code: true,
-      productId: true,
-      name: true,
-      variant: true,
-      quantity: true,
-      unitPrice: true,
-      createdAt: true,
-      buyerName: true,
-      buyerPhone: true,
-      deliveryAddress: true,
-      deliveryLatitude: true,
-      deliveryLongitude: true,
-      deliveries: { orderBy: { createdAt: "desc" }, take: 1 },
-    },
+    select: ORDER_FIELDS,
     orderBy: { createdAt: "desc" },
     take: 200,
   });
-  return rows.map(({ deliveries, ...o }) => ({ ...o, delivery: deliveries[0] ? deliveryView(deliveries[0]) : null }));
+  return rows.map((o) => orderView(env, o));
+}
+
+/** The shop closes an order itself, or opens it again after a mistake. */
+async function setOrderState(env: Env, ownerId: string, id: string, state: "DELIVERED" | "CANCELLED" | "OPEN") {
+  const db = prismaFor(env);
+  const now = new Date();
+  const { count } = await db.marketInquiry.updateMany({
+    where: {
+      id,
+      shop: { ownerId },
+      // Zedeka's own word wins while it has the parcel, and once delivered.
+      deliveries: { none: { status: { in: ["PENDING", "ACCEPTED", "PICKED_UP", "DELIVERED"] } } },
+    },
+    data: { handedOverAt: state === "DELIVERED" ? now : null, cancelledAt: state === "CANCELLED" ? now : null },
+  });
+  const order = await db.marketInquiry.findFirst({ where: { id, shop: { ownerId } }, select: ORDER_FIELDS });
+  if (!order) fail(404, "Commande introuvable");
+  if (!count) fail(409, "Cette commande est chez Zedeka : annule d’abord la livraison");
+  return orderView(env, order);
 }
 
 // --- The public Marché -----------------------------------------------------------
@@ -442,9 +511,10 @@ async function stats(db: Db) {
   const [shops, products, sellers] = await Promise.all([
     db.shop.count({ where: { suspendedAt: null } }),
     db.liveProduct.count({ where: VISIBLE }),
-    db.shop.findMany({ where: { suspendedAt: null }, select: { owner: { select: { profiles: { select: { level: true } } } } } }),
+    db.shop.findMany({ where: { suspendedAt: null }, select: { city: true, owner: { select: { profiles: { select: { level: true } } } } } }),
   ]);
-  return { shops, products, verifiedShops: sellers.filter((s) => s.owner.profiles.some((p) => p.level >= 2)).length };
+  const cities = [...new Set(sellers.map((s) => s.city).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "fr"));
+  return { cities, shops, products, verifiedShops: sellers.filter((s) => s.owner.profiles.some((p) => p.level >= 2)).length };
 }
 
 interface MarketQuery {
@@ -526,7 +596,7 @@ async function product(env: Env, id: string) {
       ...PRODUCT_FIELDS,
       sellerId: true,
       category: { select: { id: true, name: true, emoji: true } },
-      seller: { select: { shop: { select: { ...SHOP_CARD, ...DELIVERY_FIELDS } } } },
+      seller: { select: { shop: { select: { ...SHOP_CARD, ...DELIVERY_FIELDS, ...TERMS_FIELDS } } } },
     },
   });
   if (!p) fail(404, "Produit introuvable");
@@ -544,6 +614,7 @@ async function product(env: Env, id: string) {
     description: p.description,
     category: p.category,
     zedeka: offeredBy(shop, await deliveryEnabled(env, db)),
+    terms: terms(shop),
     live: lives.get(p.sellerId) ?? null,
     more: more.map((m) => publicProduct(env, m, shop)),
   };
@@ -597,6 +668,7 @@ async function shop(env: Env, slug: string) {
     select: {
       ...SHOP_CARD,
       ...DELIVERY_FIELDS,
+      ...TERMS_FIELDS,
       ownerId: true,
       description: true,
       address: true,
@@ -616,6 +688,7 @@ async function shop(env: Env, slug: string) {
     live: lives.get(s.ownerId) ?? null,
     description: s.description,
     address: s.address,
+    terms: terms(s),
     zedeka: offeredBy(s, await deliveryEnabled(env, db)),
     whatsappUrl: whatsappOrderLink(s.whatsapp, `Bonjour, je viens de votre boutique sur Viewzo Marché.`),
     products: s.owner.liveProducts.map((p) => publicProduct(env, p, s)),
@@ -726,7 +799,10 @@ async function orderSession(db: Db, sessionId: string | undefined, sellerId: str
  * pages. Empty while the live module is off.
  */
 export async function liveBadges(db: Db, sellerIds: string[]) {
-  const badges = new Map<string, { sessionId: string; status: "LIVE" | "SCHEDULED"; at: Date; tiktokUrl: string }>();
+  const badges = new Map<
+    string,
+    { sessionId: string; status: "LIVE" | "SCHEDULED"; at: Date; title: string; with: string | null; tiktokUrl: string }
+  >();
   if (!sellerIds.length || !(await isModuleEnabled(db, "LIVE_SALES"))) return badges;
   const now = Date.now();
   const sessions = await db.liveSession.findMany({
@@ -739,7 +815,7 @@ export async function liveBadges(db: Db, sellerIds: string[]) {
     },
     // As PostgreSQL's DESC: sessions not started yet first.
     orderBy: [{ startedAt: { sort: "desc", nulls: "first" } }, { scheduledAt: "asc" }],
-    select: { id: true, status: true, scheduledAt: true, startedAt: true, tiktokUsername: true, live: { select: { sellerId: true } } },
+    select: { id: true, status: true, scheduledAt: true, startedAt: true, tiktokUsername: true, live: { select: { sellerId: true, title: true } }, creator: { select: { firstName: true } } },
   });
   for (const s of sessions) {
     const current = badges.get(s.live.sellerId);
@@ -749,6 +825,9 @@ export async function liveBadges(db: Db, sellerIds: string[]) {
       sessionId: s.id,
       status: running ? "LIVE" : "SCHEDULED",
       at: (running ? s.startedAt : s.scheduledAt) ?? new Date(),
+      title: s.live.title,
+      // The creator who sells, when it is not the shop itself.
+      with: s.creator?.firstName ?? null,
       tiktokUrl: tiktokLiveUrl(s.tiktokUsername),
     });
   }
@@ -926,24 +1005,125 @@ async function hideProduct(env: Env, actor: StaffActor, id: string, hide: boolea
   return { id, hiddenAt, hiddenReason };
 }
 
-function staffReports(db: Db, actor: StaffActor, open = true) {
+const ORDERS_WINDOW_MS = 30 * 24 * 3600 * 1000;
+
+/** The reports with what is needed to judge them: the product, and the shop's record. */
+async function staffReports(env: Env, actor: StaffActor, open = true) {
   const scope = countryScope(actor);
-  return db.marketReport.findMany({
+  const db = prismaFor(env);
+  const rows = await db.marketReport.findMany({
     where: {
       ...(open ? { resolvedAt: null } : { resolvedAt: { not: null } }),
       ...(scope ? { shop: { country: { in: scope } } } : {}),
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: open ? { createdAt: "asc" } : { resolvedAt: "desc" },
     take: 200,
     select: {
       id: true,
       reason: true,
+      question: true,
+      askedAt: true,
+      answer: true,
+      answeredAt: true,
       createdAt: true,
       resolvedAt: true,
-      shop: { select: { id: true, slug: true, name: true, country: true } },
-      product: { select: { id: true, name: true, hiddenAt: true } },
+      shop: {
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          country: true,
+          createdAt: true,
+          suspendedAt: true,
+          owner: {
+            select: { profiles: { select: { level: true } }, _count: { select: { liveProducts: { where: VISIBLE } } } },
+          },
+          _count: {
+            select: { inquiries: { where: { createdAt: { gte: new Date(Date.now() - ORDERS_WINDOW_MS) } } }, reports: true },
+          },
+        },
+      },
+      product: { select: { id: true, name: true, price: true, stock: true, orders: true, images: true, hiddenAt: true } },
     },
   });
+  return rows.map(({ shop: { owner, _count, ...shop }, product, ...r }) => ({
+    ...r,
+    shop: {
+      ...shop,
+      verified: owner.profiles.some((p) => p.level >= 2),
+      products: owner._count.liveProducts,
+      ordersMonth: _count.inquiries,
+      reports: _count.reports,
+    },
+    product: product && {
+      id: product.id,
+      name: product.name,
+      price: product.price,
+      stock: product.stock,
+      orders: product.orders,
+      hiddenAt: product.hiddenAt,
+      imageUrl: imageUrl(env, ids(product.images)[0]),
+    },
+  }));
+}
+
+/** Asks the shop about a report; it answers from "Ma boutique". */
+async function askShop(env: Env, actor: StaffActor, id: string, question: string) {
+  const db = prismaFor(env);
+  const report = await db.marketReport.findUnique({
+    where: { id },
+    select: { shop: { select: { country: true, ownerId: true } }, product: { select: { name: true } } },
+  });
+  if (!report) fail(404, "Signalement introuvable");
+  assertCountry(actor, report.shop.country);
+  assertNotSelf(actor, report.shop.ownerId);
+  const now = new Date();
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE "MarketReport" SET "question" = ?, "askedAt" = ?, "answer" = NULL, "answeredAt" = NULL WHERE "id" = ? AND "resolvedAt" IS NULL`,
+    ).bind(question, dbDate(now), id),
+    auditStatement(
+      env,
+      { actor, action: "market.report.ask", entity: "MarketReport", entityId: id, reason: question },
+      { onlyIfChanged: true },
+      now,
+    ),
+  ]);
+  if (claimed.meta.changes !== 1) fail(409, "Ce signalement est déjà classé");
+  await notify(env, report.shop.ownerId, {
+    type: "SHOP_QUESTION",
+    title: report.product ? `Question sur « ${report.product.name} »` : "Question sur ta boutique",
+    body: question,
+    link: "/boutique/questions",
+  });
+  return { id, question, askedAt: now };
+}
+
+/** What the team asked this shop. The buyer's complaint itself is not shown. */
+const shopQuestions = (db: Db, ownerId: string) =>
+  db.marketReport.findMany({
+    where: { shop: { ownerId }, askedAt: { not: null } },
+    orderBy: { askedAt: "desc" },
+    take: 50,
+    select: {
+      id: true,
+      question: true,
+      askedAt: true,
+      answer: true,
+      answeredAt: true,
+      resolvedAt: true,
+      product: { select: { id: true, name: true } },
+    },
+  });
+
+async function answerQuestion(env: Env, ownerId: string, id: string, answer: string) {
+  const db = prismaFor(env);
+  const { count } = await db.marketReport.updateMany({
+    where: { id, shop: { ownerId }, askedAt: { not: null }, answeredAt: null, resolvedAt: null },
+    data: { answer, answeredAt: new Date() },
+  });
+  if (!count) fail(409, "Cette question n’attend plus de réponse");
+  return shopQuestions(db, ownerId);
 }
 
 async function resolveReport(env: Env, actor: StaffActor, id: string) {
@@ -1040,6 +1220,10 @@ const shopSpec: Spec = {
   pickupAddress: { optional: true, rules: [isString, maxLength(200)] },
   pickupLatitude: { optional: true, rules: [isNumber, min(-90), max(90)] },
   pickupLongitude: { optional: true, rules: [isNumber, min(-180), max(180)] },
+  hours: { optional: true, rules: [isString, maxLength(160)] },
+  deliveryInfo: { optional: true, rules: [isString, maxLength(200)] },
+  deliveryDelay: { optional: true, rules: [isString, maxLength(80)] },
+  exchangePolicy: { optional: true, rules: [isString, maxLength(200)] },
 };
 
 const productSpec = (partial: boolean): Spec => ({
@@ -1194,7 +1378,15 @@ sellerMarket.delete("/products/:id", async (c) => {
   return c.body(null, 204);
 });
 
-sellerMarket.get("/orders", async (c) => c.json(await myOrders(prismaFor(c.env), c.var.userId)));
+sellerMarket.get("/orders", async (c) => c.json(await myOrders(c.env, c.var.userId)));
+
+sellerMarket.patch("/orders/:id", async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ state: "DELIVERED" | "CANCELLED" | "OPEN" }>(c, {
+    state: { rules: [isEnum(["DELIVERED", "CANCELLED", "OPEN"])] },
+  });
+  return c.json(await setOrderState(c.env, c.var.userId, id, dto.state));
+});
 
 // "Confirmer et envoyer à Zedeka" (again after a cancellation or release).
 sellerMarket.post("/orders/:id/delivery", async (c) =>
@@ -1204,6 +1396,13 @@ sellerMarket.post("/orders/:id/delivery", async (c) =>
 sellerMarket.post("/orders/:id/delivery/cancel", async (c) =>
   c.json(await cancelDelivery(c.env, c.var.userId, uuidParam(c.req.param("id")))),
 );
+
+sellerMarket.get("/questions", async (c) => c.json(await shopQuestions(prismaFor(c.env), c.var.userId)));
+
+sellerMarket.post("/questions/:id/answer", async (c) => {
+  const dto = await body<{ answer: string }>(c, { answer: { rules: [isString, maxLength(1000), matches(/\S{2,}/)] } });
+  return c.json(await answerQuestion(c.env, c.var.userId, uuidParam(c.req.param("id")), dto.answer.trim()));
+});
 
 /**
  * Back-office, /staff/market: every member sees the shops of their
@@ -1270,12 +1469,18 @@ staffMarket.post("/products/:id/show", ...moderation, async (c) => {
 });
 
 staffMarket.get("/reports", ...anyStaff, async (c) =>
-  c.json(await staffReports(prismaFor(c.env), c.var.staff, c.req.query("done") !== "1")),
+  c.json(await staffReports(c.env, c.var.staff, c.req.query("done") !== "1")),
 );
 
 staffMarket.post("/reports/:id/resolve", ...moderation, async (c) =>
   c.json(await resolveReport(c.env, c.var.staff, uuidParam(c.req.param("id")))),
 );
+
+staffMarket.post("/reports/:id/ask", ...moderation, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ question: string }>(c, { question: { rules: [isString, maxLength(500), matches(/\S{3,}/)] } });
+  return c.json(await askShop(c.env, c.var.staff, id, dto.question.trim()));
+});
 
 staffMarket.get("/categories", ...anyStaff, async (c) =>
   c.json(

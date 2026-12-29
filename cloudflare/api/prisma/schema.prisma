@@ -90,6 +90,7 @@ model User {
   shopImages       ShopImage[]
   campaignUploads  CampaignUpload[]
   termsAcceptances TermsAcceptance[]
+  staffNotes       StaffNote[]
 
   @@unique([country, priorityRank])
 }
@@ -149,6 +150,18 @@ model AuditLog {
   @@index([entity, entityId, createdAt])
   @@index([actorId, createdAt])
   @@index([createdAt])
+}
+
+// What the team writes down about a person, for colleagues only.
+model StaffNote {
+  id        String   @id @default(uuid())
+  userId    String
+  authorId  String?
+  body      String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 model UserProfile {
@@ -441,7 +454,8 @@ model CampaignFile {
   purpose    CampaignFilePurpose
   kind       CampaignFileKind
   name       String
-  key        String              @unique
+  // Shared by the files of a campaign made again from another one.
+  key        String
   mimeType   String
   sizeBytes  Int
   // SHA-256 of the file; for one sent in parts, "etag:" and R2's own checksum.
@@ -452,6 +466,7 @@ model CampaignFile {
 
   @@index([ownerId, createdAt])
   @@index([campaignId])
+  @@index([key])
 }
 
 // A campaign file being sent in parts (src/campaign-uploads.ts), so a cut only
@@ -534,6 +549,8 @@ model Campaign {
   completedAt       DateTime?
   // Escrow given back after the closing, in FCFA; spent keeps what was paid.
   refunded          Int               @default(0)
+  // The refused or finished campaign this one was made from.
+  copiedFromId      String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
   advertiser        User              @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
@@ -543,6 +560,7 @@ model Campaign {
 
   @@index([status, createdAt])
   @@index([advertiserId, createdAt])
+  @@index([copiedFromId])
 }
 
 // One task per platform of a campaign; creators accept it and post on that network.
@@ -820,6 +838,9 @@ model Payment {
   // Large withdrawals need a second finance approval by someone else.
   firstApprovedById String?
   firstApprovedAt   DateTime?
+  // Put on hold by the finance team, and why; the person reads it.
+  heldAt            DateTime?
+  holdReason        String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   completedAt       DateTime?
@@ -846,6 +867,10 @@ enum NotificationType {
   LIVE_UPDATED
   LIVE_REMINDER
   MARKET_DELIVERY
+  // Written by the team to one person, from their file.
+  TEAM_MESSAGE
+  // The team wants to know something about a product or the shop.
+  SHOP_QUESTION
   // For the super admins: something failed (src/alerts.ts).
   OPS_ALERT
 }
@@ -977,6 +1002,12 @@ model Shop {
   pickupAddress   String?
   pickupLatitude  Float?
   pickupLongitude Float?
+  // Written by the shop, shown to buyers: opening hours, how it delivers, how
+  // long that takes, and what can be exchanged.
+  hours           String?
+  deliveryInfo    String?
+  deliveryDelay   String?
+  exchangePolicy  String?
   // Set by the team; a suspended shop and its products leave the Marché.
   suspendedAt     DateTime?
   suspendReason   String?
@@ -1039,6 +1070,9 @@ model MarketInquiry {
   deliveryAddress   String?
   deliveryLatitude  Float?
   deliveryLongitude Float?
+  // Set by the shop for the orders it settles on WhatsApp.
+  handedOverAt      DateTime?
+  cancelledAt       DateTime?
   createdAt         DateTime         @default(now())
   deliveries        MarketDelivery[]
   shop              Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
@@ -1100,6 +1134,11 @@ model MarketReport {
   reason     String
   reporterId String?
   ipHash     String?
+  // What the team asked the shop, and what it answered.
+  question   String?
+  askedAt    DateTime?
+  answer     String?
+  answeredAt DateTime?
   resolvedAt DateTime?
   resolvedBy String?
   createdAt  DateTime     @default(now())
