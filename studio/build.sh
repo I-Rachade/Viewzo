@@ -39,5 +39,5 @@ cd "$out"
 rm -rf src
 node "$here/viewzo.mjs" "$out/dist" "$VIEWZO_API_URL" "$here"
 cp "$here/wrangler.jsonc" "$out/"
-npm init -y > /dev/null
+echo '{ "name": "viewzo-studio", "private": true }' > package.json
 npm install --no-audit --no-fund --no-save "wrangler@$WRANGLER_VERSION" > /dev/null
