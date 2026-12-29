@@ -277,11 +277,16 @@ class _ProductEditorScreenState extends State<ProductEditorScreen> {
                 ),
               ],
             ),
-            Fold(
-              title: 'Plus de détails',
-              hint: 'Tailles, état, description',
-              open: _was != null,
-              child: _details(),
+            Panel(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              children: [
+                Fold(
+                  title: 'Plus de détails',
+                  hint: 'Tailles, état, description',
+                  open: _was != null,
+                  child: _details(),
+                ),
+              ],
             ),
             if (_error != null)
               ErrorNote(_error, margin: const EdgeInsets.only(bottom: 12)),

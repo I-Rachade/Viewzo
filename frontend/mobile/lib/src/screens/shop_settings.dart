@@ -35,6 +35,23 @@ const _texts = [
   'exchangePolicy',
 ];
 
+class _FoldPanel extends StatelessWidget {
+  const _FoldPanel({
+    required this.title,
+    required this.hint,
+    required this.child,
+  });
+  final String title;
+  final String hint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    children: [Fold(title: title, hint: hint, child: child)],
+  );
+}
+
 /// The shop's page: who it is and what buyers need to know. Without a shop,
 /// the way to open one.
 class ShopSettings extends StatefulWidget {
@@ -200,7 +217,7 @@ class _ShopSettingsState extends State<ShopSettings> {
             ),
           ],
         ),
-        Fold(
+        _FoldPanel(
           title: 'Où te trouver',
           hint: 'Pays, ville, adresse, TikTok',
           child: Column(
@@ -209,6 +226,7 @@ class _ShopSettingsState extends State<ShopSettings> {
             children: [
               CountrySelect(
                 api: widget.store.api,
+                named: true,
                 value: _country,
                 onChanged: (c) => setState(() => _country = c),
               ),
@@ -218,7 +236,7 @@ class _ShopSettingsState extends State<ShopSettings> {
             ],
           ),
         ),
-        Fold(
+        _FoldPanel(
           title: 'Ce que l’acheteur veut savoir',
           hint: 'Horaires, livraison, échange, présentation',
           child: Column(

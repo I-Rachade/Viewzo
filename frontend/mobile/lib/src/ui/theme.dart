@@ -294,6 +294,13 @@ ShadThemeData buildShadTheme(Brightness brightness) {
       muted: ShadTextDefaultTheme.muted(family: _body)
           .copyWith(color: mutedForeground),
     ),
+    // What one types is in full ink; only the examples are grey.
+    inputTheme: ShadInputTheme(
+      style: ShadTextDefaultTheme.p(family: _body)
+          .copyWith(color: foreground, fontSize: 16, height: 1.4),
+      decoration: ShadDecoration(color: surface),
+    ),
+    selectTheme: ShadSelectTheme(decoration: ShadDecoration(color: surface)),
     // A light thumb on both tracks, so it never reads like a hole.
     switchTheme: const ShadSwitchTheme(thumbColor: Colors.white),
     buttonSizesTheme: const ShadButtonSizesTheme(

@@ -632,8 +632,6 @@ class _MyShopTabState extends State<MyShopTab> {
           icon: LucideIcons.radio,
           margin: EdgeInsets.only(bottom: 14),
         ),
-      for (final l in lives)
-        if (_isComing(l)) _live(l),
       VzButton(
         'Annoncer mon live',
         icon: LucideIcons.radio,
@@ -649,6 +647,8 @@ class _MyShopTabState extends State<MyShopTab> {
             then(BookCreatorScreen(store: store, products: onSale)),
       ),
       const SizedBox(height: 14),
+      for (final l in lives)
+        if (_isComing(l)) _live(l),
       if (past.isNotEmpty) const SectionTitle('Déjà faits'),
       for (final l in past) _live(l),
     ];

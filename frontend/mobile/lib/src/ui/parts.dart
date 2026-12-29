@@ -474,48 +474,65 @@ class _RowItemState extends State<RowItem> {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: LayoutBuilder(
-          builder: (context, constraints) => Row(
-            spacing: 12,
-            children: [
-              ?widget.leading ??
-                  (widget.icon == null
-                      ? null
-                      : IconTile(widget.icon!, tone: widget.tone)),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 1,
-                  children: [
-                    Text(
-                      widget.title,
-                      style: theme.textTheme.p.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                        height: 1.3,
-                      ),
-                    ),
-                    if (widget.subtitle case final subtitle?)
+          builder: (context, constraints) {
+            // On a small phone, or with large letters, what is on the right
+            // goes under the text instead of breaking its words.
+            final room =
+                constraints.maxWidth /
+                MediaQuery.textScalerOf(context).scale(1);
+            final under =
+                room < 280 &&
+                (widget.trailing is Pill ||
+                    widget.trailing is Text ||
+                    widget.trailing is Column);
+            return Row(
+              spacing: 12,
+              children: [
+                ?widget.leading ??
+                    (widget.icon == null
+                        ? null
+                        : IconTile(widget.icon!, tone: widget.tone)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 1,
+                    children: [
                       Text(
-                        subtitle,
-                        style: theme.textTheme.muted.copyWith(
-                          fontSize: 13,
-                          height: 1.35,
+                        widget.title,
+                        style: theme.textTheme.p.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                          height: 1.3,
                         ),
                       ),
-                  ],
-                ),
-              ),
-              // What is on the right never takes more than half the row.
-              if (widget.trailing case final trailing?)
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * 0.5,
+                      if (widget.subtitle case final subtitle?)
+                        Text(
+                          subtitle,
+                          style: theme.textTheme.muted.copyWith(
+                            fontSize: 13,
+                            height: 1.35,
+                          ),
+                        ),
+                      if (under)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: widget.trailing,
+                        ),
+                    ],
                   ),
-                  child: trailing,
                 ),
-              if (widget.onTap != null) const Chevron(),
-            ],
-          ),
+                // What is on the right never takes more than half the row.
+                if (widget.trailing case final trailing? when !under)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth * 0.5,
+                    ),
+                    child: trailing,
+                  ),
+                if (widget.onTap != null) const Chevron(),
+              ],
+            );
+          },
         ),
       ),
     );
