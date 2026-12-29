@@ -57,7 +57,8 @@ team.get("/overview", requireAuth, requireStaff(), async (c) => {
   const [accounts, campaigns, withdrawals, assignments, alerts, identity, disputes, overdueDisputes] = await Promise.all([
     db.socialAccount.count({ where: { status: "PENDING", user } }),
     countCampaignsToReview(c.env, scope),
-    db.payment.count({ where: { kind: "PAYOUT", status: "REQUESTED", user } }),
+    // One on hold waits for something else than the team.
+    db.payment.count({ where: { kind: "PAYOUT", status: "REQUESTED", heldAt: null, user } }),
     db.taskAssignment.count({ where: toReview }),
     // Posts to review that the fraud rules flag.
     db.taskAssignment.count({ where: { ...toReview, riskScore: { gte: ALERT_SCORE } } }),

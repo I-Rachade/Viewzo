@@ -526,7 +526,9 @@ export async function staffList(env: Env, actor: StaffActor, status?: LiveSaleSt
     },
     select: {
       ...LIVE_SELECT,
-      seller: { select: { id: true, firstName: true, phone: true, email: true, country: true } },
+      seller: {
+        select: { id: true, firstName: true, phone: true, email: true, country: true, shop: { select: { name: true } } },
+      },
       sessions: { select: STAFF_SESSION_SELECT, orderBy: { createdAt: "asc" } },
       _count: { select: { leads: true, comments: true } },
     },

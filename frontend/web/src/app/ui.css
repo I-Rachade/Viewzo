@@ -1332,6 +1332,7 @@ table.lines {
 
   .lines td[data-label]::before {
     content: attr(data-label);
+    flex: none;
     color: var(--muted);
     font-weight: 400;
   }
@@ -2329,7 +2330,8 @@ button.choice[aria-pressed="true"] {
   align-items: start;
 }
 
-.fields .hint {
+.fields .hint,
+.stack .hint {
   font-weight: 400;
 }
 
@@ -2917,5 +2919,960 @@ a.part:hover strong {
 
   .wide-only-grid {
     display: none;
+  }
+}
+
+/* ---- Back-office ------------------------------------------------------- */
+
+.search-box.slim {
+  width: 320px;
+  gap: 10px;
+  padding: 0 14px;
+  border-radius: 12px;
+}
+
+.search-box.slim input {
+  min-height: 44px;
+  font-size: 0.92rem;
+}
+
+.section-title {
+  margin: 6px 0 -4px;
+  font-size: 1.12rem;
+}
+
+button.danger-link,
+button.link.danger-link {
+  color: var(--danger);
+}
+
+small.under {
+  display: block;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+/* What is known, one line each. */
+dl.facts {
+  margin: 0;
+}
+
+.facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 42px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.facts > div:last-child {
+  border-bottom: 0;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: break-word;
+  max-width: 75%;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The six queues. */
+.queue-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+a.panel.queue-card {
+  gap: 2px;
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color var(--fast) ease;
+}
+
+a.queue-card:hover {
+  border-color: var(--accent);
+}
+
+.queue-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.queue-top .pill {
+  align-self: center;
+}
+
+.queue-card > strong {
+  font: 800 1.7rem / 1.2 var(--display);
+}
+
+.queue-card > small {
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 400;
+}
+
+.queue-card.done > strong {
+  color: var(--muted);
+}
+
+/* A queue beside the file that is open. */
+.desk {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.panel.desk-list {
+  gap: 2px;
+  padding: 8px;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+
+.desk-list button {
+  flex: none;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+.desk-list button:hover {
+  background: var(--bg);
+}
+
+.desk-list button[aria-current] {
+  background: var(--accent-tint);
+}
+
+.desk-list button > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.desk-list small {
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 400;
+}
+
+.desk-list .pill {
+  align-self: center;
+  flex: none;
+}
+
+.desk-file {
+  min-width: 0;
+}
+
+.desk .desk-back {
+  display: none;
+}
+
+.desk-single {
+  max-width: 860px;
+}
+
+.panel.file {
+  gap: 16px;
+  padding: 22px;
+}
+
+.file .panel-head {
+  align-items: flex-start;
+}
+
+.file h2 {
+  font-size: 1.2rem;
+}
+
+.file .panel-head .muted,
+.payout-head .muted {
+  margin-top: 2px;
+  font-size: 0.9rem;
+}
+
+.file-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.file-checks > div,
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.field-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.file-actions > .link.danger-link {
+  margin-left: auto;
+}
+
+.file-actions.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.ticks {
+  display: flex;
+  flex-direction: column;
+}
+
+label.tick {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+  font-weight: 400;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.tick input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 1px 0 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.file-checks .tick {
+  align-items: center;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+}
+
+.file-checks .tick input {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  label.tick {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+ul.passed {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px 20px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.passed li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.passed svg {
+  flex: none;
+  padding: 3px;
+  box-sizing: content-box;
+  border-radius: 7px;
+  background: var(--paid-tint);
+  color: var(--paid-on-tint);
+}
+
+.passed .not-ok svg {
+  background: var(--refused-tint);
+  color: var(--refused-on-tint);
+}
+
+/* Scores of an identity check. */
+.scores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.score {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.score > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.score > b {
+  font: 800 1.35rem var(--display);
+}
+
+.score > small {
+  color: var(--muted);
+}
+
+.versions p {
+  color: var(--text);
+}
+
+.progress.good > span {
+  background: var(--paid);
+}
+
+.progress.mid > span {
+  background: #e5a100;
+}
+
+/* A campaign to accept: as the creator sees it, and what to check. */
+.campaign-file {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.creator-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+
+.creator-card > img,
+.creator-card > video {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+  border-radius: 10px;
+  object-fit: contain;
+  background: var(--bg);
+}
+
+.creator-card audio {
+  width: 100%;
+}
+
+.creator-card > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.9rem;
+}
+
+.creator-card > ul span {
+  display: block;
+  color: var(--muted);
+}
+
+.creator-card > ul li + li {
+  margin-top: 8px;
+}
+
+.no-picture {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 150px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--accent-tint);
+  color: var(--on-accent-tint);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+/* Both sides of a dispute. */
+.versions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.versions .inset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.versions small {
+  margin-top: auto;
+}
+
+.version-shot img {
+  display: block;
+  width: 100%;
+  height: 170px;
+  border-radius: 10px;
+  object-fit: cover;
+  object-position: top;
+}
+
+.choices.outcomes {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.payout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.payout-head > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.payout-head > .big {
+  white-space: nowrap;
+}
+
+/* A person in a list: letters on a tint, so that only my own is filled. */
+.payout-head .avatar,
+.who .avatar,
+.member .avatar,
+.list-row > .avatar {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  background: var(--accent-tint);
+  color: var(--on-accent-tint);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.thumb.small {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.lines td .pill {
+  align-self: center;
+}
+
+.bar-row.selects {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+/* One post: the files on the left, the decision always in sight. */
+.post-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.panel.decision {
+  border: 2px solid var(--accent);
+}
+
+input.views-input {
+  font: 800 1.35rem var(--display);
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.compare.one {
+  grid-template-columns: minmax(0, 340px);
+}
+
+.compare a {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: #0f0e15;
+  color: #fff;
+  text-decoration: none;
+  overflow: hidden;
+}
+
+.compare .last {
+  outline: 3px solid var(--accent);
+}
+
+.compare img {
+  display: block;
+  width: 100%;
+  height: min(56vh, 460px);
+  object-fit: contain;
+}
+
+.compare a > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+}
+
+.compare strong {
+  font: 800 1.2rem var(--display);
+}
+
+.compare small {
+  color: #b3b0c4;
+}
+
+/* Drawn for a whole page, shown in half of one. */
+.post-file .chart text {
+  font-size: 20px;
+}
+
+.shot-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: -4px;
+  padding: 4px;
+}
+
+.shot-strip button {
+  flex: none;
+  flex-direction: column;
+  gap: 0;
+  min-height: 48px;
+  padding: 6px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.shot-strip b {
+  color: var(--text);
+}
+
+.shot-strip [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+ol.story {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.92rem;
+}
+
+.story li {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 4px 12px;
+}
+
+.story time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.said {
+  grid-column: 2;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.button.start {
+  align-self: flex-start;
+}
+
+.panel.more-options {
+  padding-block: 4px;
+}
+
+/* A reported product. */
+.report-file {
+  display: grid;
+  grid-template-columns: minmax(0, 240px) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.report-file.no-photo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.report-file > img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  object-fit: cover;
+}
+
+.report-file > .no-picture {
+  aspect-ratio: 1;
+}
+
+/* Money in and out, month by month. */
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.chart-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.chart-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+i.in {
+  background: #5b3df5;
+}
+
+i.out {
+  background: #ff6b6b;
+}
+
+.bars {
+  display: flex;
+  height: 200px;
+  gap: 4px;
+}
+
+.bars-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin-bottom: 26px;
+  padding-right: 6px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bars-month {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px 10px 0 0;
+}
+
+.bars-month.on {
+  background: var(--bg);
+}
+
+.bars-month > div {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bars-month i {
+  width: min(20px, 34%);
+  border-radius: 4px 4px 0 0;
+}
+
+.bars-month > span {
+  height: 26px;
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1;
+  text-align: center;
+}
+
+.dot-tone {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.dot-tone.good {
+  background: var(--paid);
+}
+
+.dot-tone.bad {
+  background: var(--coral);
+}
+
+.dot-tone.wait {
+  background: #e5a100;
+}
+
+/* The team. */
+.member .pill {
+  align-self: center;
+}
+
+.table-scroll {
+  /* Holds the hidden words of the table. */
+  position: relative;
+  overflow-x: auto;
+}
+
+table.rights {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.rights th,
+.rights td {
+  padding: 11px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+
+.rights th:first-child {
+  min-width: 130px;
+  padding-left: 0;
+  text-align: left;
+}
+
+.rights tbody th {
+  font-weight: 600;
+}
+
+.rights tr:last-child > * {
+  border-bottom: 0;
+}
+
+.rights thead th {
+  padding-top: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.rights td {
+  color: var(--muted);
+}
+
+.rights td svg {
+  color: var(--paid-text);
+}
+
+/* What stops when a module is switched off. */
+.panel.leaving {
+  border: 2px solid var(--danger);
+}
+
+.country-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0 28px;
+}
+
+.country-grid .switch-line {
+  border-bottom: 1px solid var(--border);
+}
+
+.add-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.add-line > label {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.add-line > label.tiny {
+  flex: 0 0 90px;
+}
+
+.add-line > button {
+  min-height: 50px;
+}
+
+@media (max-width: 1100px) {
+  .desk {
+    grid-template-columns: 250px minmax(0, 1fr);
+  }
+
+  .campaign-file {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .versions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .post-file {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The decision comes after what it is about. */
+  .post-file > .col:last-child {
+    display: contents;
+  }
+}
+
+@media (max-width: 760px) {
+  .page-head > .page-actions:has(.search-box),
+  .search-box.slim {
+    width: auto;
+    flex: 1 1 100%;
+  }
+
+  .queue-cards {
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  a.panel.queue-card {
+    padding: 14px;
+  }
+
+  .queue-top {
+    flex-wrap: wrap;
+  }
+
+  .desk {
+    display: block;
+  }
+
+  .panel.desk-list {
+    max-height: none;
+  }
+
+  .desk:not(.open) .desk-file,
+  .desk.open .desk-list {
+    display: none;
+  }
+
+  .desk.open .desk-back {
+    display: inline-flex;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .panel.file {
+    padding: 16px;
+  }
+
+  .file-actions:not(.pair) > * {
+    flex: 1 1 100%;
+  }
+
+  .payout-head > .big {
+    flex: 1 1 100%;
+  }
+
+  .report-file {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-file > img,
+  .report-file > .no-picture {
+    aspect-ratio: 16 / 10;
+  }
+
+  .compare {
+    gap: 8px;
+  }
+
+  .compare img {
+    height: 44vh;
+  }
+
+  .story li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+
+  .said {
+    grid-column: 1;
+  }
+
+  .list-row.member {
+    flex-wrap: wrap;
+  }
+
+  .member .list-text {
+    flex-basis: calc(100% - 60px);
+  }
+
+  .bar-row.selects > * {
+    flex: 1 1 140px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  input[type="checkbox"] {
+    color-scheme: dark;
   }
 }

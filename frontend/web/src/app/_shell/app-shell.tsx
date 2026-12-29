@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
+import { CAN_PAY, StaffOverview } from "@/lib/api";
 import { isLegalPath, LEGAL_LINKS } from "@/lib/legal";
 import { Logo } from "../logo";
 import { OAUTH_CONNECTIONS } from "./features";
@@ -131,6 +132,131 @@ const TABS: Record<Mode, string[]> = {
   ADVERTISER: ["/dashboard", "/campaigns", "/boutique", "/portefeuille"],
 };
 
+const inStaff = (path: string) =>
+  path === "/staff" || path.startsWith("/staff/");
+
+const STAFF_TABS = [
+  "/staff",
+  "/staff/publications",
+  "/staff/comptes",
+  "/staff/litiges",
+  "/staff/utilisateurs",
+];
+
+/** The menu of the back-office. Each member sees what their role opens. */
+function staffMenu(
+  staff: StaffOverview | null,
+  live: boolean,
+  market: boolean,
+): { title?: string; items: Item[] }[] {
+  const role = staff?.me.staffRole;
+  const pays = !!role && CAN_PAY.includes(role);
+  const admin = role === "SUPER_ADMIN";
+  const when = (shown: boolean, item: Item) => (shown ? [item] : []);
+  return [
+    {
+      items: [
+        {
+          href: "/staff",
+          label: "Vue d’ensemble",
+          short: "Aperçu",
+          icon: "home",
+        },
+      ],
+    },
+    {
+      title: "À traiter",
+      items: [
+        {
+          href: "/staff/publications",
+          label: "Publications",
+          icon: "list",
+          count: staff?.assignments,
+          match: ["/staff/publications/"],
+        },
+        {
+          href: "/staff/comptes",
+          label: "Comptes réseaux",
+          short: "Comptes",
+          icon: "at",
+          count: staff?.accounts,
+        },
+        {
+          href: "/staff/identites",
+          label: "Identités",
+          icon: "shield",
+          count: staff?.identity,
+        },
+        {
+          href: "/staff/campagnes",
+          label: "Campagnes",
+          icon: "megaphone",
+          count: staff?.campaigns,
+        },
+        {
+          href: "/staff/litiges",
+          label: "Litiges",
+          icon: "alert",
+          count: staff?.disputes,
+        },
+        ...when(pays, {
+          href: "/staff/retraits",
+          label: "Retraits",
+          icon: "card",
+          count: staff?.withdrawals,
+        }),
+      ],
+    },
+    {
+      title: "Suivre",
+      items: [
+        {
+          href: "/staff/utilisateurs",
+          label: "Utilisateurs",
+          short: "Personnes",
+          icon: "users",
+          match: ["/staff/createurs/"],
+        },
+        ...when(live, {
+          href: "/staff/lives",
+          label: "Lives TikTok",
+          icon: "live",
+        }),
+        ...when(market, {
+          href: "/staff/marche",
+          label: "Marché",
+          icon: "shop",
+        }),
+        ...when(pays, {
+          href: "/staff/finances",
+          label: "Finances",
+          icon: "chart",
+        }),
+      ],
+    },
+    ...(admin
+      ? [
+          {
+            title: "Régler",
+            items: [
+              {
+                href: "/staff/equipe",
+                label: "Équipe et rôles",
+                icon: "users",
+              },
+              {
+                href: "/staff/reglages",
+                label: "Pays et modules",
+                icon: "globe",
+              },
+              { href: "/staff/journal", label: "Journal", icon: "file" },
+            ] satisfies Item[],
+          },
+        ]
+      : []),
+  ];
+}
+
 /**
  * The frame around every logged-in page: a side menu on wide screens, a
  * drawer and a bottom tab bar on phones.
@@ -138,7 +264,6 @@ const TABS: Record<Mode, string[]> = {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const query = useSearchParams();
   const {
     user,
     mode,
@@ -214,84 +339,24 @@ export function AppShell({ children }: { children: ReactNode }) {
     { href: HELP_PAGE, label: "Aide", icon: "help" },
     profile,
   ];
-  const tabs = [
-    ...main.filter((item) => TABS[mode].includes(item.href)),
-    profile,
-  ];
-  const backOffice: Item[] = user.isStaff
-    ? [
-        { href: "/staff", label: "Vue d’ensemble", icon: "shield" },
-        {
-          href: "/staff/publications",
-          label: "Publications",
-          icon: "list",
-          count: staff?.assignments,
-          match: ["/staff/publications/", "/staff/createurs/"],
-        },
-        {
-          href: "/staff/publications?alertes=1",
-          label: "Alertes fraude",
-          icon: "alert",
-          count: staff?.alerts,
-        },
-        {
-          href: "/staff?tab=accounts",
-          label: "Comptes réseaux",
-          icon: "check",
-          count: staff?.accounts,
-        },
-        {
-          href: "/staff?tab=campaigns",
-          label: "Campagnes à valider",
-          icon: "megaphone",
-          count: staff?.campaigns,
-        },
-        {
-          href: "/staff?tab=withdrawals",
-          label: "Retraits",
-          icon: "card",
-          count: staff?.withdrawals,
-        },
-        ...(liveOn
-          ? [
-              {
-                href: "/staff?tab=lives",
-                label: "Lives TikTok",
-                icon: "live",
-              } satisfies Item,
-            ]
-          : []),
-        ...(marketOn
-          ? [
-              {
-                href: "/staff?tab=market",
-                label: "Marché",
-                icon: "shop",
-              } satisfies Item,
-            ]
-          : []),
-        { href: "/staff?tab=team", label: "Équipe", icon: "users" },
-        ...(staff?.me.staffRole === "SUPER_ADMIN"
-          ? [
-              {
-                href: "/staff?tab=modules",
-                label: "Modules",
-                icon: "toggle",
-              } satisfies Item,
-            ]
-          : []),
-      ]
-    : [];
+  const atWork = user.isStaff && inStaff(pathname);
+  const waitingStaff = staff
+    ? staff.assignments +
+      staff.accounts +
+      staff.identity +
+      staff.campaigns +
+      staff.disputes +
+      (CAN_PAY.includes(staff.me.staffRole) ? staff.withdrawals : 0)
+    : 0;
 
-  const isActive = (item: Item) => {
-    const [path, wanted] = item.href.split("?");
-    if (wanted) {
-      return pathname === path && query.toString().includes(wanted);
-    }
-    // "/staff?tab=…" and "?alertes=1" have their own line in the menu.
-    if (pathname === path) return !query.has("tab") && !query.has("alertes");
-    return !!item.match?.some((m) => pathname.startsWith(m));
-  };
+  const isActive = (item: Item) =>
+    pathname === item.href ||
+    !!item.match?.some((m) => pathname.startsWith(m));
+
+  const groups = atWork ? staffMenu(staff, liveOn, marketOn) : [];
+  const tabs = atWork
+    ? groups.flatMap((g) => g.items).filter((i) => STAFF_TABS.includes(i.href))
+    : [...main.filter((item) => TABS[mode].includes(item.href)), profile];
 
   const link = (item: Item) => (
     <Link
@@ -320,38 +385,60 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className={`sidebar${open ? " open" : ""}`}>
         <Link
-          href="/dashboard"
+          href={atWork ? "/staff" : "/dashboard"}
           className="sidebar-brand"
           onClick={() => setOpen(false)}
         >
           <Logo size={30} />
           Viewzo
         </Link>
-        {types.has("CREATOR") && types.has("ADVERTISER") && (
-          <div className="mode-switch" role="group" aria-label="Profil affiché">
-            {(["CREATOR", "ADVERTISER"] as Mode[]).map((m) => (
-              <button
-                key={m}
-                className={mode === m ? "on" : ""}
-                aria-pressed={mode === m}
-                onClick={() => setMode(m)}
+        {atWork ? (
+          groups.map((g, i) => (
+            <nav
+              key={g.title ?? i}
+              className="nav-group"
+              aria-label={g.title ?? "Back-office"}
+            >
+              {g.title && <p className="nav-title">{g.title}</p>}
+              {g.items.map(link)}
+            </nav>
+          ))
+        ) : (
+          <>
+            {types.has("CREATOR") && types.has("ADVERTISER") && (
+              <div
+                className="mode-switch"
+                role="group"
+                aria-label="Profil affiché"
               >
-                {m === "CREATOR" ? "Créateur" : "Annonceur"}
-              </button>
-            ))}
-          </div>
-        )}
-        <nav className="nav-group" aria-label="Menu">
-          {main.map(link)}
-        </nav>
-        {backOffice.length > 0 && (
-          <nav className="nav-group" aria-label="Back-office">
-            <p className="nav-title">Back-office</p>
-            {backOffice.map(link)}
-          </nav>
+                {(["CREATOR", "ADVERTISER"] as Mode[]).map((m) => (
+                  <button
+                    key={m}
+                    className={mode === m ? "on" : ""}
+                    aria-pressed={mode === m}
+                    onClick={() => setMode(m)}
+                  >
+                    {m === "CREATOR" ? "Créateur" : "Annonceur"}
+                  </button>
+                ))}
+              </div>
+            )}
+            <nav className="nav-group" aria-label="Menu">
+              {main.map(link)}
+              {user.isStaff &&
+                link({
+                  href: "/staff",
+                  label: "Back-office",
+                  icon: "shield",
+                  count: waitingStaff,
+                })}
+            </nav>
+          </>
         )}
         <nav className="nav-group foot" aria-label="Mon compte">
-          {foot.map(link)}
+          {atWork
+            ? link({ href: "/dashboard", label: "Mon espace", icon: "back" })
+            : foot.map(link)}
         <button className="nav-item logout" onClick={signOut}>
           <Icon name="logout" />
           <span>Se déconnecter</span>

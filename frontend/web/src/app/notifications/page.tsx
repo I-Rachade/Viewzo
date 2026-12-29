@@ -36,6 +36,8 @@ const NEWS_LOOK: Record<string, [IconName, Tone]> = {
   LIVE_UPDATED: ["live", "accent"],
   LIVE_REMINDER: ["live", "pending"],
   MARKET_DELIVERY: ["truck", "accent"],
+  TEAM_MESSAGE: ["chat", "accent"],
+  SHOP_QUESTION: ["shop", "pending"],
   OPS_ALERT: ["alert", "refused"],
 };
 

@@ -113,7 +113,11 @@ export default function IdentityPage() {
         <section className="panel">{state}</section>
       ) : (
         <Capture
-          refused={check?.status === "DECLINED" ? (check.reason ?? "") : null}
+          again={
+            check?.status === "DECLINED" || (check?.status === "ABANDONED" && check.reason)
+              ? { asked: check.status === "ABANDONED", reason: check.reason ?? "" }
+              : null
+          }
           onSent={async () => {
             setView(await identityApi.status());
             updateUser(await api.me());
@@ -125,11 +129,11 @@ export default function IdentityPage() {
 }
 
 function Capture({
-  refused,
+  again,
   onSent,
 }: {
-  // Why the last try was refused; null when it was not.
-  refused: string | null;
+  // Why the last try has to be made again: refused, or asked by the team.
+  again: { asked: boolean; reason: string } | null;
   onSent: () => Promise<void>;
 }) {
   const [step, setStep] = useState(0);
@@ -170,10 +174,12 @@ function Capture({
 
   return (
     <>
-      {refused !== null && (
+      {again && (
         <p className="note refused" role="status">
-          Ta dernière demande a été refusée. {refused} Reprends les photos
-          ci-dessous.
+          {again.asked
+            ? "L’équipe a besoin de nouvelles photos."
+            : "Ta dernière demande a été refusée."}{" "}
+          {again.reason} Reprends les photos ci-dessous.
         </p>
       )}
       <div className="split">

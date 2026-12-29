@@ -1839,7 +1839,18 @@ export function staffSessions(db: Db, actor: StaffActor, payout?: LivePayoutStat
     select: {
       ...SESSION_SELECT,
       creator: { select: { id: true, firstName: true, country: true } },
-      live: { select: { id: true, title: true, demo: true, mode: true, startsAt: true, endsAt: true, budget: true } },
+      live: {
+        select: {
+          id: true,
+          title: true,
+          demo: true,
+          mode: true,
+          startsAt: true,
+          endsAt: true,
+          budget: true,
+          seller: { select: { firstName: true, shop: { select: { name: true } } } },
+        },
+      },
       lastSeenAt: true,
     },
     // As PostgreSQL's DESC: lives not ended yet first.

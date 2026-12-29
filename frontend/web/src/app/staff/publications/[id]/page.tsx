@@ -1,102 +1,122 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   ACCOUNT_STATUS_LABELS,
-  CONTENT_TYPE_LABELS,
   contactOf,
   formatFcfa,
   MIN_PAID_VIEWS,
+  nameOf,
   NETWORK_LABELS,
   PostDecision,
   PostDossier,
+  ProofView,
   REVIEW_STATUS_LABELS,
   REVIEW_STATUS_TONES,
   staffPostsApi,
 } from "@/lib/api";
-import { count } from "@/lib/format";
+import { gain, TASK_LABELS } from "@/lib/creator";
+import { count, day, dayTime, plural } from "@/lib/format";
+import { Icon } from "../../../_shell/icons";
+import { PageHead } from "../../../_ui/page-head";
+import { countryName } from "../../../country-select";
 import { LoadingCard } from "../../../loading-card";
 import { Toast } from "../../../toast";
 import { ViewsChart } from "../../../views-chart";
-import { RiskBadge } from "../../_sections/risk-badge";
-import { DATE } from "../../_sections/use-queue";
-import { useSession } from "../../../_shell/session";
-import { useStaffOnly } from "../../_sections/use-staff";
-import { confirmed } from "../../_sections/confirm";
+import { useAsk } from "../../_sections/ask";
+import { Facts, RiskPill, Tick } from "../../_sections/parts";
+import { useMember } from "../../_sections/use-staff";
 
 const SOURCE_LABELS = {
-  CREATOR: "déclaré avec une capture",
+  CREATOR: "capture",
   STAFF: "validé par l’équipe",
-  API: "relevé sur la plateforme",
+  API: "relevé automatique",
 } as const;
 
-// Decisions that pay or can't be taken back are confirmed first.
-const CONFIRM: Partial<Record<PostDecision, (views: number) => string>> = {
-  VALIDATE: (views) =>
-    `Valider ${count(views)} vues ? Le créateur est payé pour ces vues.`,
-  REJECT: () =>
-    "Refuser cette publication ? Les gains encore bloqués sont repris et le créateur ne pourra plus rien envoyer.",
-  SUSPEND_ACCOUNT: () =>
-    "Suspendre ce compte réseau ? Le créateur ne recevra plus de tâches sur ce réseau.",
-  REMOVED: () =>
-    "Publication supprimée ? Elle est refusée et ses gains encore retenus sont repris.",
-};
+const FIXES = [
+  "La capture est illisible",
+  "Le hashtag manque",
+  "Le nombre de vues n’est pas visible",
+  "La publication est introuvable",
+];
 
-// Decisions the creator gets no reason for.
-const NO_REASON: PostDecision[] = ["VALIDATE", "STILL_ONLINE"];
+type Shot = ProofView & { fileUrl: string };
 
-// Everything about one post, and the decisions the team can take on it.
 export default function PostDossierPage() {
   const { id } = useParams<{ id: string }>();
-  const allowed = useStaffOnly();
-  const { refreshStaff } = useSession();
+  const me = useMember();
+  if (!me) return <LoadingCard />;
+  return (
+    <Dossier key={id} id={id} canDecide={me.moderates} refresh={me.refresh} />
+  );
+}
+
+/** Everything about one post, and what the team can decide on it. */
+function Dossier({
+  id,
+  canDecide,
+  refresh,
+}: {
+  id: string;
+  canDecide: boolean;
+  refresh: () => void;
+}) {
+  const router = useRouter();
   const [post, setPost] = useState<PostDossier | null>(null);
+  // The posts to review, to go from one to the next.
+  const [line, setLine] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [views, setViews] = useState(0);
-  const [reason, setReason] = useState("");
+  const { ask, dialog } = useAsk();
 
   const load = useCallback(
-    () =>
-      staffPostsApi.get(id).then(
-        (p) => {
-          setPost(p);
-          // Default to the most trustworthy count: the platform's, else the latest.
-          const api = p.snapshots.filter((s) => s.source === "API").at(-1);
-          setViews(Math.max(p.validViews, api?.views ?? p.latestViews));
-        },
-        (e) => setError((e as Error).message),
-      ),
+    () => staffPostsApi.get(id).then(setPost, (e) => setError((e as Error).message)),
     [id],
   );
-
   useEffect(() => {
-    if (allowed) load();
-  }, [allowed, load]);
+    void load();
+    staffPostsApi.list({ status: "TO_REVIEW" }).then(
+      (r) => setLine(r.items.map((p) => p.id)),
+      () => {},
+    );
+  }, [load]);
 
-  async function decide(decision: PostDecision, done: string) {
-    if (!NO_REASON.includes(decision) && !reason.trim()) {
-      setError("Écris la raison, le créateur la verra.");
-      return;
-    }
-    const question = CONFIRM[decision];
-    if (question && !confirmed(question(views))) return;
+  if (!post) {
+    return error ? (
+      <p className="note refused" role="alert">
+        {error}
+      </p>
+    ) : (
+      <LoadingCard />
+    );
+  }
+
+  const place = line.indexOf(id);
+  const before = place > 0 ? line[place - 1] : null;
+  const after = line.filter((x) => x !== id)[Math.max(place, 0)] ?? null;
+  const open = (to: string) => router.push(`/staff/publications/${to}`);
+
+  async function decide(
+    decision: PostDecision,
+    done: string,
+    more: { views?: number; reason?: string } = {},
+    goOn = false,
+  ) {
     setBusy(true);
     setError(null);
     try {
-      setPost(
-        await staffPostsApi.review(id, {
-          decision,
-          views: decision === "VALIDATE" ? views : undefined,
-          reason: NO_REASON.includes(decision) ? undefined : reason.trim(),
-        }),
-      );
-      setReason("");
+      const updated = await staffPostsApi.review(id, { decision, ...more });
+      refresh();
+      if (goOn) {
+        if (after) open(after);
+        else router.push("/staff/publications");
+        return;
+      }
+      setPost(updated);
       setToast(done);
-      refreshStaff();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -104,368 +124,566 @@ export default function PostDossierPage() {
     }
   }
 
-  if (!allowed || (!post && !error)) return <LoadingCard />;
-  if (!post) return <p className="error">{error}</p>;
-
   const c = post.creator;
-  const statusAccount = post.network === "WHATSAPP_STATUS";
-  const duration =
-    post.campaign.minDurationSec || post.campaign.maxDurationSec
-      ? `${post.campaign.minDurationSec ?? 0} à ${post.campaign.maxDurationSec ?? "…"} s`
-      : null;
+  const name = nameOf(c);
+  const onStatus = post.network === "WHATSAPP_STATUS";
+  const audience = onStatus ? c.account?.avgStatusViews : c.account?.followers;
 
   return (
-    <div className="full" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="page">
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
-      <Link href="/staff/publications" className="hint">
-        ← Publications
-      </Link>
-      <div className="panel">
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <h1 style={{ marginRight: "auto" }}>
-            {contactOf(c)} · #{post.campaign.code} · {NETWORK_LABELS[post.network]}
-          </h1>
-          <RiskBadge score={post.riskScore} />
-          <span className={`pill ${REVIEW_STATUS_TONES[post.reviewStatus]}`}>
-            {REVIEW_STATUS_LABELS[post.reviewStatus]}
+      {dialog}
+      <PageHead
+        title={`${name} · ${post.campaign.title}`}
+        hint={
+          <span className="with-pill">
+            {[
+              NETWORK_LABELS[post.network],
+              !onStatus && c.account && `@${c.account.handle.replace(/^@/, "")}`,
+              audience != null &&
+                (onStatus
+                  ? `${count(audience)} vues par statut`
+                  : plural(audience, "abonné")),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            <span className={`pill ${REVIEW_STATUS_TONES[post.reviewStatus]}`}>
+              {REVIEW_STATUS_LABELS[post.reviewStatus]}
+            </span>
           </span>
-        </div>
-        {post.reviewReason && <p className="error">{post.reviewReason}</p>}
-      </div>
+        }
+      >
+        <Link className="button small secondary" href="/staff/publications">
+          Liste
+        </Link>
+        <button
+          type="button"
+          className="small secondary"
+          disabled={!before}
+          onClick={() => before && open(before)}
+        >
+          Précédent
+        </button>
+        <button
+          type="button"
+          className="small secondary"
+          disabled={!after}
+          onClick={() => after && open(after)}
+        >
+          Suivant
+        </button>
+      </PageHead>
+      {post.reviewReason && (
+        <p className="note pending">
+          <b>Dernier motif :</b> {post.reviewReason}
+        </p>
+      )}
 
-      <div className="dossier">
-        <div>
-          <section className="panel">
-            <h2>Évolution des vues</h2>
-            <ViewsChart
-              label="Vues de la publication dans le temps"
-              points={post.snapshots.map((s) => ({
-                at: new Date(s.takenAt).getTime(),
-                views: s.views,
-                kind: s.source,
-              }))}
-              formatX={(t) => DATE.format(new Date(t))}
-            />
-            <div className="legend">
-              <span>
-                <i style={{ background: "var(--accent)" }} />
-                Capture du créateur
-              </span>
-              <span>
-                <i style={{ background: "var(--paid)" }} />
-                Relevé automatique
-              </span>
-              <span>
-                <i style={{ background: "var(--ink)" }} />
-                Validé par l’équipe
-              </span>
-            </div>
-            {post.snapshots.length > 0 && (
-              <div className="table-wrap">
-                <table className="data">
-                  <tbody>
-                    {[...post.snapshots].reverse().map((s, i) => (
-                      <tr key={i}>
-                        <td>{DATE.format(new Date(s.takenAt))}</td>
-                        <td className="num">{count(s.views)}</td>
-                        <td>
-                          {SOURCE_LABELS[s.source]}
-                          {s.by ? ` (${s.by})` : ""}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="panel">
-            <h2>Preuves</h2>
-            {post.postUrl && (
-              <a href={post.postUrl} target="_blank" rel="noreferrer">
-                {post.postUrl}
-              </a>
-            )}
-            {post.proofs.some((p) => p.fileUrl) ? (
-              <div className="shots">
-                {post.proofs
-                  .filter((p) => p.fileUrl)
-                  .map((p) => (
-                    <a
-                      key={p.id}
-                      className="shot"
-                      href={p.fileUrl!}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {/* Signed links from the API; next/image can't optimize them. */}
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={p.fileUrl!} alt={`Capture du ${DATE.format(new Date(p.uploadedAt))}`} />
-                      <span>
-                        {DATE.format(new Date(p.uploadedAt))}
-                        <br />
-                        {(p.declaredViews == null ? "?" : count(p.declaredViews))} vues
-                      </span>
-                    </a>
-                  ))}
-              </div>
-            ) : (
-              <p className="hint">
-                {post.proofs.some((p) => p.fileErasedAt)
-                  ? "Captures effacées : la durée de conservation est passée. Les vues et les dates restent."
-                  : "Aucune capture envoyée."}
-              </p>
-            )}
-            {post.proofs.length > 0 && (
-              <div className="table-wrap">
-                <table className="data">
-                  <thead>
-                    <tr>
-                      <th>Envoi</th>
-                      <th>Prise</th>
-                      <th>Appareil</th>
-                      <th>Adresse IP</th>
-                      <th>Empreinte</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {post.proofs.map((p) => (
-                      <tr key={p.id}>
-                        <td>
-                          {p.kind === "LINK" ? "Lien" : "Capture"} ·{" "}
-                          {DATE.format(new Date(p.uploadedAt))}
-                        </td>
-                        <td>{p.capturedAt ? DATE.format(new Date(p.capturedAt)) : "—"}</td>
-                        <td>{p.deviceId?.slice(0, 8) ?? "—"}</td>
-                        <td>{p.ip ?? "—"}</td>
-                        <td>{p.sha256?.slice(0, 10) ?? "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="panel">
-            <h2>Brief à respecter</h2>
-            <dl className="kv">
-              <dt>Campagne</dt>
-              <dd>
-                #{post.campaign.code} {post.campaign.title}
-              </dd>
-              <dt>Format</dt>
-              <dd>{CONTENT_TYPE_LABELS[post.contentType]}</dd>
-              <dt>Langue</dt>
-              <dd>
-                {post.campaign.language}
-                {post.campaign.faceRequired ? " · visage visible" : ""}
-                {duration ? ` · ${duration}` : ""}
-              </dd>
-              {post.campaign.mandatoryElements.length > 0 && (
-                <>
-                  <dt>À inclure</dt>
-                  <dd>{post.campaign.mandatoryElements.join(", ")}</dd>
-                </>
-              )}
-              {post.campaign.forbiddenElements.length > 0 && (
-                <>
-                  <dt>Interdit</dt>
-                  <dd>{post.campaign.forbiddenElements.join(", ")}</dd>
-                </>
-              )}
-              <dt>Hashtag</dt>
-              <dd>#{post.campaign.code}</dd>
-              <dt>Éléments fournis</dt>
-              <dd>
-                {post.campaign.assetUrls.length
-                  ? post.campaign.assetUrls.map((u, i) => (
-                      <a key={u} href={u} target="_blank" rel="noreferrer">
-                        Élément {i + 1}{" "}
-                      </a>
-                    ))
-                  : "—"}
-              </dd>
-            </dl>
-          </section>
-        </div>
-
-        <div>
-          <section className="panel">
-            <h2>Décision</h2>
-            <label>
-              Total des vues à valider
-              <input
-                id="views"
-                type="number"
-                min={post.validViews}
-                value={views || ""}
-                onChange={(e) => setViews(Number(e.target.value))}
-              />
-            </label>
-            <p className="hint">
-              Gain prévu pour {count(post.latestViews)} vues
-              déclarées : {formatFcfa(post.expectedEarning)} ({post.creatorRatePer1000}{" "}
-              FCFA / 1 000). Déjà validé : {count(post.validViews)} vues,{" "}
-              {formatFcfa(post.earned)}. Rien n’est payé sous{" "}
-              {count(MIN_PAID_VIEWS)} vues validées.
-            </p>
-            <button
-              disabled={busy || views < post.validViews}
-              onClick={() => decide("VALIDATE", "Publication validée")}
-            >
-              Valider {count(views)} vues
-            </button>
-            <label>
-              Raison (visible par le créateur)
-              <textarea
-                id="reason"
-                value={reason}
-                maxLength={500}
-                placeholder="Ex. : le hashtag manque sur la capture"
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </label>
-            <div className="actions">
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => decide("NEEDS_FIX", "Correction demandée")}
-              >
-                Demander une correction
-              </button>
-              <button
-                className="coral"
-                disabled={busy}
-                onClick={() => decide("REJECT", "Publication refusée")}
-              >
-                Refuser
-              </button>
-              <button
-                className="secondary"
-                disabled={busy || !c.account || c.account.status === "SUSPENDED"}
-                onClick={() => decide("SUSPEND_ACCOUNT", "Compte suspendu")}
-              >
-                Suspendre le compte
-              </button>
-            </div>
-            {error && <p className="error">{error}</p>}
-          </section>
-
-          {(post.onlineCheckDue || post.onlineCheckedAt) && (
-            <section className="panel">
-              <h2>Contrôle à J+30</h2>
-              {post.onlineCheckedAt ? (
-                <p>
-                  {post.stillOnline ? "Toujours en ligne" : "Supprimée"}, contrôlé le{" "}
-                  {DATE.format(new Date(post.onlineCheckedAt))}.
-                </p>
-              ) : (
-                <>
-                  <p className="hint">
-                    Ouvre le lien et vérifie que la publication est encore en ligne. Si
-                    elle a été supprimée, écris la raison ci-dessus : les gains encore
-                    retenus sont repris, ceux déjà disponibles restent au créateur.
-                  </p>
-                  <div className="actions">
-                    <button
-                      disabled={busy}
-                      onClick={() => decide("STILL_ONLINE", "Contrôle enregistré")}
-                    >
-                      Toujours en ligne
-                    </button>
-                    <button
-                      className="coral"
-                      disabled={busy}
-                      onClick={() => decide("REMOVED", "Publication supprimée")}
-                    >
-                      Supprimée
-                    </button>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
-
-          <section className="panel">
-            <h2>Signaux de fraude</h2>
-            {post.signals.length === 0 && (
-              <div className="signal">
-                <span className="pill paid">OK</span>
-                <p>Aucun signal pour cette publication.</p>
-              </div>
-            )}
-            {post.signals.map((s) => (
-              <div key={s.code} className="signal">
-                <span className={`pill ${s.level === "HIGH" ? "refused" : "pending"}`}>
-                  {s.level === "HIGH" ? "Haut" : "Moyen"}
-                </span>
-                <p>{s.message}</p>
-              </div>
-            ))}
-          </section>
-
-          <section className="panel">
-            <h2>Créateur</h2>
-            <dl className="kv">
-              <dt>Contact</dt>
-              <dd>
-                <Link href={`/staff/createurs/${c.id}`}>{contactOf(c)}</Link> · {c.country}
-              </dd>
-              <dt>Niveau</dt>
-              <dd>
-                {c.level} · inscrit le {DATE.format(new Date(c.createdAt))}
-              </dd>
-              <dt>Compte</dt>
-              <dd>
-                {c.account
-                  ? `${c.account.handle} · ${ACCOUNT_STATUS_LABELS[c.account.status]}`
-                  : "—"}
-              </dd>
-              <dt>Audience</dt>
-              <dd>
-                {statusAccount
-                  ? `${(c.account?.avgStatusViews == null ? "?" : count(c.account?.avgStatusViews))} vues / statut en moyenne`
-                  : `${(c.account?.followers == null ? "?" : count(c.account?.followers))} abonnés`}
-              </dd>
-              <dt>Historique</dt>
-              <dd>
-                {c.history.validated} validée{c.history.validated > 1 ? "s" : ""},{" "}
-                {c.history.rejected} refusée{c.history.rejected > 1 ? "s" : ""},{" "}
-                {c.history.toReview + c.history.needsFix} en cours
-              </dd>
-              {c.sharedDevice.length > 0 && (
-                <>
-                  <dt>Même appareil</dt>
-                  <dd>
-                    {c.sharedDevice.map((u) => (
-                      <Link key={u.id} href={`/staff/createurs/${u.id}`}>
-                        {contactOf(u)}{" "}
-                      </Link>
-                    ))}
-                  </dd>
-                </>
-              )}
-            </dl>
-          </section>
-
+      <div className="post-file">
+        <div className="col">
+          <Compare post={post} />
+          <div className="split even">
+            <Evolution post={post} />
+            <Asked post={post} />
+          </div>
+          <Technical post={post} />
           <section className="panel">
             <h2>Chronologie</h2>
-            <div className="timeline">
+            <ol className="story">
               {post.timeline.map((t, i) => (
-                <div key={i}>
-                  <time>{DATE.format(new Date(t.at))}</time>
+                <li key={i}>
+                  <time>{dayTime(t.at)}</time>
                   <span>
                     {t.label}
                     {t.by ? ` · ${t.by}` : ""}
                   </span>
-                </div>
+                </li>
               ))}
+            </ol>
+          </section>
+        </div>
+
+        <div className="col">
+          {canDecide && (
+            <Decision
+              post={post}
+              busy={busy}
+              error={error}
+              more={!!after}
+              onDecide={decide}
+              ask={ask}
+            />
+          )}
+          <section className="panel">
+            <div className="panel-head">
+              <h2>{post.signals.length > 1 ? "Signaux à regarder" : "Signal à regarder"}</h2>
+              <RiskPill score={post.riskScore} />
             </div>
+            {post.signals.map((s) => (
+              <p
+                key={s.code}
+                className={`note ${s.level === "HIGH" ? "refused" : "pending"}`}
+              >
+                {s.message}
+              </p>
+            ))}
+            {!post.signals.length && (
+              <p className="note paid">Aucun signal sur cette publication.</p>
+            )}
+            {c.sharedDevice.length > 0 && (
+              <p>
+                Même téléphone ou connexion que{" "}
+                {c.sharedDevice.map((u, i) => (
+                  <span key={u.id}>
+                    {i > 0 && ", "}
+                    <Link href={`/staff/createurs/${u.id}`}>{nameOf(u)}</Link>
+                  </span>
+                ))}
+                .
+              </p>
+            )}
+          </section>
+          <section className="panel">
+            <div className="panel-head">
+              <h2>Créateur</h2>
+              <Link href={`/staff/createurs/${c.id}`}>Ouvrir le dossier</Link>
+            </div>
+            <Facts
+              lines={[
+                ["Contact", contactOf(c)],
+                ["Pays", countryName(c.country)],
+                ["Niveau", String(c.level)],
+                [
+                  "Validées",
+                  `${c.history.validated} sur ${c.history.validated + c.history.rejected}`,
+                ],
+                [
+                  "En cours",
+                  c.history.toReview + c.history.needsFix > 0 &&
+                    String(c.history.toReview + c.history.needsFix),
+                ],
+                ["Compte", c.account && ACCOUNT_STATUS_LABELS[c.account.status]],
+                ["Inscription", day(c.createdAt)],
+              ]}
+            />
+            {c.profileUrl && (
+              <a
+                className="button small secondary"
+                href={c.profileUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Ouvrir le profil {NETWORK_LABELS[post.network]}
+              </a>
+            )}
           </section>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Two screenshots side by side: the last two, or any two. */
+function Compare({ post }: { post: PostDossier }) {
+  const shots = post.proofs.filter((p): p is PostDossier["proofs"][number] & Shot => !!p.fileUrl);
+  const [picked, setPicked] = useState<string[]>([]);
+  const pair = picked.length
+    ? shots.filter((s) => picked.includes(s.id))
+    : shots.slice(-2);
+  const erased = post.proofs.some((p) => p.fileErasedAt);
+  const gap =
+    pair.length === 2
+      ? (new Date(pair[1].uploadedAt).getTime() -
+          new Date(pair[0].uploadedAt).getTime()) /
+        3_600_000
+      : 0;
+
+  function pick(id: string) {
+    const now = pair.map((s) => s.id);
+    if (now.includes(id)) return;
+    // Takes the place of the older one.
+    setPicked([...now.slice(-1), id]);
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>{pair.length === 2 ? "Comparer deux captures" : "Capture"}</h2>
+        <span className="muted">
+          {[
+            plural(shots.length, "capture"),
+            pair.length === 2 &&
+              (gap >= 1
+                ? `${gap < 48 ? `${Math.round(gap)} h` : plural(Math.round(gap / 24), "jour")} entre les deux`
+                : "moins d’1 h entre les deux"),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </div>
+      {post.postUrl && (
+        <a
+          className="button small secondary start"
+          href={post.postUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <Icon name="link" size={17} />
+          Voir la publication
+        </a>
+      )}
+      {pair.length ? (
+        <div className={`compare${pair.length === 1 ? " one" : ""}`}>
+          {pair.map((s, i) => (
+            <a
+              key={s.id}
+              className={i === pair.length - 1 ? "last" : ""}
+              href={s.fileUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {/* Signed links from the API; next/image can't optimize them. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={s.fileUrl} alt={`Capture du ${dayTime(s.uploadedAt)}`} />
+              <span>
+                <strong>
+                  {s.declaredViews === null
+                    ? "Vues non dites"
+                    : `${count(s.declaredViews)} vues`}
+                </strong>
+                <small>{dayTime(s.uploadedAt)}</small>
+              </span>
+            </a>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">
+          {erased
+            ? "Captures effacées : la durée de conservation est passée. Les vues et les dates restent."
+            : "Aucune capture envoyée."}
+        </p>
+      )}
+      {shots.length > 2 && (
+        <div className="shot-strip" role="group" aria-label="Autres captures">
+          {shots.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={pair.some((p) => p.id === s.id)}
+              onClick={() => pick(s.id)}
+            >
+              {day(s.uploadedAt)}
+              {s.declaredViews !== null && <b>{count(s.declaredViews)}</b>}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Evolution({ post }: { post: PostDossier }) {
+  return (
+    <section className="panel">
+      <h2>Évolution</h2>
+      {post.snapshots.length > 2 && (
+        <ViewsChart
+          label="Vues de la publication dans le temps"
+          points={post.snapshots.map((s) => ({
+            at: new Date(s.takenAt).getTime(),
+            views: s.views,
+            kind: s.source,
+          }))}
+          formatX={(t) => day(t)}
+        />
+      )}
+      {post.snapshots.length ? (
+        <dl className="facts">
+          {post.snapshots.map((s, i) => (
+            <div key={i}>
+              <dt>
+                {dayTime(s.takenAt)}
+                <small> · {SOURCE_LABELS[s.source]}</small>
+              </dt>
+              <dd>{count(s.views)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="muted">Aucun relevé pour l’instant.</p>
+      )}
+    </section>
+  );
+}
+
+/** The brief, to tick while looking at the post. Nothing is saved. */
+function Asked({ post }: { post: PostDossier }) {
+  const b = post.campaign;
+  const length =
+    b.minDurationSec && b.maxDurationSec
+      ? `${b.minDurationSec} à ${b.maxDurationSec} secondes`
+      : b.maxDurationSec
+        ? `${b.maxDurationSec} secondes au plus`
+        : b.minDurationSec
+          ? `${b.minDurationSec} secondes au moins`
+          : null;
+  const lines = [
+    ...b.mandatoryElements,
+    b.faceRequired && "Visage visible",
+    length,
+    b.callToAction && `À la fin : ${b.callToAction}`,
+    `Hashtag #${b.code}`,
+    ...b.forbiddenElements.map((x) => `Sans : ${x}`),
+  ].filter((x): x is string => !!x);
+  const [seen, setSeen] = useState<string[]>([]);
+  return (
+    <section className="panel">
+      <h2>Ce qui était demandé</h2>
+      <p className="muted">{TASK_LABELS[post.contentType]}</p>
+      {b.keyMessage && <p>« {b.keyMessage} »</p>}
+      <div className="ticks">
+        {lines.map((text) => (
+          <Tick
+            key={text}
+            checked={seen.includes(text)}
+            onChange={(on) =>
+              setSeen(on ? [...seen, text] : seen.filter((x) => x !== text))
+            }
+          >
+            {text}
+          </Tick>
+        ))}
+      </div>
+      {b.assetUrls.length > 0 && (
+        <p>
+          {b.assetUrls.map((u, i) => (
+            <a key={u} href={u} target="_blank" rel="noreferrer nofollow">
+              Fichier fourni {i + 1}{" "}
+            </a>
+          ))}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** What only an investigation needs. */
+function Technical({ post }: { post: PostDossier }) {
+  if (!post.proofs.length) return null;
+  return (
+    <details className="panel more-options">
+      <summary>
+        <span>
+          Détails techniques
+          <span>Appareil, connexion et empreinte de chaque preuve</span>
+        </span>
+      </summary>
+      <table className="lines">
+        <thead>
+          <tr>
+            <th>Preuve</th>
+            <th>Prise</th>
+            <th>Appareil</th>
+            <th>Connexion</th>
+            <th>Empreinte</th>
+          </tr>
+        </thead>
+        <tbody>
+          {post.proofs.map((p) => (
+            <tr key={p.id}>
+              <td>
+                {p.kind === "LINK" ? "Lien" : "Capture"} · {dayTime(p.uploadedAt)}
+              </td>
+              <td data-label="Prise">
+                {p.capturedAt ? dayTime(p.capturedAt) : "–"}
+              </td>
+              <td data-label="Appareil">{p.deviceId?.slice(0, 8) ?? "–"}</td>
+              <td data-label="Connexion">{p.ip ?? "–"}</td>
+              <td data-label="Empreinte">{p.sha256?.slice(0, 10) ?? "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
+function Decision({
+  post,
+  busy,
+  error,
+  more,
+  onDecide,
+  ask,
+}: {
+  post: PostDossier;
+  busy: boolean;
+  error: string | null;
+  // Another post waits after this one.
+  more: boolean;
+  onDecide: (
+    decision: PostDecision,
+    done: string,
+    more?: { views?: number; reason?: string },
+    goOn?: boolean,
+  ) => void;
+  ask: ReturnType<typeof useAsk>["ask"];
+}) {
+  // The platform's own count when there is one, else the last one declared.
+  const [views, setViews] = useState(() => {
+    const read = post.snapshots.filter((s) => s.source === "API").at(-1);
+    return String(Math.max(post.validViews, read?.views ?? post.latestViews));
+  });
+  const n = Number(views);
+  const waiting = post.reviewStatus === "TO_REVIEW";
+  const earned = n < MIN_PAID_VIEWS ? 0 : gain(n, post.creatorRatePer1000);
+  const account = post.creator.account;
+
+  async function fix() {
+    const reason = await ask({
+      title: "Demander une correction ?",
+      text: "Le créateur peut renvoyer une capture ou un lien.",
+      action: "Envoyer",
+      reason: {
+        label: "Ce qu’il faut corriger, lu par le créateur",
+        ideas: FIXES,
+      },
+    });
+    if (reason) onDecide("NEEDS_FIX", "Correction demandée", { reason }, waiting);
+  }
+
+  async function refuse() {
+    const reason = await ask({
+      title: "Refuser cette publication ?",
+      text: "Les gains encore bloqués sont repris et le créateur ne peut plus rien envoyer pour elle.",
+      action: "Refuser",
+      danger: true,
+      reason: { label: "Motif, lu par le créateur" },
+    });
+    if (reason) onDecide("REJECT", "Publication refusée", { reason }, waiting);
+  }
+
+  async function suspend() {
+    const reason = await ask({
+      title: `Suspendre le compte ${NETWORK_LABELS[post.network]} ?`,
+      text: "Le créateur ne reçoit plus de tâches sur ce réseau.",
+      action: "Suspendre",
+      danger: true,
+      reason: { label: "Motif, lu par le créateur" },
+    });
+    if (reason) onDecide("SUSPEND_ACCOUNT", "Compte suspendu", { reason });
+  }
+
+  async function removed() {
+    const reason = await ask({
+      title: "La publication a été supprimée ?",
+      text: "Elle est refusée et ses gains encore retenus sont repris. Ceux déjà disponibles restent au créateur.",
+      action: "Confirmer",
+      danger: true,
+      reason: {
+        label: "Motif, lu par le créateur",
+        ideas: ["La publication n’est plus en ligne avant 30 jours"],
+      },
+    });
+    if (reason) onDecide("REMOVED", "Publication supprimée", { reason });
+  }
+
+  return (
+    <section className="panel decision">
+      <h2>Décision</h2>
+      {post.onlineCheckDue && (
+        <div className="stack">
+          <p className="note">
+            <b>Contrôle des 30 jours.</b> La publication est-elle encore en
+            ligne ?
+          </p>
+          <div className="file-actions pair">
+            <button
+              type="button"
+              className="small"
+              disabled={busy}
+              onClick={() => onDecide("STILL_ONLINE", "Contrôle enregistré")}
+            >
+              Oui, en ligne
+            </button>
+            <button
+              type="button"
+              className="small secondary danger-link"
+              disabled={busy}
+              onClick={removed}
+            >
+              Supprimée
+            </button>
+          </div>
+        </div>
+      )}
+      {post.onlineCheckedAt && (
+        <p className={`note ${post.stillOnline ? "paid" : "refused"}`}>
+          {post.stillOnline ? "Toujours en ligne" : "Supprimée"}, contrôlé le{" "}
+          {day(post.onlineCheckedAt)}.
+        </p>
+      )}
+      <label>
+        Vues à valider
+        <input
+          className="views-input"
+          type="number"
+          inputMode="numeric"
+          min={post.validViews}
+          value={views}
+          onChange={(e) => setViews(e.target.value)}
+        />
+      </label>
+      <p className="muted">
+        {n >= post.validViews
+          ? n < MIN_PAID_VIEWS
+            ? `Rien n’est payé sous ${count(MIN_PAID_VIEWS)} vues.`
+            : `Gain : ${formatFcfa(earned)}`
+          : `Déjà ${plural(post.validViews, "vue validée", "vues validées")} : le total ne peut pas baisser.`}
+        {post.earned > 0 && ` · ${formatFcfa(post.earned)} déjà comptés`}
+      </p>
+      <button
+        type="button"
+        disabled={busy || views === "" || n < post.validViews}
+        onClick={() =>
+          onDecide("VALIDATE", "Publication validée", { views: n }, waiting)
+        }
+      >
+        {waiting && more ? "Valider et suivant" : "Valider"}
+      </button>
+      <div className="file-actions pair">
+        <button
+          type="button"
+          className="small secondary"
+          disabled={busy}
+          onClick={fix}
+        >
+          À corriger
+        </button>
+        <button
+          type="button"
+          className="small secondary danger-link"
+          disabled={busy}
+          onClick={refuse}
+        >
+          Refuser
+        </button>
+      </div>
+      {account && account.status !== "SUSPENDED" && (
+        <button
+          type="button"
+          className="link danger-link"
+          disabled={busy}
+          onClick={suspend}
+        >
+          Suspendre le compte {NETWORK_LABELS[post.network]}
+        </button>
+      )}
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }

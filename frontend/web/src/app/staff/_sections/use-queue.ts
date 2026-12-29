@@ -1,42 +1,47 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { dayTime } from "@/lib/format";
 
-// One way to write a date; kept as an object for its callers.
-export const DATE = { format: (d: Date | number) => dayTime(d) };
-
-// Loads a back-office list and runs actions on it, reloading afterwards.
-export function useQueue<T>(load: () => Promise<T[]>, onChange: () => void) {
-  const [items, setItems] = useState<T[] | null>(null);
+/** Loads a list of the back-office and runs actions on it, reloading after. */
+export function useQueue<T>(load: () => Promise<T[]>, onChange?: () => void) {
+  const [state, setState] = useState<{
+    load: typeof load;
+    items: T[] | null;
+  }>({ load, items: null });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(
     () =>
-      load()
-        .then(setItems)
-        .catch((e) => setError((e as Error).message)),
+      load().then(
+        (items) => setState({ load, items }),
+        (e) => setError((e as Error).message),
+      ),
     [load],
   );
 
   useEffect(() => {
-    reload();
+    void reload();
   }, [reload]);
 
+  /** True once done; the error stays on the page otherwise. */
   async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
       await action();
       await reload();
-      onChange();
+      onChange?.();
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  return { items, error, busy, act };
+  // A list asked with another filter is not this one.
+  const items = state.load === load ? state.items : null;
+  return { items, error, busy, act, reload };
 }

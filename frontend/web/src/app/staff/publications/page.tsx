@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  contactOf,
+  nameOf,
   NETWORK_LABELS,
   PostQueue,
   PostReviewStatus,
@@ -14,101 +13,127 @@ import {
   StaffPostRow,
   staffPostsApi,
 } from "@/lib/api";
-import { count } from "@/lib/format";
+import { count, plural } from "@/lib/format";
+import { Icon } from "../../_shell/icons";
+import { Filters } from "../../_ui/filters";
+import { PageHead } from "../../_ui/page-head";
+import { Empty } from "../../_ui/parts";
 import { CountrySelect } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
-import { RiskBadge } from "../_sections/risk-badge";
-import { useStaffOnly } from "../_sections/use-staff";
-import { DATE } from "../_sections/use-queue";
+import { Initials, RiskPill, waited } from "../_sections/parts";
+import { useMember } from "../_sections/use-staff";
 
-const STATUSES: PostQueue[] = [
-  "TO_REVIEW",
-  "NEEDS_FIX",
-  "VALIDATED",
-  "REJECTED",
-  "ONLINE_CHECK",
-  "ALL",
+const FILTERS: { key: PostQueue; label: string }[] = [
+  { key: "TO_REVIEW", label: "À vérifier" },
+  { key: "NEEDS_FIX", label: "À corriger" },
+  { key: "VALIDATED", label: "Validées" },
+  { key: "REJECTED", label: "Refusées" },
+  { key: "ONLINE_CHECK", label: "Contrôle 30 jours" },
+  { key: "ALL", label: "Toutes" },
 ];
 
-const QUEUE_LABELS: Record<PostQueue, string> = {
-  ...REVIEW_STATUS_LABELS,
-  ONLINE_CHECK: "Contrôle J+30",
-  ALL: "Toutes",
+const EMPTY: Record<PostQueue, string> = {
+  TO_REVIEW: "Aucune publication à vérifier",
+  NEEDS_FIX: "Aucune correction attendue",
+  VALIDATED: "Aucune publication validée",
+  REJECTED: "Aucune publication refusée",
+  ONLINE_CHECK: "Aucun contrôle à faire",
+  ALL: "Aucune publication",
 };
 
-export default function PublicationsPage() {
-  return (
-    <Suspense fallback={<LoadingCard />}>
-      <Publications />
-    </Suspense>
-  );
+interface Answer {
+  asked: string;
+  counts: Record<PostReviewStatus | "ONLINE_CHECK", number>;
+  items: StaffPostRow[];
 }
 
-// Every published post, riskiest first, to open its file.
+export default function PublicationsPage() {
+  const me = useMember();
+  if (!me) return <LoadingCard />;
+  return <Publications />;
+}
+
+/** Every published post, the riskiest first. */
 function Publications() {
-  const router = useRouter();
-  const params = useSearchParams();
-  const allowed = useStaffOnly();
-  const alertsOnly = params.get("alertes") === "1";
   const [status, setStatus] = useState<PostQueue>("TO_REVIEW");
   const [network, setNetwork] = useState<SocialNetwork | "">("");
   const [country, setCountry] = useState("");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"risk" | "date">("risk");
-  const [data, setData] = useState<{
-    counts: Record<PostReviewStatus | "ONLINE_CHECK", number>;
-    items: StaffPostRow[];
-  } | null>(null);
+  const [data, setData] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const asked = JSON.stringify([status, network, country, q.trim(), sort]);
   useEffect(() => {
-    if (!allowed) return;
-    const timer = setTimeout(() => {
-      staffPostsApi
-        .list({
-          status,
-          network: network || undefined,
-          country: country || undefined,
-          q: q.trim() || undefined,
-          sort,
-        })
-        .then(setData, (e) => setError((e as Error).message));
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [allowed, status, network, country, q, sort]);
+    let stale = false;
+    const [status, network, country, q, sort] = JSON.parse(asked);
+    const timer = setTimeout(
+      () =>
+        staffPostsApi
+          .list({
+            status,
+            network: network || undefined,
+            country: country || undefined,
+            q: q || undefined,
+            sort,
+          })
+          .then(
+            (r) => {
+              if (stale) return;
+              setData({ asked, ...r });
+              setError(null);
+            },
+            (e) => {
+              if (!stale) setError((e as Error).message);
+            },
+          ),
+      q ? 300 : 0,
+    );
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [asked]);
 
-  if (!allowed) return <LoadingCard />;
-  const items = alertsOnly
-    ? data?.items.filter((p) => p.riskScore >= 50)
-    : data?.items;
+  const items = data?.asked === asked ? data.items : null;
+  const waiting = data?.counts.TO_REVIEW;
 
   return (
-    <div className="card full">
-      <h1>{alertsOnly ? "Alertes fraude" : "Publications"}</h1>
-      <p>
-        {alertsOnly
-          ? "Publications à vérifier avec un score de risque de 50 ou plus."
-          : "Clique sur une ligne pour ouvrir le dossier complet de la publication."}
-      </p>
-      <div className="tabs" role="tablist">
-        {STATUSES.map((s) => (
-          <button
-            key={s}
-            role="tab"
-            aria-selected={status === s}
-            className={status === s ? "selected" : ""}
-            onClick={() => setStatus(s)}
-          >
-            {QUEUE_LABELS[s]}{" "}
-            {s !== "ALL" && data && <small>{data.counts[s]}</small>}
-          </button>
-        ))}
-      </div>
-      <div className="filters">
+    <div className="page">
+      <PageHead
+        title="Publications"
+        hint={
+          waiting === undefined
+            ? undefined
+            : waiting
+              ? `${count(waiting)} à vérifier${sort === "risk" ? ", la plus risquée d’abord" : ""}`
+              : "Tout est vérifié"
+        }
+      >
+        <label className="search-box slim">
+          <Icon name="search" size={18} />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Un nom, un numéro, un code VZ…"
+            aria-label="Chercher dans les publications"
+          />
+        </label>
+      </PageHead>
+      <Filters
+        label="État des publications"
+        value={status}
+        onChange={setStatus}
+        options={FILTERS.map((f) => ({
+          ...f,
+          count: f.key === "ALL" ? undefined : data?.counts[f.key],
+        }))}
+      />
+      <div className="bar-row selects">
         <label>
           Réseau
           <select
-            id="filter-network"
             value={network}
             onChange={(e) => setNetwork(e.target.value as SocialNetwork | "")}
           >
@@ -122,26 +147,11 @@ function Publications() {
         </label>
         <label>
           Pays
-          <CountrySelect
-            id="filter-country"
-            value={country}
-            emptyLabel="Tous"
-            onChange={setCountry}
-          />
-        </label>
-        <label style={{ flex: "1 1 200px" }}>
-          Recherche
-          <input
-            id="filter-q"
-            value={q}
-            placeholder="Code campagne, numéro, e-mail"
-            onChange={(e) => setQ(e.target.value)}
-          />
+          <CountrySelect value={country} emptyLabel="Tous" onChange={setCountry} />
         </label>
         <label>
-          Tri
+          Ordre
           <select
-            id="filter-sort"
             value={sort}
             onChange={(e) => setSort(e.target.value as "risk" | "date")}
           >
@@ -150,65 +160,111 @@ function Publications() {
           </select>
         </label>
       </div>
-      {error && <p className="error">{error}</p>}
-      {!data && !error && <div className="skeleton" />}
-      {items?.length === 0 && <p>Aucune publication ici.</p>}
+      {status === "ONLINE_CHECK" && (
+        <p className="note">
+          Ces publications ont été validées il y a 30 jours. Ouvre le lien : la
+          vidéo doit toujours être en ligne.
+        </p>
+      )}
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      {!items && !error && <div className="skeleton" />}
+      {items?.length === 0 && (
+        <section className="panel">
+          <Empty icon="list" title={EMPTY[status]} />
+        </section>
+      )}
       {!!items?.length && (
-        <div className="table-wrap">
-          <table className="data">
+        <section className="panel table-panel">
+          <table className="lines posts">
             <thead>
               <tr>
                 <th>Créateur</th>
                 <th>Campagne</th>
                 <th>Réseau</th>
-                <th>Envoyé</th>
-                <th className="num">Vues déclarées</th>
-                <th className="num">Validées</th>
-                <th className="num">Preuves</th>
+                <th>Envoyée</th>
+                <th>Vues déclarées</th>
+                <th>Preuves</th>
                 <th>Risque</th>
-                <th>Statut</th>
+                <th>
+                  <span className="sr-only">Dossier</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               {items.map((p) => (
-                <tr
-                  key={p.id}
-                  className="clickable"
-                  onClick={() => router.push(`/staff/publications/${p.id}`)}
-                >
-                  <td>
-                    <Link
-                      href={`/staff/publications/${p.id}`}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {contactOf(p.creator)}
-                    </Link>{" "}
-                    <small className="hint">{p.creator.country}</small>
-                  </td>
-                  <td>
-                    #{p.campaign.code} {p.campaign.title}
-                  </td>
-                  <td>{NETWORK_LABELS[p.network]}</td>
-                  <td>{p.submittedAt ? DATE.format(new Date(p.submittedAt)) : "—"}</td>
-                  <td className="num">
-                    {(p.latestViews == null ? "—" : count(p.latestViews))}
-                  </td>
-                  <td className="num">{count(p.validViews)}</td>
-                  <td className="num">{p.proofs}</td>
-                  <td>
-                    <RiskBadge score={p.riskScore} />
-                  </td>
-                  <td>
-                    <span className={`pill ${REVIEW_STATUS_TONES[p.reviewStatus]}`}>
-                      {REVIEW_STATUS_LABELS[p.reviewStatus]}
-                    </span>
-                  </td>
-                </tr>
+                <Line key={p.id} post={p} status={status} />
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
+      )}
+      {items?.length === 200 && (
+        <p className="muted">
+          Les 200 premières sont affichées. Cherche un nom ou un code pour en
+          voir d’autres.
+        </p>
       )}
     </div>
+  );
+}
+
+function Line({ post: p, status }: { post: StaffPostRow; status: PostQueue }) {
+  const name = nameOf(p.creator);
+  return (
+    <tr>
+      <td>
+        <span className="who">
+          <Initials name={name} />
+          <span>
+            <strong>
+              {name}
+              {p.handle &&
+                p.network !== "WHATSAPP_STATUS" &&
+                ` · @${p.handle.replace(/^@/, "")}`}
+            </strong>
+            <small className="muted under">
+              {p.creator.firstName
+                ? (p.creator.phone ?? p.creator.email)
+                : p.creator.country}
+            </small>
+          </span>
+        </span>
+      </td>
+      <td data-label="Campagne">{p.campaign.title}</td>
+      <td data-label="Réseau">{NETWORK_LABELS[p.network]}</td>
+      <td data-label="Envoyée">
+        {p.submittedAt ? `il y a ${waited(p.submittedAt)}` : "–"}
+      </td>
+      <td data-label="Vues déclarées">
+        <strong>{p.latestViews === null ? "–" : count(p.latestViews)}</strong>
+        {p.validViews > 0 && (
+          <small className="muted under">
+            {plural(p.validViews, "validée")}
+          </small>
+        )}
+      </td>
+      <td data-label="Preuves">{p.proofs}</td>
+      <td data-label={status === "ALL" ? "État" : "Risque"}>
+        {status === "ALL" ? (
+          <span className={`pill ${REVIEW_STATUS_TONES[p.reviewStatus]}`}>
+            {REVIEW_STATUS_LABELS[p.reviewStatus]}
+          </span>
+        ) : (
+          <RiskPill score={p.riskScore} />
+        )}
+      </td>
+      <td className="end">
+        <Link
+          className={`button small${p.riskScore >= 50 && status === "TO_REVIEW" ? "" : " secondary"}`}
+          href={`/staff/publications/${p.id}`}
+        >
+          Ouvrir
+        </Link>
+      </td>
+    </tr>
   );
 }
