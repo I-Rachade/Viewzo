@@ -188,8 +188,12 @@
   font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* A name longer than its bar goes on beside it, never cut to a letter. */
+.weeks > a.late {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .tone0 {
@@ -220,6 +224,14 @@
     background: var(--accent);
     font-size: 0;
   }
+}
+
+.toShop li {
+  flex-wrap: wrap;
+}
+
+.toShop li > div {
+  flex-basis: 200px;
 }
 
 .lead select {
@@ -267,6 +279,11 @@
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.wares :global(.thumb) {
+  width: 44px;
+  height: 44px;
 }
 
 .wares div {

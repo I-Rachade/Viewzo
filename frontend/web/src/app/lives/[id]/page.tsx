@@ -184,7 +184,7 @@ export default function CreatorLiveScreen() {
             <h2>À l’heure dite</h2>
             <ol className="steps-text">
               <li>Lance ton live sur TikTok.</li>
-              <li>Reviens ici et appuie sur « Commencer ».</li>
+              <li>Reviens ici et appuie sur « Commencer ».</li>
               <li>
                 Viewzo lit les commentaires et te dit quoi répondre à chaque
                 acheteur.

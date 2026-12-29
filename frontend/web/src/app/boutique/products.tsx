@@ -13,6 +13,7 @@ import { useAsk } from "../_ui/ask";
 import { Menu } from "../_ui/menu";
 import { Modal } from "../_ui/modal";
 import { Empty } from "../_ui/parts";
+import styles from "./boutique.module.css";
 import { ProductForm } from "./product-form";
 
 /** Few enough to order again. */
@@ -96,7 +97,7 @@ export function Products({
     .sort(ORDER[sort]);
 
   return (
-    <div className="split wide-left">
+    <div className={`split ${styles.catalog}`}>
       <div className="panel table-panel">
         <div className="bar-row">
           <label className="search-box slim">
@@ -241,7 +242,7 @@ export function Products({
           </p>
         )}
       </div>
-      <div className="panel beside">
+      <div className={`panel beside ${styles.newProduct}`}>
         <h2>Nouveau produit</h2>
         <ProductForm
           key={added}

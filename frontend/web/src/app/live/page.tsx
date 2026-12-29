@@ -124,7 +124,7 @@ export default function LivePage() {
           <SalesTable sales={sales} />
         </>
       )}
-      <div className="panel">
+      <div className={`panel ${styles.toShop}`}>
         <ul className="list">
           <Row
             icon="shop"
@@ -212,8 +212,9 @@ function TwoWeeks({ sales }: { sales: LiveSaleRow[] }) {
           <Link
             key={s.id}
             href={`/live/${s.id}`}
-            className={styles[`tone${n % 4}`]}
+            className={`${styles[`tone${n % 4}`]}${from > DAYS / 2 ? ` ${styles.late}` : ""}`}
             style={{
+              gridRow: n + 2,
               gridColumn: `${Math.max(0, from) + 1} / ${Math.min(DAYS, to + 1) + 1}`,
             }}
             title={`${s.title}, ${when(s)}`}
@@ -399,10 +400,8 @@ function NewLive({
             aria-pressed={mode === key}
             onClick={() => setMode(key)}
           >
-            <span>
-              <strong>{label}</strong>
-              <small>{detail}</small>
-            </span>
+            <strong>{label}</strong>
+            <small>{detail}</small>
           </button>
         ))}
       </div>
@@ -456,7 +455,7 @@ function NewLive({
             Au plus {formatFcfa(perPlace)} par créateur, selon ses spectateurs.
             Ce qui n’est pas dépensé revient sur ton solde.
           </p>
-          <label>
+          <label className="where">
             Pays des créateurs
             <CountryMultiSelect
               value={countries}

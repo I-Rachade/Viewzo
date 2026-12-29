@@ -24,7 +24,7 @@ import styles from "./boutique.module.css";
 const LIVE_STATUS: Record<string, [string, string]> = {
   ACCEPTED: ["Prévu", ""],
   INVITED: ["Attend sa réponse", "pending"],
-  RUNNING: ["En direct", "paid"],
+  RUNNING: ["En direct", "refused"],
   ENDED: ["Terminé", "neutral"],
   MISSED: ["Non fait", "refused"],
   WITHDRAWN: ["Retiré", "refused"],
@@ -98,7 +98,9 @@ export function Lives({
     if (created) void onChange();
   };
   const isComing = (l: SellerLive) =>
-    l.sessions.some((s) => COMING.includes(s.status));
+    l.sessions.some((s) => COMING.includes(s.status)) ||
+    // Still open, no creator took it yet.
+    ["PENDING_PAYMENT", "PENDING_REVIEW", "ACTIVE"].includes(l.status);
   const groups = [
     { title: "À venir", list: (lives ?? []).filter(isComing) },
     { title: "Déjà faits", list: (lives ?? []).filter((l) => !isComing(l)) },
@@ -201,7 +203,8 @@ export function Lives({
                       </span>
                       <small className="muted">
                         {s.status === "ACCEPTED" || s.status === "INVITED"
-                          ? `${plural(s.reminders, "personne")} ${s.reminders > 1 ? "veulent" : "veut"} un rappel`
+                          ? s.reminders > 0 &&
+                            `${plural(s.reminders, "personne")} ${s.reminders > 1 ? "veulent" : "veut"} un rappel`
                           : `${plural(s.orders, "commande")} (${formatFcfa(s.ordersTotal)}) · ${plural(s.leads, "acheteur")} en commentaire`}
                       </small>
                       {l.public && !l.hiddenAt && s.status === "ACCEPTED" && (

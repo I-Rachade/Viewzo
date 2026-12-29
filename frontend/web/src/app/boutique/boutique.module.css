@@ -55,16 +55,41 @@
 
 @media (max-width: 700px) {
   .order {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: start;
+    display: flex;
+    flex-flow: row wrap;
+    justify-content: flex-start;
+  }
+
+  /* The picture and the text fill the first line, the price goes under. */
+  .orderText {
+    flex: 1 0 calc(100% - 80px);
   }
 
   .orderActions {
-    grid-column: 1 / -1;
+    flex: 1;
   }
 
   .orderActions > button {
     flex: 1;
+  }
+}
+
+/* The table needs its width: under it, "+ Produit" opens the form instead. */
+.catalog {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.catalog :global(.lines) :is(th, td) {
+  padding-inline: 9px;
+}
+
+@media (max-width: 1300px) {
+  .catalog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .catalog > .newProduct {
+    display: none;
   }
 }
 

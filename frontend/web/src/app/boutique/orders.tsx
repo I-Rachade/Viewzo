@@ -382,9 +382,12 @@ function NextLive({ lives }: { lives: SellerLive[] }) {
     <section className="panel tint">
       <h2>{s.status === "RUNNING" ? "En direct maintenant" : "Prochain live"}</h2>
       <p>
-        {l.title} · {s.status === "RUNNING" ? "" : `${liveWhen(at)}, `}
-        {l.booking?.creator ? `avec ${l.booking.creator} ` : ""}(@
-        {s.tiktokUsername}).{" "}
+        {l.title}
+        {s.status !== "RUNNING" && `, ${liveWhen(at)}`}
+        {l.booking?.creator
+          ? `, avec ${l.booking.creator} (@${s.tiktokUsername})`
+          : `, sur @${s.tiktokUsername}`}
+        .{" "}
         {l.productIds.length > 0 &&
           `${plural(l.productIds.length, "produit")} en vente.`}
       </p>
