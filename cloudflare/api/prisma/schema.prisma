@@ -441,7 +441,8 @@ model CampaignFile {
   purpose    CampaignFilePurpose
   kind       CampaignFileKind
   name       String
-  key        String              @unique
+  // Shared by the files of a campaign made again from another one.
+  key        String
   mimeType   String
   sizeBytes  Int
   // SHA-256 of the file; for one sent in parts, "etag:" and R2's own checksum.
@@ -452,6 +453,7 @@ model CampaignFile {
 
   @@index([ownerId, createdAt])
   @@index([campaignId])
+  @@index([key])
 }
 
 // A campaign file being sent in parts (src/campaign-uploads.ts), so a cut only
@@ -534,6 +536,8 @@ model Campaign {
   completedAt       DateTime?
   // Escrow given back after the closing, in FCFA; spent keeps what was paid.
   refunded          Int               @default(0)
+  // The refused or finished campaign this one was made from.
+  copiedFromId      String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
   advertiser        User              @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
@@ -543,6 +547,7 @@ model Campaign {
 
   @@index([status, createdAt])
   @@index([advertiserId, createdAt])
+  @@index([copiedFromId])
 }
 
 // One task per platform of a campaign; creators accept it and post on that network.

@@ -152,6 +152,7 @@ describe("creator space", () => {
     expect(lines.find((l: { type: string }) => l.type === "WITHDRAWAL").payment).toEqual({
       reference: asked.body.reference,
       status: "REQUESTED",
+      provider: "local",
     });
     expect(lines.find((l: { amount: number }) => l.amount === 6_000)).toMatchObject({
       campaign: { title: campaign.title, code: campaign.code },

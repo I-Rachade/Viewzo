@@ -26,7 +26,6 @@ export async function notifyMany(env: Pick<Env, "DB">, userIds: string[], input:
   if (!userIds.length) return;
   try {
     const db = prismaFor(env);
-    // D1 takes 100 values per query.
     for (let i = 0; i < userIds.length; i += 90) {
       const people = await db.user.findMany({
         where: { id: { in: userIds.slice(i, i + 90) } },
@@ -38,7 +37,10 @@ export async function notifyMany(env: Pick<Env, "DB">, userIds: string[], input:
         // By e-mail only: kept as read, so the bell stays quiet.
         return app || emailDue ? [{ userId: u.id, ...input, emailDue, readAt: app ? null : new Date() }] : [];
       });
-      if (data.length) await db.notification.createMany({ data });
+      // D1 takes 100 values per query: ten a row at most.
+      for (let j = 0; j < data.length; j += 10) {
+        await db.notification.createMany({ data: data.slice(j, j + 10) });
+      }
     }
   } catch (e) {
     console.error(`Notification ${input.type} not saved`, e);

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { randomBytes, randomUUID } from "node:crypto";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
+import { MONTHLY_CAP_MESSAGE, monthlyBudgetLeft, underMonthlyCap } from "./campaigns";
 import { dbDate, prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
@@ -112,6 +113,7 @@ function insertTransaction(
   },
   now: string,
   where = "",
+  whereParams: unknown[] = [],
 ) {
   return env.DB.prepare(
     `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","paymentId","campaignId","note","createdAt","updatedAt")
@@ -129,6 +131,7 @@ function insertTransaction(
     t.note ?? null,
     now,
     now,
+    ...whereParams,
   );
 }
 
@@ -161,11 +164,9 @@ function escrowStatements(env: Env, campaign: Campaign, now: string, afterChange
   ];
 }
 
-/** Rows by id, fifty at a time: D1 takes at most 100 values per query. */
-async function byIds<T extends { id: string }>(ids: string[], find: (part: string[]) => Promise<T[]>) {
-  const parts: string[][] = [];
-  for (let i = 0; i < ids.length; i += 50) parts.push(ids.slice(i, i + 50));
-  return new Map((await Promise.all(parts.map(find))).flat().map((r) => [r.id, r]));
+/** Rows by id. */
+async function byIds<T extends { id: string }>(ids: string[], find: (ids: string[]) => Promise<T[]>) {
+  return new Map((ids.length ? await find(ids) : []).map((r) => [r.id, r]));
 }
 
 const isInsufficient = (err: unknown) => String(err).includes("INSUFFICIENT_BALANCE");
@@ -502,7 +503,8 @@ wallet.get("/", async (c) => {
         fundedAt: { not: null },
         status: { in: ["PENDING_REVIEW", "ACTIVE", "PAUSED"] },
       },
-      select: { budget: true, spent: true },
+      select: { id: true, title: true, code: true, budget: true, spent: true, endsAt: true, status: true },
+      orderBy: { endsAt: "asc" },
     }),
     // All of a month's earnings open on the same day.
     db.transaction.groupBy({
@@ -527,6 +529,7 @@ wallet.get("/", async (c) => {
     pendingWithdrawals: -pendingWithdrawals,
     // Budgets of the user's campaigns still held in escrow.
     escrow: campaigns.reduce((s, x) => s + x.budget - x.spent, 0),
+    escrows: campaigns.map(({ spent, ...x }) => ({ ...x, left: x.budget - spent })),
     minWithdrawal: minWithdrawal(c.env),
     withdrawalsOpen: maxLevel(user) >= 2,
     // The name on the checked ID, which the Mobile Money account must carry.
@@ -554,7 +557,7 @@ wallet.get("/transactions", async (c) => {
       assignmentId: true,
       note: true,
       createdAt: true,
-      payment: { select: { reference: true, status: true } },
+      payment: { select: { reference: true, status: true, provider: true } },
     },
   });
   // What each line was for: the campaign, and the views it paid.
@@ -692,6 +695,77 @@ campaignPay.post("/:id/pay", requireAuth, async (c) => {
     fail(409, "Campagne déjà payée");
   }
   return c.json({ funded: true as const });
+});
+
+/** The least an advertiser can add to a running campaign. */
+export const MIN_TOP_UP = 5_000;
+
+/** /campaigns/:id/budget: more budget for a paid campaign, from the wallet. */
+campaignPay.post("/:id/budget", requireAuth, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const { amount } = await body<{ amount: number }>(c, {
+    amount: { rules: [isInt, min(MIN_TOP_UP), max(10_000_000)] },
+  });
+  const env = c.env;
+  const db = prismaFor(env);
+  const userId = c.var.userId;
+  const [campaign, profile] = await Promise.all([
+    db.campaign.findUnique({ where: { id }, include: { tasks: { orderBy: { position: "asc" } } } }),
+    db.userProfile.findUnique({ where: { userId_type: { userId, type: "ADVERTISER" } } }),
+  ]);
+  if (!campaign || campaign.advertiserId !== userId) fail(404, "Not Found");
+  if (!campaign.fundedAt || !["ACTIVE", "PAUSED"].includes(campaign.status) || campaign.endsAt <= new Date()) {
+    fail(409, "Tu peux ajouter du budget à une campagne en cours seulement");
+  }
+  const budget = campaign.budget + amount;
+  const cap = (profile?.level ?? 1) < 2 ? underMonthlyCap(userId, budget, id) : null;
+  const date = new Date();
+  const now = dbDate(date);
+  // Each network keeps its share; what rounding leaves goes to the first one.
+  const extra = campaign.tasks.map((t) => Math.floor((amount * t.budget) / campaign.budget));
+  extra[0] += amount - extra.reduce((s, x) => s + x, 0);
+  let results: D1Result[];
+  try {
+    results = await env.DB.batch([
+      insertTransaction(
+        env,
+        { userId, type: "ESCROW", amount: -amount, campaignId: id, note: `Budget ajouté #${campaign.code}` },
+        now,
+        `EXISTS (SELECT 1 FROM "Campaign" WHERE "id" = '${id}' AND "status" IN ('ACTIVE','PAUSED')
+           AND "fundedAt" IS NOT NULL AND "endsAt" > '${now}' AND "budget" = ${campaign.budget})${cap ? ` AND ${cap.sql}` : ""}`,
+        cap?.params,
+      ),
+      env.DB.prepare(
+        `UPDATE "Campaign" SET "budget" = ?, "updatedAt" = ? WHERE "id" = ? AND changes() = 1`,
+      ).bind(budget, now, id),
+      auditStatement(
+        env,
+        {
+          actor: { userId },
+          action: "CAMPAIGN_TOP_UP",
+          entity: "Campaign",
+          entityId: id,
+          before: { budget: campaign.budget },
+          after: { budget },
+        },
+        { onlyIfChanged: true },
+      ),
+      ...campaign.tasks.map((t, i) =>
+        env.DB.prepare(`UPDATE "CampaignTask" SET "budget" = "budget" + ? WHERE "id" = ? AND changes() = 1`).bind(
+          extra[i],
+          t.id,
+        ),
+      ),
+    ]);
+  } catch (err) {
+    if (isInsufficient(err)) fail(400, "Solde insuffisant");
+    throw err;
+  }
+  if (results[1].meta.changes !== 1) {
+    if (cap && !(await monthlyBudgetLeft(db, userId, budget, id))) fail(403, MONTHLY_CAP_MESSAGE);
+    fail(409, "La campagne vient de changer : réessaie");
+  }
+  return c.json({ budget });
 });
 
 function isFundable(campaign: Campaign) {

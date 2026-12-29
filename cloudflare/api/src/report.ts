@@ -1,11 +1,13 @@
 import { Hono } from "hono";
+import { verify } from "hono/jwt";
 import { requireAuth, type AuthVars } from "./auth";
 import { prismaFor } from "./db";
 import { billableViews } from "./earnings";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { disputeView, proofSignedUrl } from "./proof-views";
-import { uuidParam } from "./validate";
+import { signJwt } from "./sessions";
+import { body, isBoolean, uuidParam } from "./validate";
 
 // The advertiser's live report (backend/src/posts/report.service.ts).
 
@@ -177,3 +179,50 @@ export const report = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 report.get("/me/campaigns/:id/report", requireAuth, async (c) =>
   c.json(await campaignReport(c.env, c.var.userId, uuidParam(c.req.param("id")))),
 );
+
+// How long a shared report stays open.
+const SHARE_DAYS = 30;
+
+interface Share {
+  purpose?: string;
+  campaign?: string;
+  owner?: string;
+  amounts?: boolean;
+}
+
+/** A link to the report anyone can open, with or without the money. */
+report.post("/me/campaigns/:id/report/share", requireAuth, async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const { amounts } = await body<{ amounts: boolean }>(c, { amounts: { rules: [isBoolean] } });
+  const campaign = await prismaFor(c.env).campaign.findUnique({ where: { id }, select: { advertiserId: true } });
+  if (!campaign || campaign.advertiserId !== c.var.userId) fail(404, "Not Found");
+  const seconds = (SHARE_DAYS * DAY) / 1000;
+  const token = await signJwt(c.env, { purpose: "report", campaign: id, owner: c.var.userId, amounts }, seconds);
+  return c.json({ token, expiresAt: new Date(Date.now() + SHARE_DAYS * DAY) });
+});
+
+/** The shared report: results only, without screenshots, contests or ids. */
+report.get("/reports/:token", async (c) => {
+  let share: Share;
+  try {
+    share = (await verify(c.req.param("token"), c.env.JWT_SECRET, "HS256")) as Share;
+  } catch {
+    fail(404, "Ce lien n’est plus valable");
+  }
+  if (share.purpose !== "report" || !share.campaign || !share.owner) fail(404, "Ce lien n’est plus valable");
+  const { id: _id, unbilledViews: _unbilled, budget, spent, refunded, costPer1000, posts, gallery, ...results } =
+    await campaignReport(c.env, share.owner, share.campaign);
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    ...results,
+    posts: posts.validated,
+    money: share.amounts ? { budget, spent, refunded, costPer1000 } : null,
+    gallery: gallery.map((p) => ({
+      network: p.network,
+      country: p.country,
+      handle: p.handle,
+      postUrl: p.postUrl,
+      views: p.views,
+    })),
+  });
+});

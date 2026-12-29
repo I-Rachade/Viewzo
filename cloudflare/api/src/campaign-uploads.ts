@@ -172,7 +172,7 @@ export async function purgeStaleUploads(env: Env, now = new Date()) {
   for (const u of old) {
     // Put together but never saved as a file: the object itself goes too.
     await drop(env, db, u);
-    if (!(await db.campaignFile.findUnique({ where: { key: u.key }, select: { id: true } }))) await env.FILES.delete(u.key);
+    if (!(await db.campaignFile.findFirst({ where: { key: u.key }, select: { id: true } }))) await env.FILES.delete(u.key);
   }
   return old.length;
 }

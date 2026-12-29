@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { requireAuth, type AuthVars } from "./auth";
-import { prismaFor, type Db } from "./db";
+import { insertStatement, prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { MAX_FILE_BYTES, sniffFile } from "./file-types";
@@ -121,9 +121,16 @@ export async function purgeOrphanFiles(env: Env, now = new Date()) {
   });
   for (const f of old) {
     await db.campaignFile.delete({ where: { id: f.id } });
-    await env.FILES.delete(f.key);
+    // A campaign made again from another one shows the same file.
+    if (!(await db.campaignFile.findFirst({ where: { key: f.key }, select: { id: true } }))) await env.FILES.delete(f.key);
   }
   return old.length;
+}
+
+/** The files of a campaign given to another one of the same advertiser. */
+export async function copyFileStatements(env: Env, db: Db, fromId: string, toId: string) {
+  const files = await db.campaignFile.findMany({ where: { campaignId: fromId }, orderBy: { createdAt: "asc" } });
+  return files.map((f) => insertStatement(env, "CampaignFile", { ...f, id: randomUUID(), campaignId: toId }));
 }
 
 // Multer read the name as Latin-1; the Worker gets it as UTF-8 already.
