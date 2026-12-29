@@ -374,7 +374,7 @@ interface SkillsDto {
   languages: string[];
   countries: string[];
   cities?: string[];
-  themes: string[];
+  themes?: string[];
   tasksPerWeek: number;
 }
 
@@ -397,7 +397,7 @@ creator.put("/skills", ...guards, async (c) => {
       rules: [isArray, arrayMinSize(1), arrayMaxSize(30), withMessage(each(matches(/^[A-Z]{2}$/)), "Code pays invalide")],
     },
     cities: { optional: true, rules: [isArray, arrayMaxSize(30), each(isString), each(maxLength(80))] },
-    themes: { rules: [isArray, arrayMinSize(1), arrayMaxSize(20), each(isString), each(maxLength(40))] },
+    themes: { optional: true, rules: [isArray, arrayMaxSize(20), each(isString), each(maxLength(40))] },
     tasksPerWeek: { rules: [isInt, min(1), max(100)] },
   });
   const db = prismaFor(c.env);
@@ -413,7 +413,7 @@ creator.put("/skills", ...guards, async (c) => {
     languages: dto.languages,
     countries: dto.countries,
     cities: dto.cities ?? [],
-    themes: dto.themes,
+    themes: dto.themes ?? [],
   };
   if (lists.taskTypes.includes("CREATE_ORIGINAL_VIDEO")) {
     if (lists.specialties.length === 0) fail(400, "Choisis au moins une spécialité");

@@ -3,6 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { attachStatements, filesForCampaigns, type FileView } from "./campaign-files";
+import { ONLINE_CHECK_AFTER } from "./captures";
 import { dbDate, insertStatement, prismaFor, sqlValue, type Db } from "./db";
 import { MIN_PAID_VIEWS } from "./earnings";
 import type { Env } from "./env";
@@ -13,7 +14,6 @@ import type {
   CampaignStatus,
   CampaignTask,
   ContentType,
-  CreatorSkills,
   Dispute,
   PostProof,
   SocialNetwork,
@@ -469,6 +469,7 @@ export function toAssignmentView(
     reviewReason: string | null;
     validViews: number;
     earned: number;
+    onlineCheckedAt: Date | null;
   },
   t: CampaignTask,
   c: Campaign,
@@ -491,6 +492,11 @@ export function toAssignmentView(
     // Paid from this many validated views.
     minPaidViews: MIN_PAID_VIEWS,
     dispute: disputeView(dispute),
+    // The team looks once more, 30 days on, that a paid post is still there.
+    onlineCheck:
+      a.reviewStatus === "VALIDATED" && a.submittedAt && t.network !== "WHATSAPP_STATUS"
+        ? { dueAt: new Date(a.submittedAt.getTime() + ONLINE_CHECK_AFTER), doneAt: a.onlineCheckedAt }
+        : null,
     ...creatorProofView(env, t.network, proofs, snapshots, a.submittedAt),
     task: toTaskView(t, c, files),
   };
@@ -532,7 +538,7 @@ async function getOwn(env: Env, advertiserId: string, id: string) {
 interface CreatorContext {
   country: string;
   level: number;
-  skills: CreatorSkills;
+  showsFace: boolean;
   taskTypes: string[];
   specialties: string[];
   networks: SocialNetwork[];
@@ -544,30 +550,65 @@ async function creatorContext(db: Db, creatorId: string): Promise<CreatorContext
     include: { profiles: true, skills: true, accounts: { where: { status: "ELIGIBLE" } } },
   });
   const creator = user?.profiles.find((p) => p.type === "CREATOR");
-  if (!user || !creator || !user.skills) return null;
+  if (!user || !creator) return null;
   return {
     country: user.country,
     level: creator.level,
-    skills: user.skills,
-    taskTypes: jsonList(user.skills.taskTypes),
-    specialties: jsonList(user.skills.specialties),
+    // Nothing said yet: posting what the brand provides suits everyone.
+    showsFace: user.skills?.showsFace ?? false,
+    taskTypes: user.skills ? jsonList(user.skills.taskTypes) : ["POST_PROVIDED_VISUAL", "POST_PROVIDED_VIDEO"],
+    specialties: jsonList(user.skills?.specialties ?? "[]"),
     networks: user.accounts.map((a) => a.network),
   };
 }
 
-function canTake(ctx: CreatorContext, campaign: Campaign, task: CampaignTask) {
-  const rule = CONTENT_TYPES[task.contentType];
-  if (rule.specialties === null) {
-    if (!ctx.taskTypes.includes("POST_PROVIDED_VISUAL") && !ctx.taskTypes.includes("POST_PROVIDED_VIDEO")) return false;
+/** What a creator lacks for a task, besides an account on its network. */
+type Need =
+  // Identity checked (level 2).
+  | "IDENTITY"
+  // The skills page: posting provided files, making videos, one of the
+  // specialties, showing their face.
+  | "PROVIDED"
+  | "ORIGINAL"
+  | "SPECIALTY"
+  | "FACE";
+
+function needs(ctx: CreatorContext, campaign: Campaign, task: CampaignTask): Need[] {
+  const { specialties } = CONTENT_TYPES[task.contentType];
+  const out: Need[] = [];
+  // Unverified creators only post provided posters and videos.
+  if (ctx.level < 2 && (specialties !== null || campaign.package !== "BASIC")) out.push("IDENTITY");
+  if (specialties === null) {
+    if (!ctx.taskTypes.includes("POST_PROVIDED_VISUAL") && !ctx.taskTypes.includes("POST_PROVIDED_VIDEO")) out.push("PROVIDED");
   } else {
-    // Unverified creators only post provided posters and videos.
-    if (ctx.level < 2) return false;
-    if (!ctx.taskTypes.includes("CREATE_ORIGINAL_VIDEO")) return false;
-    if (rule.specialties.length && !rule.specialties.some((s) => ctx.specialties.includes(s))) return false;
+    if (!ctx.taskTypes.includes("CREATE_ORIGINAL_VIDEO")) out.push("ORIGINAL");
+    if (specialties.length && !specialties.some((s) => ctx.specialties.includes(s))) out.push("SPECIALTY");
   }
-  if (ctx.level < 2 && campaign.package !== "BASIC") return false;
-  const needsFace = campaign.faceRequired || task.contentType === "FACECAM";
-  return !needsFace || ctx.skills.showsFace;
+  if ((campaign.faceRequired || task.contentType === "FACECAM") && !ctx.showsFace) out.push("FACE");
+  return out;
+}
+
+const canTake = (ctx: CreatorContext, campaign: Campaign, task: CampaignTask) => !needs(ctx, campaign, task).length;
+
+/** Tasks open in the creator's country that they have not taken. */
+function openTasks(db: Db, creatorId: string, country: string) {
+  const now = new Date();
+  return db.campaignTask.findMany({
+    where: {
+      assignments: { none: { creatorId } },
+      campaign: {
+        status: "ACTIVE",
+        fundedAt: { not: null },
+        startsAt: { lte: now },
+        endsAt: { gt: now },
+        countries: { contains: JSON.stringify(country) },
+        advertiserId: { not: creatorId },
+      },
+    },
+    include: { campaign: true },
+    orderBy: { creatorRatePer1000: "desc" },
+    take: 200,
+  });
 }
 
 /** Tells creators who can take a task of a campaign that just opened. */
@@ -578,7 +619,6 @@ async function notifyNewTasks(env: Env, campaign: CampaignWithTasks) {
       id: { not: campaign.advertiserId },
       country: { in: lists(campaign).countries },
       accounts: { some: { status: "ELIGIBLE", network: { in: campaign.tasks.map((t) => t.network) } } },
-      skills: { isNot: null },
     },
     select: { id: true },
     take: 2000,
@@ -816,23 +856,7 @@ campaigns.get("/me/tasks", requireAuth, async (c) => {
   const creatorId = c.var.userId;
   const ctx = await creatorContext(db, creatorId);
   if (!ctx) return c.json([]);
-  const now = new Date();
-  const tasks = await db.campaignTask.findMany({
-    where: {
-      assignments: { none: { creatorId } },
-      campaign: {
-        status: "ACTIVE",
-        fundedAt: { not: null },
-        startsAt: { lte: now },
-        endsAt: { gt: now },
-        countries: { contains: JSON.stringify(ctx.country) },
-        advertiserId: { not: creatorId },
-      },
-    },
-    include: { campaign: true },
-    orderBy: { creatorRatePer1000: "desc" },
-    take: 200,
-  });
+  const tasks = await openTasks(db, creatorId, ctx.country);
   const open = tasks.filter((t) => canTake(ctx, t.campaign, t));
   const files = await filesForCampaigns(env, db, [...new Set(open.map((t) => t.campaignId))]);
   const view = (t: (typeof open)[number]) => toTaskView(t, t.campaign, files.get(t.campaignId));
@@ -841,6 +865,36 @@ campaigns.get("/me/tasks", requireAuth, async (c) => {
     ...open.filter(unlocked).map(view),
     ...open.filter((t) => !unlocked(t)).map((t) => ({ ...view(t), locked: true })),
   ]);
+});
+
+// Tasks the creator cannot take yet, with what is missing: the first steps
+// and the skills page show what a choice would open.
+campaigns.get("/me/tasks/closed", requireAuth, async (c) => {
+  const db = prismaFor(c.env);
+  const ctx = await creatorContext(db, c.var.userId);
+  if (!ctx) return c.json([]);
+  const tasks = await openTasks(db, c.var.userId, ctx.country);
+  return c.json(
+    tasks.flatMap((t) => {
+      const missing = needs(ctx, t.campaign, t);
+      if (!missing.length) return [];
+      return [
+        {
+          id: t.id,
+          network: t.network,
+          contentType: t.contentType,
+          creatorRatePer1000: t.creatorRatePer1000,
+          campaign: { title: t.campaign.title, endsAt: t.campaign.endsAt },
+          needs: missing,
+          faceRequired: t.campaign.faceRequired || t.contentType === "FACECAM",
+          // One of these is enough; empty when any will do.
+          specialties: CONTENT_TYPES[t.contentType].specialties ?? [],
+          // False: an account on the network is missing too.
+          hasAccount: ctx.networks.includes(t.network),
+        },
+      ];
+    }),
+  );
 });
 
 campaigns.post("/tasks/:id/accept", requireAuth, requirePhone, async (c) => {
