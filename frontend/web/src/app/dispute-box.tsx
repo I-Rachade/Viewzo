@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { DISPUTE_OUTCOME_LABELS, DisputeView, disputesApi } from "@/lib/api";
-import { day } from "@/lib/format";
+import { day, stop } from "@/lib/format";
 
 
 // Where a dispute on a post stands, or the form to open one.
@@ -43,7 +43,7 @@ export function DisputeBox({
     return (
       <p className="hint">
         <span className="pill pending">Litige en cours</span> depuis le{" "}
-        {day(dispute.createdAt)}. Les gains de cette publication
+        {stop(day(dispute.createdAt))} Les gains de cette publication
         sont gelés jusqu’à la décision de l’équipe.
       </p>
     );

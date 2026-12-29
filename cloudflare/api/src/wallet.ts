@@ -77,6 +77,8 @@ function toPaymentView(p: Payment) {
     failureReason: p.failureReason,
     campaignId: p.campaignId,
     checkoutUrl: p.status === "PROCESSING" ? p.checkoutUrl : null,
+    // Where a withdrawal goes, for its receipt.
+    ...(p.kind === "PAYOUT" ? { phone: p.phone, beneficiaryName: p.beneficiaryName, operator: p.operator } : {}),
     createdAt: p.createdAt,
     completedAt: p.completedAt,
   };
@@ -157,6 +159,13 @@ function escrowStatements(env: Env, campaign: Campaign, now: string, afterChange
        WHERE "id" = ? AND "fundedAt" IS NULL AND changes() = 1`,
     ).bind(now, now, campaign.id),
   ];
+}
+
+/** Rows by id, fifty at a time: D1 takes at most 100 values per query. */
+async function byIds<T extends { id: string }>(ids: string[], find: (part: string[]) => Promise<T[]>) {
+  const parts: string[][] = [];
+  for (let i = 0; i < ids.length; i += 50) parts.push(ids.slice(i, i + 50));
+  return new Map((await Promise.all(parts.map(find))).flat().map((r) => [r.id, r]));
 }
 
 const isInsufficient = (err: unknown) => String(err).includes("INSUFFICIENT_BALANCE");
@@ -482,7 +491,7 @@ wallet.get("/", async (c) => {
   const userId = c.var.userId;
   const user = await loadUser(db, userId);
   const now = new Date();
-  const [available, held, frozen, pendingWithdrawals, campaigns] = await Promise.all([
+  const [available, held, frozen, pendingWithdrawals, campaigns, next, names] = await Promise.all([
     balance(db, userId, now),
     sumWhere(db, userId, { type: "EARNING", status: "COMPLETED", availableAt: { gt: now }, frozen: false }),
     sumWhere(db, userId, { type: "EARNING", status: "COMPLETED", frozen: true }),
@@ -495,6 +504,15 @@ wallet.get("/", async (c) => {
       },
       select: { budget: true, spent: true },
     }),
+    // All of a month's earnings open on the same day.
+    db.transaction.groupBy({
+      by: ["availableAt"],
+      where: { userId, type: "EARNING", status: "COMPLETED", frozen: false, availableAt: { gt: now } },
+      _sum: { amount: true },
+      orderBy: { availableAt: "asc" },
+      take: 1,
+    }),
+    verifiedNames(db, [userId]),
   ]);
   const provider = paymentRouter(c.env).providerFor(user.country);
   return c.json({
@@ -502,6 +520,8 @@ wallet.get("/", async (c) => {
     available,
     // Earnings in their security hold, withdrawable from `availableAt`.
     held,
+    // The next date money opens, and how much.
+    nextRelease: next[0] ? { at: next[0].availableAt, amount: next[0]._sum.amount ?? 0 } : null,
     // Earnings of posts under dispute, until the team decides.
     frozen,
     pendingWithdrawals: -pendingWithdrawals,
@@ -509,31 +529,58 @@ wallet.get("/", async (c) => {
     escrow: campaigns.reduce((s, x) => s + x.budget - x.spent, 0),
     minWithdrawal: minWithdrawal(c.env),
     withdrawalsOpen: maxLevel(user) >= 2,
+    // The name on the checked ID, which the Mobile Money account must carry.
+    verifiedName: names.get(userId) ?? null,
     provider,
     operators: provider === "flutterwave" ? (FLUTTERWAVE_OPERATORS[user.country] ?? []) : [],
   });
 });
 
-wallet.get("/transactions", async (c) =>
-  c.json(
-    await prismaFor(c.env).transaction.findMany({
-      where: { userId: c.var.userId },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-      select: {
-        id: true,
-        type: true,
-        amount: true,
-        currency: true,
-        status: true,
-        availableAt: true,
-        campaignId: true,
-        note: true,
-        createdAt: true,
-      },
+wallet.get("/transactions", async (c) => {
+  const db = prismaFor(c.env);
+  const rows = await db.transaction.findMany({
+    where: { userId: c.var.userId },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    select: {
+      id: true,
+      type: true,
+      amount: true,
+      currency: true,
+      status: true,
+      availableAt: true,
+      frozen: true,
+      campaignId: true,
+      assignmentId: true,
+      note: true,
+      createdAt: true,
+      payment: { select: { reference: true, status: true } },
+    },
+  });
+  // What each line was for: the campaign, and the views it paid.
+  const ids = (key: "campaignId" | "assignmentId") => [...new Set(rows.flatMap((r) => r[key] ?? []))];
+  const [campaigns, posts] = await Promise.all([
+    byIds(ids("campaignId"), (part) =>
+      db.campaign.findMany({ where: { id: { in: part } }, select: { id: true, title: true, code: true } }),
+    ),
+    byIds(ids("assignmentId"), (part) =>
+      db.taskAssignment.findMany({
+        where: { id: { in: part }, creatorId: c.var.userId },
+        select: { id: true, validViews: true },
+      }),
+    ),
+  ]);
+  return c.json(
+    rows.map(({ assignmentId, ...r }) => {
+      const campaign = campaigns.get(r.campaignId ?? "");
+      return {
+        ...r,
+        campaign: campaign ? { title: campaign.title, code: campaign.code } : null,
+        views: posts.get(assignmentId ?? "")?.validViews ?? null,
+      };
     }),
-  ),
-);
+  );
+});
 
 wallet.post("/deposits", async (c) => {
   const dto = await body<{ amount: number; phone?: string }>(c, {

@@ -1,6 +1,8 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ReactNode, useState } from "react";
 import {
   ACCOUNT_STATUS_LABELS,
   AccountStatus,
@@ -9,360 +11,364 @@ import {
   NETWORK_LABELS,
   SocialNetwork,
 } from "@/lib/api";
-import { count, day } from "@/lib/format";
+import { accountName } from "@/lib/creator";
+import { count, day, plural, stop } from "@/lib/format";
+import { showNumber } from "../_auth/phone-field";
+import { AddAccountForm } from "../_creator/add-account";
+import { useWork } from "../_creator/use-creator";
+import { useSession } from "../_shell/session";
+import { CopyBox } from "../_ui/copy";
+import { Menu } from "../_ui/menu";
+import { Modal } from "../_ui/modal";
+import { PageHead } from "../_ui/page-head";
+import { Badge, Empty } from "../_ui/parts";
+import { NETWORK_ICONS } from "../_ui/task";
 import { LoadingCard } from "../loading-card";
 import { Toast } from "../toast";
-import { useRequireUser } from "../_shell/session";
+import { Icon } from "../_shell/icons";
 
 const NETWORKS = Object.keys(NETWORK_LABELS) as SocialNetwork[];
 
 const TONES: Record<AccountStatus, string> = {
   PENDING: "",
   ELIGIBLE: "paid",
-  NEEDS_FIX: "pending",
-  NOT_ELIGIBLE: "refused",
+  NEEDS_FIX: "refused",
+  NOT_ELIGIBLE: "neutral",
   SUSPENDED: "refused",
 };
+const PILLS: Record<AccountStatus, string> = {
+  ...ACCOUNT_STATUS_LABELS,
+  ELIGIBLE: "Prêt",
+};
 
+const waits = (a: MyAccount) =>
+  a.status === "NOT_ELIGIBLE" &&
+  !!a.retryAfter &&
+  new Date(a.retryAfter) > new Date();
 const canResubmit = (a: MyAccount) =>
-  a.status === "NEEDS_FIX" ||
-  (a.status === "NOT_ELIGIBLE" &&
-    (!a.retryAfter || new Date(a.retryAfter) <= new Date()));
+  a.status === "NEEDS_FIX" || (a.status === "NOT_ELIGIBLE" && !waits(a));
+const canRemove = (a: MyAccount) => a.status !== "SUSPENDED" && !waits(a);
 
-const canRemove = (a: MyAccount) =>
-  a.status !== "SUSPENDED" &&
-  !(a.status === "NOT_ELIGIBLE" && a.retryAfter && new Date(a.retryAfter) > new Date());
+const handle = (a: MyAccount) =>
+  a.network === "WHATSAPP_STATUS"
+    ? showNumber(a.handle)
+    : `@${a.handle.replace(/^@/, "")}`;
 
-// "Mes comptes": the creator adds an account by hand and the team checks it.
+function audience(a: MyAccount) {
+  const statut = a.network === "WHATSAPP_STATUS";
+  const n = (statut ? a.avgStatusViews : a.followers) ?? a.declaredFollowers;
+  if (n === null) return null;
+  return `${count(n)} ${statut ? "vues par statut" : "abonnés"}`;
+}
+
+/** "1 à corriger, 1 en vérification, 2 prêts" */
+function summary(items: MyAccount[]) {
+  const n = (s: AccountStatus) => items.filter((a) => a.status === s).length;
+  const ready = n("ELIGIBLE");
+  return [
+    n("NEEDS_FIX") && `${n("NEEDS_FIX")} à corriger`,
+    n("PENDING") && `${n("PENDING")} en vérification`,
+    ready && `${ready} prêt${ready > 1 ? "s" : ""}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+// "Mes comptes": the account to correct first, with how to do it.
 export default function AccountsPage() {
-  const user = useRequireUser();
-  const [items, setItems] = useState<MyAccount[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const router = useRouter();
+  const adding = useSearchParams().get("ajouter");
+  const { refreshUnread } = useSession();
+  const { user, work, error, reload } = useWork();
+  const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<MyAccount | null>(null);
+  // Accounts being checked whose code is shown again.
+  const [shown, setShown] = useState<string | null>(null);
 
-  const load = useCallback(
-    () => accountsApi.list().then(setItems, (e) => setError((e as Error).message)),
-    [],
-  );
-
-  useEffect(() => {
-    if (user) load();
-  }, [user, load]);
-
-  async function run(action: () => Promise<unknown>, done?: string) {
+  async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true);
-    setError(null);
+    setFailed(null);
     try {
       await action();
-      await load();
-      if (done) setToast(done);
+      setToast(done);
+      refreshUnread();
+      await reload();
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      setFailed((e as Error).message);
       return false;
     } finally {
       setBusy(false);
     }
   }
 
-  if (!items) return error ? <p className="error">{error}</p> : <LoadingCard />;
+  if (!work) return error ? <p className="error">{error}</p> : <LoadingCard />;
 
+  const items = work.accounts;
   const taken = new Set(items.map((a) => a.network));
   const free = NETWORKS.filter((n) => !taken.has(n));
+  const close = () => router.replace("/comptes", { scroll: false });
+  const add = () => router.replace("/comptes?ajouter=1", { scroll: false });
+  const withSteps = items.filter(
+    (a) => a.verification && (a.status === "NEEDS_FIX" || a.id === shown),
+  );
+  const others = items.filter((a) => !withSteps.includes(a));
+  const resubmit = (a: MyAccount) =>
+    run(() => accountsApi.resubmit(a.id), "C’est noté, l’équipe vérifie.");
+
   return (
-    <div className="card wide">
+    <div className="page">
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
-      <h1>Mes comptes</h1>
-      <p>
-        Ajoute les comptes sur lesquels tu publies. L’équipe Viewzo les vérifie
-        sous 48 h ; tu reçois les tâches d’un réseau dès que ton compte y est
-        éligible.
-      </p>
-      {adding ? (
-        <AddAccountForm
-          networks={free}
-          phone={user?.phone ?? ""}
-          busy={busy}
-          onCancel={() => setAdding(false)}
-          onSubmit={async (input) => {
-            const ok = await run(
-              () => accountsApi.add(input),
-              "Compte ajouté : il part en vérification.",
-            );
-            if (ok) setAdding(false);
-          }}
-        />
-      ) : (
-        free.length > 0 && (
-          <button onClick={() => setAdding(true)}>Ajouter un compte</button>
-        )
+      <PageHead title="Mes comptes" hint={summary(items) || undefined}>
+        <Link className="button secondary small" href="/competences">
+          Mes compétences
+        </Link>
+        {free.length > 0 && items.length > 0 && (
+          <button className="small" onClick={add}>
+            <Icon name="plus" size={18} />
+            Ajouter un compte
+          </button>
+        )}
+      </PageHead>
+      {failed && !adding && <p className="error" role="alert">{failed}</p>}
+
+      {items.length === 0 && (
+        <section className="panel">
+          <Empty icon="at" title="Ajoute ton premier compte">
+            <p>
+              TikTok, Instagram, WhatsApp… Un seul suffit pour commencer.
+              L’équipe le vérifie sous 48 heures.
+            </p>
+            <button onClick={add}>Ajouter un compte</button>
+          </Empty>
+        </section>
       )}
-      {error && <p className="error">{error}</p>}
-      {items.length === 0 && !adding && (
-        <p className="hint">
-          Aucun compte pour l’instant. Un seul suffit pour commencer.
-        </p>
-      )}
-      <div className="stack stagger">
-        {items.map((a) => (
-          <AccountCard
-            key={a.id}
-            account={a}
-            busy={busy}
-            onResubmit={() =>
-              run(() => accountsApi.resubmit(a.id), "Vérification relancée.")
-            }
-            onRemove={() => {
-              if (
-                window.confirm(
-                  `Retirer ${NETWORK_LABELS[a.network]} ? Tu ne recevras plus de tâches pour ce réseau.`,
-                )
-              ) {
-                void run(() => accountsApi.remove(a.id), "Compte retiré.");
-              }
-            }}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
 
-function AddAccountForm({
-  networks,
-  phone,
-  busy,
-  onCancel,
-  onSubmit,
-}: {
-  networks: SocialNetwork[];
-  phone: string;
-  busy: boolean;
-  onCancel: () => void;
-  onSubmit: (input: {
-    network: SocialNetwork;
-    handle: string;
-    followers?: number;
-    notAnonymous: boolean;
-  }) => void;
-}) {
-  const [network, setNetwork] = useState<SocialNetwork>(networks[0]);
-  const isStatus = network === "WHATSAPP_STATUS";
-  const [handle, setHandle] = useState(isStatus ? phone : "");
-  const [followers, setFollowers] = useState("");
-  const [notAnonymous, setNotAnonymous] = useState(false);
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit({
-      network,
-      handle: handle.trim(),
-      ...(followers ? { followers: Number(followers) } : {}),
-      notAnonymous,
-    });
-  }
-
-  return (
-    <form className="summary" onSubmit={submit}>
-      <h2>Ajouter un compte</h2>
-      <div className="row">
-        <label>
-          Réseau
-          <select
-            value={network}
-            onChange={(e) => {
-              const next = e.target.value as SocialNetwork;
-              setNetwork(next);
-              setHandle(next === "WHATSAPP_STATUS" ? phone : "");
-            }}
-          >
-            {networks.map((n) => (
-              <option key={n} value={n}>
-                {NETWORK_LABELS[n]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {isStatus ? "Numéro WhatsApp" : "Nom du compte ou lien du profil"}
-          <input
-            value={handle}
-            onChange={(e) => setHandle(e.target.value)}
-            placeholder={isStatus ? "+228 90 00 00 00" : "@moncompte"}
-            inputMode={isStatus ? "tel" : "url"}
-            minLength={2}
-            maxLength={200}
-            required
-          />
-        </label>
-      </div>
-      <label>
-        {isStatus
-          ? "Vues moyennes par statut (facultatif)"
-          : "Nombre d’abonnés (facultatif)"}
-        <input
-          type="number"
-          min={0}
-          value={followers}
-          onChange={(e) => setFollowers(e.target.value)}
-          placeholder="L’équipe le vérifie"
-        />
-      </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={notAnonymous}
-          onChange={(e) => setNotAnonymous(e.target.checked)}
-          required
-        />
-        Ce compte est à moi et n’est pas anonyme (mon nom ou ma photo y sont
-        visibles).
-      </label>
-      <p className="hint">
-        Un compte par réseau. Les comptes anonymes sont refusés.
-      </p>
-      <div className="actions">
-        <button type="button" className="secondary" onClick={onCancel}>
-          Annuler
-        </button>
-        <button disabled={busy || !notAnonymous || handle.trim().length < 2}>
-          Enregistrer
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function AccountCard({
-  account: a,
-  busy,
-  onResubmit,
-  onRemove,
-}: {
-  account: MyAccount;
-  busy: boolean;
-  onResubmit: () => void;
-  onRemove: () => void;
-}) {
-  const audience = a.network === "WHATSAPP_STATUS" ? a.avgStatusViews : a.followers;
-  return (
-    <article className="campaign">
-      <header>
-        <span>
-          <strong>{NETWORK_LABELS[a.network]}</strong>
-          <br />
-          <small className="hint">
-            {a.network === "WHATSAPP_STATUS" ? a.handle : `@${a.handle}`}
-          </small>
-        </span>
-        <span className={`pill ${TONES[a.status]}`}>
-          {ACCOUNT_STATUS_LABELS[a.status]}
-        </span>
-      </header>
-      <StatusDetails account={a} />
-      {audience !== null ? (
-        <p className="hint">
-          {count(audience)}{" "}
-          {a.network === "WHATSAPP_STATUS" ? "vues par statut" : "abonnés"}
-        </p>
-      ) : (
-        a.declaredFollowers !== null && (
-          <p className="hint">
-            Déclaré : {count(a.declaredFollowers)}{" "}
-            {a.network === "WHATSAPP_STATUS" ? "vues par statut" : "abonnés"}, à
-            confirmer par l’équipe
+      {withSteps.map((a) => (
+        <section
+          key={a.id}
+          className={`panel${a.status === "NEEDS_FIX" ? " alert" : ""}`}
+        >
+          <div className="panel-head">
+            <h2>
+              {accountName(a.network)} · {handle(a)}
+            </h2>
+            <span className="head-end">
+              <span className={`pill ${TONES[a.status]}`}>{PILLS[a.status]}</span>
+              {canRemove(a) && (
+                <Menu label={`Actions pour ${handle(a)}`}>
+                  <button onClick={() => setLeaving(a)}>Retirer ce compte</button>
+                </Menu>
+              )}
+            </span>
+          </div>
+          <p>
+            {a.statusReason ??
+              (a.reviewDueAt
+                ? `Réponse au plus tard le ${day(a.reviewDueAt)}`
+                : "")}
           </p>
-        )
+          <Proof account={a}>
+            {a.status === "NEEDS_FIX" ? (
+              <button disabled={busy} onClick={() => resubmit(a)}>
+                C’est fait, vérifiez
+              </button>
+            ) : (
+              <button className="secondary" onClick={() => setShown(null)}>
+                C’est fait
+              </button>
+            )}
+          </Proof>
+        </section>
+      ))}
+
+      {others.map((a) => {
+        const open = work.tasks.filter(
+          (t) => !t.locked && t.network === a.network,
+        ).length;
+        return (
+          <section key={a.id} className="panel account-line">
+            <Badge icon={NETWORK_ICONS[a.network] ?? "at"} />
+            <div>
+              <h2>{NETWORK_LABELS[a.network]}</h2>
+              <p>{[handle(a), audience(a)].filter(Boolean).join(" · ")}</p>
+            </div>
+            <div className="account-said">
+              {a.status === "ELIGIBLE" ? (
+                open ? (
+                  <p>
+                    <span className="money">
+                      {plural(open, "tâche ouverte", "tâches ouvertes")}
+                    </span>{" "}
+                    pour ce compte
+                  </p>
+                ) : (
+                  <p>Aucune tâche aujourd’hui</p>
+                )
+              ) : a.status === "PENDING" ? (
+                <p>
+                  {a.reviewDueAt && new Date(a.reviewDueAt) > new Date()
+                    ? `Réponse au plus tard le ${day(a.reviewDueAt)}`
+                    : "L’équipe le regarde"}
+                </p>
+              ) : (
+                <p>
+                  {a.statusReason}
+                  {waits(a) && ` Nouvel essai le ${stop(day(a.retryAfter!))}`}
+                </p>
+              )}
+            </div>
+            <div className="account-act">
+              {a.status === "ELIGIBLE" && open > 0 && (
+                <Link
+                  className="button secondary small"
+                  href={`/taches?reseau=${a.network}`}
+                >
+                  Voir
+                </Link>
+              )}
+              {a.status === "PENDING" && a.verification && (
+                <button className="secondary small" onClick={() => setShown(a.id)}>
+                  Voir le code
+                </button>
+              )}
+              {canResubmit(a) && (
+                <button
+                  className="secondary small"
+                  disabled={busy}
+                  onClick={() => resubmit(a)}
+                >
+                  Revérifier
+                </button>
+              )}
+            </div>
+            <div className="head-end">
+              <span className={`pill ${TONES[a.status]}`}>{PILLS[a.status]}</span>
+              {canRemove(a) && (
+                <Menu label={`Actions pour ${handle(a)}`}>
+                  <button onClick={() => setLeaving(a)}>Retirer ce compte</button>
+                </Menu>
+              )}
+            </div>
+          </section>
+        );
+      })}
+
+      {adding && free.length > 0 && (
+        <Modal title="Ajouter un compte" onClose={close}>
+          <AddAccountForm
+            networks={free}
+            first={free.find((n) => n === adding) ?? free[0]}
+            phone={user?.phone ?? ""}
+            busy={busy}
+            error={failed}
+            onSubmit={async (input) => {
+              let id: string | null = null;
+              const ok = await run(async () => {
+                id = (await accountsApi.add(input)).id;
+              }, "Compte ajouté. Il reste à prouver qu’il est à toi.");
+              if (!ok) return;
+              // The proof to give stands open right away.
+              setShown(id);
+              close();
+            }}
+          />
+        </Modal>
       )}
-      {a.verification && <Verification verification={a.verification} />}
-      {(canResubmit(a) || canRemove(a)) && (
-        <div className="account-actions">
-          {canRemove(a) && (
-            <button className="secondary" disabled={busy} onClick={onRemove}>
+
+      {leaving && (
+        <Modal
+          title={`Retirer ${accountName(leaving.network)} ?`}
+          onClose={() => setLeaving(null)}
+        >
+          <p>
+            Tu ne recevras plus de tâches pour {handle(leaving)}. Tes gains
+            restent à toi.
+          </p>
+          <div className="modal-actions">
+            <button className="secondary" onClick={() => setLeaving(null)}>
+              Garder
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={async () => {
+                const id = leaving.id;
+                setLeaving(null);
+                await run(() => accountsApi.remove(id), "Compte retiré.");
+              }}
+            >
               Retirer
             </button>
-          )}
-          {canResubmit(a) && (
-            <button disabled={busy} onClick={onResubmit}>
-              Relancer la vérification
-            </button>
-          )}
-        </div>
+          </div>
+        </Modal>
       )}
-    </article>
-  );
-}
-
-function StatusDetails({ account: a }: { account: MyAccount }) {
-  switch (a.status) {
-    case "PENDING":
-      return a.reviewDueAt ? (
-        <p>Réponse au plus tard le {day(a.reviewDueAt)}.</p>
-      ) : null;
-    case "ELIGIBLE":
-      return <p>Tu reçois des tâches pour ce réseau.</p>;
-    case "NEEDS_FIX":
-      return <p>À faire : {a.statusReason ?? "voir le support"}</p>;
-    case "NOT_ELIGIBLE":
-      return (
-        <>
-          {a.statusReason && <p>Raison : {a.statusReason}</p>}
-          {a.retryAfter && new Date(a.retryAfter) > new Date() && (
-            <p>Nouvel essai possible le {day(a.retryAfter)}.</p>
-          )}
-        </>
-      );
-    case "SUSPENDED":
-      return (
-        <>
-          {a.statusReason && <p>Motif : {a.statusReason}</p>}
-          <p>Pour contester, contacte le support Viewzo.</p>
-        </>
-      );
-  }
-}
-
-function Verification({
-  verification: v,
-}: {
-  verification: NonNullable<MyAccount["verification"]>;
-}) {
-  const [copied, setCopied] = useState(false);
-  const code = (
-    <div className="line">
-      <strong>{v.code}</strong>
-      <button
-        type="button"
-        className="secondary"
-        onClick={() =>
-          navigator.clipboard.writeText(v.code).then(() => setCopied(true))
-        }
-      >
-        {copied ? "Copié" : "Copier"}
-      </button>
     </div>
   );
-  if (v.kind === "BIO_CODE") {
+}
+
+/** Three steps to prove that the account is the person's own. */
+function Proof({
+  account: a,
+  children,
+}: {
+  account: MyAccount;
+  children: ReactNode;
+}) {
+  const v = a.verification!;
+  if (v.kind === "WHATSAPP") {
     return (
-      <div className="summary">
-        <p>Ajoute ce code dans la bio de ton compte pour prouver qu’il est à toi :</p>
-        {code}
-      </div>
+      <ol className="proof">
+        <li>
+          <h3>Enregistre notre numéro</h3>
+          <p>Dans tes contacts, sous le nom Viewzo.</p>
+          {v.contactNumber && <CopyBox text={v.contactNumber} />}
+        </li>
+        <li>
+          <h3>Envoie ton code</h3>
+          <p>Le message est déjà écrit : {v.code}.</p>
+          {v.whatsappLink && (
+            <a
+              className="button secondary"
+              href={v.whatsappLink}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Ouvrir WhatsApp
+            </a>
+          )}
+        </li>
+        <li>
+          <h3>Attends la réponse</h3>
+          <p>L’équipe t’enregistre pour voir tes statuts, sous 48 heures.</p>
+          {children}
+        </li>
+      </ol>
     );
   }
   return (
-    <div className="summary">
-      <p>1. Enregistre le numéro Viewzo {v.contactNumber} dans tes contacts.</p>
-      <p>2. Envoie-lui le message de vérification avec ton code :</p>
-      {code}
-      {v.whatsappLink && (
-        <a className="button" href={v.whatsappLink} target="_blank" rel="noreferrer">
-          Envoyer sur WhatsApp
-        </a>
-      )}
-      <p>3. Un agent Viewzo t’enregistre à son tour pour voir tes statuts.</p>
-    </div>
+    <ol className="proof">
+      <li>
+        <h3>Copie ton code</h3>
+        <p>Il prouve que le compte est à toi.</p>
+        <CopyBox text={v.code} />
+      </li>
+      <li>
+        <h3>Colle-le dans ta bio</h3>
+        <p>Profil › Modifier › Bio, puis enregistre.</p>
+        <div className="bio" aria-hidden="true">
+          <strong>{handle(a)}</strong>
+          <span>Ta bio actuelle</span>
+          <b>{v.code}</b>
+        </div>
+      </li>
+      <li>
+        <h3>Garde-le jusqu’à la réponse</h3>
+        <p>L’équipe répond sous 48 heures. Ensuite, tu peux l’enlever.</p>
+        {children}
+      </li>
+    </ol>
   );
 }

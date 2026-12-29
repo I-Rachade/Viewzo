@@ -1,117 +1,166 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import {
-  api,
-  IDENTITY_STATUS_LABELS,
-  identityApi,
-  IdentityStatusView,
-} from "@/lib/api";
-import { day } from "@/lib/format";
-import { LoadingCard } from "../loading-card";
+import { ReactNode, useEffect, useRef, useState } from "react";
+import { api, identityApi, IdentityStatusView } from "@/lib/api";
+import { day, stop } from "@/lib/format";
 import { useRequireUser, useSession } from "../_shell/session";
-
-
-// Photos are shrunk before sending so they go through on a mobile connection.
-const MAX_SIDE = 1600;
-
-async function shrink(file: File): Promise<Blob> {
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas
-      .getContext("2d")
-      ?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.85),
-    );
-    return blob ?? file;
-  } catch {
-    return file;
-  }
-}
+import { PageHead } from "../_ui/page-head";
+import { Empty } from "../_ui/parts";
+import { QrCode } from "../_ui/qr";
+import { LoadingCard } from "../loading-card";
+import { Shooter } from "./shooter";
+import { shrink } from "./shrink";
 
 type Slot = "front" | "back" | "selfie";
 
-const SLOTS: { key: Slot; title: string; hint: string; selfie?: boolean }[] = [
+const SLOTS: { key: Slot; name: string; title: string; hint: string }[] = [
   {
     key: "front",
-    title: "1. Recto de la pièce",
-    hint: "La pièce en entier, à plat, sans reflet.",
+    name: "Recto",
+    title: "Prends le recto de ta pièce",
+    hint: "Carte d’identité, passeport ou permis, en entier et à plat.",
   },
   {
     key: "back",
-    title: "2. Verso de la pièce",
-    hint: "Facultatif pour un passeport.",
+    name: "Verso",
+    title: "Prends le verso",
+    hint: "Retourne la pièce. Un passeport n’en a pas besoin.",
   },
   {
     key: "selfie",
-    title: "3. Selfie",
-    hint: "Ton visage de face, bien éclairé, sans lunettes ni casquette.",
-    selfie: true,
+    name: "Selfie",
+    title: "Prends un selfie",
+    hint: "De face, bien éclairé, sans lunettes ni casquette.",
   },
 ];
 
-// Level 2: photos of the ID and a selfie, sent to the identity check right
-// away; the team decides when the check can't decide alone.
+interface Photo {
+  blob: Blob;
+  url: string;
+}
+
+// Level 2: photos of the ID and a selfie, one per screen, sent to the identity
+// check right away; the team decides when the check can't decide alone.
 export default function IdentityPage() {
   const user = useRequireUser();
+  // Only who it is matters below, not each change of the profile.
+  const userId = user?.id;
   const { updateUser } = useSession();
   const [view, setView] = useState<IdentityStatusView | null>(null);
-  const [photos, setPhotos] = useState<Partial<Record<Slot, File>>>({});
-  const [previews, setPreviews] = useState<Partial<Record<Slot, string>>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    identityApi.status().then(setView, (e) => setError((e as Error).message));
+  }, [userId]);
+
+  if (!view) return error ? <p className="error">{error}</p> : <LoadingCard />;
+  const { check } = view;
+
+  let state: ReactNode = null;
+  if (view.verified) {
+    state = (
+      <Empty icon="shield" title="Ton identité est vérifiée">
+        <p>
+          {check?.fullName && `Au nom de ${check.fullName}. `}
+          Les retraits et toutes les tâches sont ouverts.
+        </p>
+        <Link className="button" href="/portefeuille">
+          Aller au portefeuille
+        </Link>
+      </Empty>
+    );
+  } else if (!view.available) {
+    state = (
+      <Empty icon="shield" title="La vérification ouvre bientôt">
+        <p>Tu recevras une notification.</p>
+      </Empty>
+    );
+  } else if (view.needsProfile) {
+    state = (
+      <Empty icon="user" title="Active d’abord un profil">
+        <p>Créateur ou annonceur, selon ce que tu veux faire.</p>
+        <Link className="button" href="/profil">
+          Mon profil
+        </Link>
+      </Empty>
+    );
+  } else if (check?.status === "IN_REVIEW") {
+    state = (
+      <Empty icon="clock" title="L’équipe regarde ton dossier">
+        <p>
+          Envoyé le {stop(day(check.createdAt))} Réponse en général sous 48 heures,
+          avec une notification.
+        </p>
+      </Empty>
+    );
+  } else if (view.retryAfter) {
+    state = (
+      <Empty icon="clock" title={`Réessaie à partir du ${day(view.retryAfter)}`}>
+        <p>Trop d’essais refusés. {check?.reason}</p>
+      </Empty>
+    );
+  }
+
+  return (
+    <div className="page">
+      <PageHead
+        title="Vérifier mon identité"
+        hint={view.verified ? undefined : "Nécessaire pour retirer ton argent."}
+      />
+      {state ? (
+        <section className="panel">{state}</section>
+      ) : (
+        <Capture
+          refused={check?.status === "DECLINED" ? (check.reason ?? "") : null}
+          onSent={async () => {
+            setView(await identityApi.status());
+            updateUser(await api.me());
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Capture({
+  refused,
+  onSent,
+}: {
+  // Why the last try was refused; null when it was not.
+  refused: string | null;
+  onSent: () => Promise<void>;
+}) {
+  const [step, setStep] = useState(0);
+  const [photos, setPhotos] = useState<Partial<Record<Slot, Photo>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => setView(await identityApi.status()), []);
-
+  // Every preview made here is freed when the page closes.
+  const previews = useRef<string[]>([]);
   useEffect(() => {
-    if (!user) return;
-    void (async () => {
-      try {
-        await load();
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    })();
-  }, [user, load]);
+    const made = previews.current;
+    return () => made.forEach((url) => URL.revokeObjectURL(url));
+  }, []);
 
-  // Free the preview images when they change or the page closes.
-  useEffect(
-    () => () =>
-      Object.values(previews).forEach((url) => URL.revokeObjectURL(url)),
-    [previews],
-  );
-
-  function pick(slot: Slot, file: File | undefined) {
-    setError(null);
-    setPhotos((p) => ({ ...p, [slot]: file }));
-    setPreviews((p) => ({
-      ...p,
-      [slot]: file ? URL.createObjectURL(file) : undefined,
-    }));
-  }
+  const slot = SLOTS[step];
+  const photo = photos[slot.key];
+  const last = step === SLOTS.length - 1;
 
   async function submit() {
-    if (!photos.front || !photos.selfie) return;
+    const { front, back, selfie } = photos;
+    if (!front || !selfie) return;
     setBusy(true);
     setError(null);
     try {
-      const [front, back, selfie] = await Promise.all([
-        shrink(photos.front),
-        photos.back ? shrink(photos.back) : undefined,
-        shrink(photos.selfie),
+      const [a, b, c] = await Promise.all([
+        shrink(front.blob),
+        back && shrink(back.blob),
+        shrink(selfie.blob),
       ]);
-      await identityApi.submit({ front, back, selfie });
-      setPhotos({});
-      setPreviews({});
-      await load();
-      updateUser(await api.me());
+      await identityApi.submit({ front: a, back: b, selfie: c });
+      await onSent();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -119,109 +168,119 @@ export default function IdentityPage() {
     }
   }
 
-  if (!view) return error ? <p className="error">{error}</p> : <LoadingCard />;
-  const check = view.check;
-
   return (
-    <div className="card">
-      <h1>Vérifier mon identité</h1>
-
-      {view.verified ? (
-        <>
-          <p>
-            <span className="pill paid">Identité vérifiée</span>
-          </p>
-          <p>
-            {check?.fullName && <>Au nom de {check.fullName}. </>}
-            Tes profils créateur et annonceur sont au niveau 2 : toutes les
-            tâches et les retraits sont ouverts.
-          </p>
-          <Link className="button" href="/portefeuille">
-            Aller au portefeuille
-          </Link>
-        </>
-      ) : (
-        <>
-          <p>
-            Le niveau 2 ouvre toutes les tâches et les retraits. Prends en photo
-            ta pièce d’identité (carte, passeport ou permis), puis fais un
-            selfie. La réponse arrive en quelques secondes.
-          </p>
-          <p className="hint">
-            Pour tes retraits, le compte Mobile Money doit être à ton nom. Tes
-            photos servent seulement à la vérification : Viewzo ne les garde
-            pas.
-          </p>
-
-          {check && (
-            <p className="hint">
-              Dernière demande : {IDENTITY_STATUS_LABELS[check.status]}
-              {check.reason && ` · ${check.reason}`}
-            </p>
-          )}
-
-          {!view.available ? (
-            <p className="hint">La vérification d’identité ouvre bientôt.</p>
-          ) : view.needsProfile ? (
-            <p className="hint">
-              Active d’abord ton profil créateur ou annonceur.
-            </p>
-          ) : check?.status === "IN_REVIEW" ? (
-            <p>
-              L’équipe Viewzo examine ton dossier, en général sous 48 h. Tu
-              recevras une notification.
-            </p>
-          ) : view.retryAfter ? (
-            <p className="error">
-              Trop d’essais refusés : réessaie à partir du{" "}
-              {day(view.retryAfter)}.
-            </p>
-          ) : (
-            <>
-              {SLOTS.map((slot) => (
-                <label key={slot.key}>
-                  <strong>{slot.title}</strong>
-                  <span className="hint" style={{ fontWeight: 400 }}>
-                    {slot.hint}
-                  </span>
-                  {previews[slot.key] && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={previews[slot.key]}
-                      alt=""
-                      style={{
-                        maxWidth: 240,
-                        maxHeight: 160,
-                        objectFit: "contain",
-                        borderRadius: 8,
-                      }}
-                    />
-                  )}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    capture={slot.selfie ? "user" : "environment"}
-                    disabled={busy}
-                    onChange={(e) => pick(slot.key, e.target.files?.[0])}
-                  />
-                </label>
-              ))}
-              <div className="actions">
-                <button
-                  className="coral"
-                  disabled={busy || !photos.front || !photos.selfie}
-                  onClick={submit}
-                >
-                  {busy
-                    ? "Vérification en cours…"
-                    : "Envoyer pour vérification"}
-                </button>
-              </div>
-            </>
-          )}
-        </>
+    <>
+      {refused !== null && (
+        <p className="note refused" role="status">
+          Ta dernière demande a été refusée. {refused} Reprends les photos
+          ci-dessous.
+        </p>
       )}
-      {error && <p className="error">{error}</p>}
-    </div>
+      <div className="split">
+        <section className="panel" aria-busy={busy}>
+          <ol className="photo-steps">
+            {SLOTS.map((s, i) => (
+              <li
+                key={s.key}
+                className={i < step ? "done" : i === step ? "now" : ""}
+                aria-current={i === step ? "step" : undefined}
+              >
+                {i + 1}. {s.name}
+              </li>
+            ))}
+          </ol>
+          <div>
+            <h2>{slot.title}</h2>
+            <p className="hint">{slot.hint}</p>
+          </div>
+          <Shooter
+            key={slot.key}
+            selfie={slot.key === "selfie"}
+            photo={photo?.url}
+            onPhoto={(blob) => {
+              setError(null);
+              const url = URL.createObjectURL(blob);
+              previews.current.push(url);
+              setPhotos({ ...photos, [slot.key]: { blob, url } });
+            }}
+          />
+          {photo && (
+            <button
+              type="button"
+              className={last ? "coral" : undefined}
+              disabled={busy || (last && !photos.front)}
+              onClick={last ? submit : () => setStep(step + 1)}
+            >
+              {busy
+                ? "Vérification en cours…"
+                : last
+                  ? "Envoyer pour vérification"
+                  : "Elle est nette, continuer"}
+            </button>
+          )}
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="panel-head">
+            {step > 0 ? (
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => setStep(step - 1)}
+              >
+                Revenir
+              </button>
+            ) : (
+              <span />
+            )}
+            {slot.key === "back" && !photo && (
+              <button
+                type="button"
+                className="link"
+                onClick={() => setStep(step + 1)}
+              >
+                J’ai un passeport, passer
+              </button>
+            )}
+          </div>
+        </section>
+
+        <div className="col">
+          <section className="panel">
+            <h2>Une bonne photo</h2>
+            <div className="samples">
+              {["good", "bad"].map((kind) => (
+                <figure key={kind} className={kind}>
+                  <span aria-hidden="true">
+                    <i />
+                  </span>
+                  <figcaption>
+                    {kind === "good" ? "Nette, en entier" : "Floue ou coupée"}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
+          <section className="panel on-phone">
+            <QrCode
+              text={`${location.origin}/identite`}
+              label="Code à scanner avec ton téléphone"
+            />
+            <div>
+              <h3>Continuer sur ton téléphone</h3>
+              <p className="hint">
+                Scanne ce code : la caméra du téléphone est plus nette.
+              </p>
+            </div>
+          </section>
+          <section className="panel">
+            <h3>Tes photos</h3>
+            <p className="hint">
+              Elles vont chez Didit, notre prestataire de vérification. Viewzo
+              garde seulement le résultat.
+            </p>
+          </section>
+        </div>
+      </div>
+    </>
   );
 }

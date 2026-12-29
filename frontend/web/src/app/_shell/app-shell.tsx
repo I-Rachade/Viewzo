@@ -88,6 +88,7 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
       ]
     : [
         HOME,
+        { href: "/taches", label: "Tâches", icon: "megaphone" },
         {
           href: "/publications",
           label: "Mes publications",
@@ -99,6 +100,7 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
           label: "Mes comptes",
           short: "Comptes",
           icon: "at",
+          match: ["/competences"],
         },
         ...(OAUTH_CONNECTIONS ? [CONNECTIONS] : []),
         ...(live
@@ -112,13 +114,17 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
               } satisfies Item,
             ]
           : []),
-        { ...WALLET, match: ["/payments/", "/identite"] },
+        {
+          ...WALLET,
+          short: "Gains",
+          match: ["/portefeuille/", "/payments/", "/identite"],
+        },
       ];
 }
 
 // The four places on a phone's bottom bar, the profile being the fifth.
 const TABS: Record<Mode, string[]> = {
-  CREATOR: ["/dashboard", "/publications", "/comptes", "/portefeuille"],
+  CREATOR: ["/dashboard", "/taches", "/publications", "/portefeuille"],
   ADVERTISER: ["/dashboard", "/campaigns", "/boutique", "/portefeuille"],
 };
 
@@ -297,10 +303,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     router.replace("/login");
   }
 
-  const initials = (user.email ?? user.phone ?? "V")
-    .replace(/^\+/, "")
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = user.firstName
+    ? user.firstName.slice(0, 1).toUpperCase()
+    : (user.email ?? "V").slice(0, 2).toUpperCase();
 
   return (
     <div className="shell">

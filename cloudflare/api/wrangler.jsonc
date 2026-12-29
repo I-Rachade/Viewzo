@@ -12,12 +12,14 @@
     "FOUNDER_BADGE_LIMIT": "1000",
     "MIN_WITHDRAWAL": "1000"
   },
-  // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts).
+  // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts). The
+  // global one is wide: many people share one address on a mobile network,
+  // and a page asks for up to ten things.
   "ratelimits": [
     { "name": "SEND_CODE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
     { "name": "CHECK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
     { "name": "REFRESH_LIMIT", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
-    { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
+    { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 600, "period": 60 } }
   ],
   "d1_databases": [
     {
@@ -63,7 +65,7 @@
         { "name": "SEND_CODE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
         { "name": "REFRESH_LIMIT", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
-        { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
+        { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 600, "period": 60 } }
       ],
       "d1_databases": [
         {
@@ -98,7 +100,7 @@
         { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
         { "name": "REFRESH_LIMIT", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
-        { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 120, "period": 60 } }
+        { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 600, "period": 60 } }
       ],
       "d1_databases": [
         {
@@ -131,7 +133,7 @@
         { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
         { "name": "REFRESH_LIMIT", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
-        { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 120, "period": 60 } }
+        { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 600, "period": 60 } }
       ],
       "d1_databases": [
         {

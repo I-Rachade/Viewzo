@@ -54,7 +54,7 @@ function PaymentStatus() {
         </p>
       )}
       {payment?.status === "SUCCEEDED" && (
-        <span className="done" aria-hidden="true">
+        <span className="big-check" aria-hidden="true">
           ✓
         </span>
       )}
