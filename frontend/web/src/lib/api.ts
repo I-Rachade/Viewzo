@@ -663,6 +663,10 @@ export interface WalletSummary {
   pendingWithdrawals: number;
   escrow: number;
   minWithdrawal: number;
+  // The next date money opens, and how much.
+  nextRelease: { at: string; amount: number } | null;
+  // The name on the checked ID.
+  verifiedName: string | null;
   withdrawalsOpen: boolean;
   provider: string;
   operators: string[];
@@ -674,7 +678,12 @@ export interface WalletTransaction {
   amount: number;
   status: "PENDING" | "COMPLETED" | "CANCELLED";
   availableAt: string;
+  frozen: boolean;
   note: string | null;
+  // What the line was for, and the views it paid.
+  campaign: { title: string; code: string } | null;
+  views: number | null;
+  payment: { reference: string; status: PaymentStatus } | null;
   createdAt: string;
 }
 
@@ -687,7 +696,12 @@ export interface PaymentView {
   failureReason: string | null;
   campaignId: string | null;
   checkoutUrl: string | null;
+  // Withdrawals only: where the money goes.
+  phone?: string | null;
+  beneficiaryName?: string | null;
+  operator?: string | null;
   createdAt: string;
+  completedAt: string | null;
 }
 
 export const walletApi = {
@@ -1112,13 +1126,91 @@ export interface CreatorAssignment {
   proofPlan: ProofPlan | null;
   // Dated screenshots (H+1 to J+30) on every network but statuts.
   capturePlan: ProofPlan | null;
-  task: {
-    id: string;
-    network: SocialNetwork;
-    contentType: ContentType;
-    creatorRatePer1000: number;
-    campaign: { title: string; hashtag: string; endsAt: string };
-  };
+  // The team's second look at a paid post, 30 days on.
+  onlineCheck: { dueAt: string; doneAt: string | null } | null;
+  task: CreatorTask;
+}
+
+// A task as a creator sees it: the brief and their rate, never the budget.
+export interface CreatorTask {
+  id: string;
+  // No accepted account on the network yet.
+  locked: boolean;
+  network: SocialNetwork;
+  contentType: ContentType;
+  creatorRatePer1000: number;
+  campaign: CampaignBrief & { title: string; hashtag: string; endsAt: string };
+}
+
+// What a creator lacks for a task, besides an account on its network.
+export type TaskNeed =
+  | "IDENTITY"
+  | "PROVIDED"
+  | "ORIGINAL"
+  | "SPECIALTY"
+  | "FACE";
+
+export interface ClosedTask {
+  id: string;
+  network: SocialNetwork;
+  contentType: ContentType;
+  creatorRatePer1000: number;
+  campaign: { title: string; endsAt: string };
+  needs: TaskNeed[];
+  faceRequired: boolean;
+  specialties: CreatorSpecialty[];
+  hasAccount: boolean;
+}
+
+export type CreatorTaskType =
+  | "POST_PROVIDED_VISUAL"
+  | "POST_PROVIDED_VIDEO"
+  | "CREATE_ORIGINAL_VIDEO"
+  | "LIVE_SELLING";
+
+export type CreatorSpecialty =
+  | "FACECAM"
+  | "VLOG"
+  | "PRODUCT_DEMO"
+  | "UNBOXING"
+  | "TUTORIAL"
+  | "DANCE_CHALLENGE"
+  | "HUMOR_SKETCH"
+  | "STREET_INTERVIEW"
+  | "FULL_EDITING"
+  | "MOTION_DESIGN"
+  | "VOICE_OVER"
+  | "PRODUCT_PHOTO";
+
+export const SPECIALTY_LABELS: Record<CreatorSpecialty, string> = {
+  FACECAM: "Face caméra",
+  VLOG: "Vlog",
+  PRODUCT_DEMO: "Démo ou test produit",
+  UNBOXING: "Unboxing",
+  TUTORIAL: "Tutoriel",
+  DANCE_CHALLENGE: "Danse ou challenge",
+  HUMOR_SKETCH: "Humour ou sketch",
+  STREET_INTERVIEW: "Micro-trottoir",
+  FULL_EDITING: "Montage complet",
+  MOTION_DESIGN: "Motion design",
+  VOICE_OVER: "Voix off",
+  PRODUCT_PHOTO: "Photo produit",
+};
+
+export interface CreatorSkills {
+  taskTypes: CreatorTaskType[];
+  specialties: CreatorSpecialty[];
+  showsFace: boolean;
+  phoneModel: string | null;
+  microphone: string | null;
+  lighting: string | null;
+  editingSoftware: string | null;
+  exampleLinks: string[];
+  languages: string[];
+  countries: string[];
+  cities: string[];
+  themes: string[];
+  tasksPerWeek: number;
 }
 
 export interface ProofPlan {
@@ -1142,6 +1234,21 @@ async function upload<T>(path: string, form: FormData): Promise<T> {
 }
 
 export const creatorApi = {
+  tasks: () => call<CreatorTask[]>("/me/tasks"),
+  closedTasks: () => call<ClosedTask[]>("/me/tasks/closed"),
+  accept: (taskId: string) =>
+    call<CreatorAssignment>(`/tasks/${taskId}/accept`, { method: "POST" }),
+  // Null until they are filled in for the first time.
+  skills: async () => {
+    // An empty answer, read as {}, before that.
+    const skills = await call<Partial<CreatorSkills>>("/me/skills");
+    return skills.taskTypes ? (skills as CreatorSkills) : null;
+  },
+  saveSkills: (input: Partial<CreatorSkills>) =>
+    call<CreatorSkills>("/me/skills", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
   assignments: () => call<CreatorAssignment[]>("/me/assignments"),
   results: () => call<CreatorResults>("/me/results"),
   submitLink: (id: string, postUrl: string) =>

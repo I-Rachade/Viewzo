@@ -14,7 +14,7 @@ import {
   SESSION_STATUS_TONES,
   WEEKDAYS,
 } from "@/lib/api";
-import { count, day, dayTime, hour } from "@/lib/format";
+import { count, day, dayTime, hour, stop } from "@/lib/format";
 import { LoadingCard } from "../loading-card";
 import { useRequireUser } from "../_shell/session";
 import { isUnavailable, UNAVAILABLE } from "../live/unavailable";
@@ -458,7 +458,7 @@ function BookingRequest({
         l’heure, part Viewzo déduite), versés après le live si au moins 80 % du
         temps est lu sur TikTok.
         {b.respondBy
-          ? ` Réponds avant le ${dayTime(b.respondBy)}.`
+          ? ` Réponds avant le ${stop(dayTime(b.respondBy))}`
           : ""}
       </p>
       {session.offer.products.length > 0 && (

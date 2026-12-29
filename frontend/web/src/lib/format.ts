@@ -73,4 +73,7 @@ export function nearDayTime(value: When, now = new Date()) {
   return `${nearDay(value, now)}, ${hour(value)}`;
 }
 
+/** Ends a sentence, unless it ends with "déc." already. */
+export const stop = (s: string) => (s.endsWith(".") ? s : `${s}.`);
+
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

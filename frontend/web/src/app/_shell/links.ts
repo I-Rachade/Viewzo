@@ -3,7 +3,6 @@
 const RENAMED: Record<string, string> = {
   "/wallet": "/portefeuille",
   "/resultats": "/publications",
-  "/taches": "/publications",
 };
 
 /** The web page behind a link of the API; null when it is not one of ours. */
