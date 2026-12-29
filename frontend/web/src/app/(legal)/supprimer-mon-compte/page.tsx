@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LegalPage, Publisher } from "../legal-page";
 
 export const metadata: Metadata = {
-  title: "Supprimer mon compte · Viewzo",
+  title: "Supprimer mon compte",
   description: "Comment supprimer ton compte Viewzo et ce qui est effacé.",
 };
 

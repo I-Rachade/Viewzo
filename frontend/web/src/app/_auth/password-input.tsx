@@ -83,3 +83,28 @@ export function NewPasswordFields({
 export function passwordsReady(password: string, confirm: string) {
   return isStrongPassword(password) && password === confirm;
 }
+
+/** One new password, readable with "Afficher", with its rule under it. */
+export function NewPasswordField({
+  label = "Nouveau mot de passe",
+  value,
+  onChange,
+}: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <PasswordInput
+        label={label}
+        value={value}
+        onChange={onChange}
+        autoComplete="new-password"
+      />
+      <p className={value && !isStrongPassword(value) ? "error hint" : "hint"}>
+        8 caractères minimum, avec une lettre et un chiffre.
+      </p>
+    </div>
+  );
+}

@@ -14,6 +14,8 @@ import {
   STATUS_LABELS,
   walletApi,
 } from "@/lib/api";
+import { count, day } from "@/lib/format";
+import { loginHere } from "../_shell/session";
 
 const STATUS_TONES: Record<CampaignView["status"], string> = {
   DRAFT: "neutral",
@@ -25,7 +27,6 @@ const STATUS_TONES: Record<CampaignView["status"], string> = {
   COMPLETED: "neutral",
 };
 
-const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 
 export default function CampaignsPage() {
   const router = useRouter();
@@ -36,7 +37,7 @@ export default function CampaignsPage() {
 
   useEffect(() => {
     if (!hasSession()) {
-      router.replace("/login");
+      router.replace(loginHere());
       return;
     }
     Promise.all([campaignsApi.list(), walletApi.summary()])
@@ -111,8 +112,8 @@ export default function CampaignsPage() {
             </header>
             <p>
               #{c.code} · {PACKAGE_LABELS[c.package]} · {formatFcfa(c.budget)} ·{" "}
-              {DATE.format(new Date(c.startsAt))} au{" "}
-              {DATE.format(new Date(c.endsAt))}
+              {day(c.startsAt)} au{" "}
+              {day(c.endsAt)}
             </p>
             {c.statusReason && <p className="error">{c.statusReason}</p>}
             {c.status === "DRAFT" && (
@@ -208,7 +209,7 @@ export default function CampaignsPage() {
                 <p>
                   {NETWORK_LABELS[p.network]} :{" "}
                   {CONTENT_TYPE_LABELS[p.contentType]}, {formatFcfa(p.budget)},
-                  ≈ {p.estimatedViews.toLocaleString("fr-FR")} vues,{" "}
+                  ≈ {count(p.estimatedViews)} vues,{" "}
                   {p.creators} créateur{p.creators > 1 ? "s" : ""}
                 </p>
                 <div className="bar" aria-hidden="true">

@@ -4,7 +4,7 @@ import { DIDIT_KEEPS } from "@/lib/legal";
 import { Blank, LegalPage, Publisher } from "../legal-page";
 
 export const metadata: Metadata = {
-  title: "Confidentialité · Viewzo",
+  title: "Confidentialité",
   description: "Quelles informations Viewzo garde, pourquoi et combien de temps.",
 };
 

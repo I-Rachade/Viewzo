@@ -2,8 +2,8 @@
 
 import { FormEvent, useState } from "react";
 import { DISPUTE_OUTCOME_LABELS, DisputeView, disputesApi } from "@/lib/api";
+import { day } from "@/lib/format";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 
 // Where a dispute on a post stands, or the form to open one.
 export function DisputeBox({
@@ -43,7 +43,7 @@ export function DisputeBox({
     return (
       <p className="hint">
         <span className="pill pending">Litige en cours</span> depuis le{" "}
-        {DATE.format(new Date(dispute.createdAt))}. Les gains de cette publication
+        {day(dispute.createdAt)}. Les gains de cette publication
         sont gelés jusqu’à la décision de l’équipe.
       </p>
     );
@@ -52,7 +52,7 @@ export function DisputeBox({
     <>
       {dispute?.outcome && (
         <p className="hint">
-          Litige tranché le {DATE.format(new Date(dispute.decidedAt!))} :{" "}
+          Litige tranché le {day(dispute.decidedAt!)} :{" "}
           {DISPUTE_OUTCOME_LABELS[dispute.outcome]}. {dispute.decisionReason}
         </p>
       )}

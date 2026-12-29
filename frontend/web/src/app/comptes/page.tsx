@@ -9,11 +9,11 @@ import {
   NETWORK_LABELS,
   SocialNetwork,
 } from "@/lib/api";
+import { count, day } from "@/lib/format";
 import { LoadingCard } from "../loading-card";
 import { Toast } from "../toast";
 import { useRequireUser } from "../_shell/session";
 
-const DAY = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" });
 const NETWORKS = Object.keys(NETWORK_LABELS) as SocialNetwork[];
 
 const TONES: Record<AccountStatus, string> = {
@@ -264,13 +264,13 @@ function AccountCard({
       <StatusDetails account={a} />
       {audience !== null ? (
         <p className="hint">
-          {audience.toLocaleString("fr-FR")}{" "}
+          {count(audience)}{" "}
           {a.network === "WHATSAPP_STATUS" ? "vues par statut" : "abonnés"}
         </p>
       ) : (
         a.declaredFollowers !== null && (
           <p className="hint">
-            Déclaré : {a.declaredFollowers.toLocaleString("fr-FR")}{" "}
+            Déclaré : {count(a.declaredFollowers)}{" "}
             {a.network === "WHATSAPP_STATUS" ? "vues par statut" : "abonnés"}, à
             confirmer par l’équipe
           </p>
@@ -299,7 +299,7 @@ function StatusDetails({ account: a }: { account: MyAccount }) {
   switch (a.status) {
     case "PENDING":
       return a.reviewDueAt ? (
-        <p>Réponse au plus tard le {DAY.format(new Date(a.reviewDueAt))}.</p>
+        <p>Réponse au plus tard le {day(a.reviewDueAt)}.</p>
       ) : null;
     case "ELIGIBLE":
       return <p>Tu reçois des tâches pour ce réseau.</p>;
@@ -310,7 +310,7 @@ function StatusDetails({ account: a }: { account: MyAccount }) {
         <>
           {a.statusReason && <p>Raison : {a.statusReason}</p>}
           {a.retryAfter && new Date(a.retryAfter) > new Date() && (
-            <p>Nouvel essai possible le {DAY.format(new Date(a.retryAfter))}.</p>
+            <p>Nouvel essai possible le {day(a.retryAfter)}.</p>
           )}
         </>
       );

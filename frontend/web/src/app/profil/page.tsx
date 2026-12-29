@@ -28,9 +28,9 @@ import { useRequireUser, useSession } from "../_shell/session";
 import { LoadingCard } from "../loading-card";
 import { Toast } from "../toast";
 import styles from "./profil.module.css";
+import { day } from "@/lib/format";
 
 const COUNTRY_NAMES = new Intl.DisplayNames(["fr"], { type: "region" });
-const DAY = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 const SINCE = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 
 const PROFILE_HINTS: Partial<Record<ProfileType, string>> = {
@@ -43,7 +43,7 @@ function lastSeen(iso: string) {
   const at = new Date(iso);
   const midnight = new Date().setHours(0, 0, 0, 0);
   const days = Math.ceil((midnight - at.getTime()) / 86_400_000);
-  return days < 7 ? SINCE.format(-Math.max(0, days), "day") : DAY.format(at);
+  return days < 7 ? SINCE.format(-Math.max(0, days), "day") : day(at);
 }
 
 export default function ProfilePage() {
@@ -247,8 +247,8 @@ function ContactForm({
         </>
       ) : (
         <>
+          <p>Code envoyé à {sentTo}.</p>
           <CodeField
-            sentTo={sentTo}
             value={code}
             onChange={setCode}
             waitMs={resend.waitMs}

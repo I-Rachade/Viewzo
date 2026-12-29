@@ -8,10 +8,10 @@ import {
   identityApi,
   IdentityStatusView,
 } from "@/lib/api";
+import { day } from "@/lib/format";
 import { LoadingCard } from "../loading-card";
 import { useRequireUser, useSession } from "../_shell/session";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" });
 
 // Photos are shrunk before sending so they go through on a mobile connection.
 const MAX_SIDE = 1600;
@@ -136,7 +136,7 @@ export default function IdentityPage() {
             Tes profils créateur et annonceur sont au niveau 2 : toutes les
             tâches et les retraits sont ouverts.
           </p>
-          <Link className="button" href="/wallet">
+          <Link className="button" href="/portefeuille">
             Aller au portefeuille
           </Link>
         </>
@@ -174,7 +174,7 @@ export default function IdentityPage() {
           ) : view.retryAfter ? (
             <p className="error">
               Trop d’essais refusés : réessaie à partir du{" "}
-              {DATE.format(new Date(view.retryAfter))}.
+              {day(view.retryAfter)}.
             </p>
           ) : (
             <>

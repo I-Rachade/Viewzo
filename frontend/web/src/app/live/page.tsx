@@ -11,16 +11,12 @@ import {
   LiveSaleRow,
   liveApi,
 } from "@/lib/api";
+import { day, dayTime } from "@/lib/format";
 import { CountryMultiSelect } from "../country-select";
 import { LoadingCard } from "../loading-card";
 import { useRequireUser } from "../_shell/session";
 import { isUnavailable, UNAVAILABLE } from "./unavailable";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-const DAY = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 
 // "datetime-local" value for a time from now, in the browser's time zone.
 function local(hoursFromNow: number) {
@@ -34,18 +30,18 @@ function local(hoursFromNow: number) {
 function sellers(s: LiveSaleRow) {
   if (s.mode === "SELF") {
     const own = s.sessions[0];
-    return `Ton live @${own?.tiktokUsername ?? "?"} · ${DATE.format(new Date(s.startsAt))}`;
+    return `Ton live @${own?.tiktokUsername ?? "?"} · ${dayTime(s.startsAt)}`;
   }
   if (s.mode === "BOOKING") {
     const booked = s.sessions[0];
-    return `Live réservé avec @${booked?.tiktokUsername ?? "?"} · ${DATE.format(new Date(s.startsAt))}`;
+    return `Live réservé avec @${booked?.tiktokUsername ?? "?"} · ${dayTime(s.startsAt)}`;
   }
   const taken = s.sessions.filter((x) =>
     ["INVITED", "ACCEPTED", "RUNNING", "ENDED"].includes(x.status),
   );
   const running = s.sessions.filter((x) => x.status === "RUNNING").length;
   return [
-    `${DAY.format(new Date(s.startsAt))} → ${s.endsAt ? DAY.format(new Date(s.endsAt)) : "?"}`,
+    `${day(s.startsAt)} → ${s.endsAt ? day(s.endsAt) : "?"}`,
     `${taken.length}/${s.slots} créateur${s.slots > 1 ? "s" : ""}`,
     running ? `${running} en direct` : null,
   ]

@@ -1,3 +1,4 @@
+import { count } from "@/lib/format";
 // Views over time as a line with dots; dots are colored by where the
 // count came from (creator's screenshot, the team, or the platform).
 export interface ChartPoint {
@@ -65,7 +66,7 @@ export function ViewsChart({
           style={p.kind === "CREATOR" ? { fill: "var(--accent)" } : undefined}
         >
           <title>
-            {p.views.toLocaleString("fr-FR")} vues · {formatX(p.at)}
+            {count(p.views)} vues · {formatX(p.at)}
           </title>
         </circle>
       ))}

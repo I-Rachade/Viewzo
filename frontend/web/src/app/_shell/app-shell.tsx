@@ -1,26 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import { isLegalPath, LEGAL_LINKS } from "@/lib/legal";
 import { Logo } from "../logo";
 import { OAUTH_CONNECTIONS } from "./features";
 import { Icon, IconName } from "./icons";
+import { webLink } from "./links";
 import { Mode, useSession } from "./session";
 import { TermsGate } from "./terms-gate";
 
-// Pages shown without the menu: the landing page and the sign-in flow.
-const PUBLIC = [
-  "/",
-  "/login",
-  "/inscription",
-  "/mot-de-passe-oublie",
-  "/compte-supprime",
-];
+// The way in: the landing page and the sign-in flow, from edge to edge.
+const ENTRY = ["/", "/login", "/inscription", "/mot-de-passe-oublie"];
+// Shown without the menu, in their own narrow column.
+const ALONE = ["/compte-supprime"];
 // Open even before the terms are accepted: refusing them must not lock
 // people out of their data and of the deletion.
 const PROFILE_PAGE = "/profil";
+const HELP_PAGE = "/aide";
 // Logged in, but in the sign-in look: the phone a creator must add.
 const PHONE_PAGE = "/telephone";
 // The public Marché and the shops: their own full-width frame, logged in or not.
@@ -45,33 +43,23 @@ const CONNECTIONS: Item = {
   icon: "link",
 };
 
+const HOME: Item = { href: "/dashboard", label: "Accueil", icon: "home" };
+const WALLET: Item = {
+  href: "/portefeuille",
+  label: "Portefeuille",
+  icon: "wallet",
+  match: ["/payments/"],
+};
+
 function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
   return mode === "ADVERTISER"
     ? [
-        {
-          href: "/dashboard",
-          label: "Tableau de bord",
-          short: "Accueil",
-          icon: "home",
-        },
+        HOME,
         {
           href: "/campaigns",
-          label: "Mes campagnes",
-          short: "Campagnes",
+          label: "Campagnes",
           icon: "megaphone",
           match: ["/campaigns/"],
-        },
-        {
-          href: "/campaigns/new",
-          label: "Créer une campagne",
-          short: "Créer",
-          icon: "plus",
-        },
-        {
-          href: "/wallet",
-          label: "Portefeuille",
-          short: "Wallet",
-          icon: "wallet",
         },
         ...(market
           ? [
@@ -90,25 +78,21 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
               {
                 href: "/live",
                 label: "Ventes en live",
-                short: "Live",
+                short: "Lives",
                 icon: "live",
                 match: ["/live/"],
               } satisfies Item,
             ]
           : []),
+        WALLET,
       ]
     : [
+        HOME,
         {
-          href: "/dashboard",
-          label: "Tableau de bord",
-          short: "Accueil",
-          icon: "home",
-        },
-        {
-          href: "/resultats",
+          href: "/publications",
           label: "Mes publications",
-          short: "Résultats",
-          icon: "chart",
+          short: "Publications",
+          icon: "list",
         },
         {
           href: "/comptes",
@@ -128,14 +112,15 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
               } satisfies Item,
             ]
           : []),
-        {
-          href: "/wallet",
-          label: "Portefeuille",
-          short: "Wallet",
-          icon: "wallet",
-        },
+        { ...WALLET, match: ["/payments/", "/identite"] },
       ];
 }
+
+// The four places on a phone's bottom bar, the profile being the fifth.
+const TABS: Record<Mode, string[]> = {
+  CREATOR: ["/dashboard", "/publications", "/comptes", "/portefeuille"],
+  ADVERTISER: ["/dashboard", "/campaigns", "/boutique", "/portefeuille"],
+};
 
 /**
  * The frame around every logged-in page: a side menu on wide screens, a
@@ -144,8 +129,18 @@ function itemsFor(mode: Mode, live: boolean, market: boolean): Item[] {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, mode, setMode, unread, staff, modules, logout, updateUser } =
-    useSession();
+  const query = useSearchParams();
+  const {
+    user,
+    mode,
+    setMode,
+    unread,
+    todo,
+    staff,
+    modules,
+    logout,
+    updateUser,
+  } = useSession();
   const [open, setOpen] = useState(false);
   // Creators signed up by e-mail add a phone before anything else.
   const blocked =
@@ -158,8 +153,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (
       blocked &&
-      !PUBLIC.includes(pathname) &&
+      !ENTRY.includes(pathname) &&
       !framed &&
+      pathname !== HELP_PAGE &&
       pathname !== PHONE_PAGE
     ) {
       router.replace(PHONE_PAGE);
@@ -167,23 +163,46 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [blocked, framed, pathname, router]);
 
   if (framed) return <>{children}</>;
-  if (PUBLIC.includes(pathname) || pathname === PHONE_PAGE || !user) {
+  if (ENTRY.includes(pathname) || pathname === PHONE_PAGE) {
+    return <main>{children}</main>;
+  }
+  if (ALONE.includes(pathname)) {
     return <main className="container">{children}</main>;
   }
+  // Visitors: the help and the lost page bring their own bar on top.
+  if (!user) return <main>{children}</main>;
   // On the way to the phone page.
-  if (blocked) return null;
+  if (blocked && pathname !== HELP_PAGE) return null;
 
   const types = new Set(user.profiles.map((p) => p.type));
   const liveOn = modules.includes("LIVE_SALES");
   const marketOn = modules.includes("MARKETPLACE");
-  const main = itemsFor(mode, liveOn, marketOn);
-  const notifications: Item = {
-    href: "/notifications",
-    label: "Notifications",
-    short: "Notifs",
-    icon: "bell",
-    count: unread,
+  const waiting = (href: string) =>
+    todo.filter((t) => t.side === mode && webLink(t.link) === href).length;
+  const main = itemsFor(mode, liveOn, marketOn).map((item) => ({
+    ...item,
+    count: waiting(item.href),
+  }));
+  const profile: Item = {
+    href: PROFILE_PAGE,
+    label: "Mon profil",
+    short: "Profil",
+    icon: "user",
   };
+  const foot: Item[] = [
+    {
+      href: "/notifications",
+      label: "Notifications",
+      icon: "bell",
+      count: unread,
+    },
+    { href: HELP_PAGE, label: "Aide", icon: "help" },
+    profile,
+  ];
+  const tabs = [
+    ...main.filter((item) => TABS[mode].includes(item.href)),
+    profile,
+  ];
   const backOffice: Item[] = user.isStaff
     ? [
         { href: "/staff", label: "Vue d’ensemble", icon: "shield" },
@@ -250,11 +269,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     : [];
 
   const isActive = (item: Item) => {
-    const [path, query] = item.href.split("?");
-    if (query) return false;
-    return (
-      pathname === path || !!item.match?.some((m) => pathname.startsWith(m))
-    );
+    const [path, wanted] = item.href.split("?");
+    if (wanted) {
+      return pathname === path && query.toString().includes(wanted);
+    }
+    // "/staff?tab=…" and "?alertes=1" have their own line in the menu.
+    if (pathname === path) return !query.has("tab") && !query.has("alertes");
+    return !!item.match?.some((m) => pathname.startsWith(m));
   };
 
   const link = (item: Item) => (
@@ -308,7 +329,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
         <nav className="nav-group" aria-label="Menu">
           {main.map(link)}
-          {link(notifications)}
         </nav>
         {backOffice.length > 0 && (
           <nav className="nav-group" aria-label="Back-office">
@@ -316,19 +336,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             {backOffice.map(link)}
           </nav>
         )}
-        <Link
-          href={PROFILE_PAGE}
-          className={`nav-item profile${pathname === PROFILE_PAGE ? " active" : ""}`}
-          aria-current={pathname === PROFILE_PAGE ? "page" : undefined}
-          onClick={() => setOpen(false)}
-        >
-          <Icon name="user" />
-          <span>Mon profil</span>
-        </Link>
+        <nav className="nav-group foot" aria-label="Mon compte">
+          {foot.map(link)}
         <button className="nav-item logout" onClick={signOut}>
           <Icon name="logout" />
           <span>Se déconnecter</span>
         </button>
+        </nav>
         <p className="sidebar-legal">
           {LEGAL_LINKS.map((l) => (
             <Link key={l.href} href={l.href}>
@@ -377,12 +391,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      <nav className="tabbar" aria-label="Menu principal">
-        {[...main.slice(0, 3), notifications, main[3]].map((item) => (
+      <nav
+        className="tabbar"
+        aria-label="Menu principal"
+        style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}
+      >
+        {tabs.map((item) => (
           <Link
             key={item.href}
             href={item.href}
             className={isActive(item) ? "active" : ""}
+            aria-current={isActive(item) ? "page" : undefined}
           >
             <Icon name={item.icon} size={22} />
             <span>{item.short ?? item.label}</span>

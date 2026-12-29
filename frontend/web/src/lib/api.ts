@@ -284,6 +284,11 @@ export const authApi = {
   }) => call<Session>("/auth/register/complete", post(body)),
   login: (identifier: string, password: string) =>
     call<Session>("/auth/login", post({ identifier, password })),
+  // With a code, on WhatsApp unless SMS is asked for; e-mails get a mail.
+  codeStart: (identifier: string, channel?: "whatsapp" | "sms") =>
+    call<{ sentTo: string }>("/auth/code/start", post({ identifier, channel })),
+  codeLogin: (identifier: string, code: string) =>
+    call<Session>("/auth/code/login", post({ identifier, code })),
   forgotPassword: (identifier: string) =>
     call<{ sentTo: string }>("/auth/password/forgot", post({ identifier })),
   resetPassword: (identifier: string, code: string, password: string) =>
@@ -616,9 +621,7 @@ export const campaignUploadsApi = {
     call<void>(`/me/campaign-uploads/${id}`, { method: "DELETE" }),
 };
 
-export function formatFcfa(amount: number) {
-  return `${amount.toLocaleString("fr-FR")} FCFA`;
-}
+export { formatFcfa } from "./format";
 
 export type TransactionType =
   | "DEPOSIT"
@@ -1189,7 +1192,52 @@ export interface NotificationView {
   createdAt: string;
 }
 
+export type NotificationGroup = "ACTIONS" | "MONEY" | "TASKS" | "LIVES";
+
+export interface NotificationSettings {
+  settings: Record<NotificationGroup, { app: boolean; email: boolean }>;
+  // Without a confirmed address nothing goes out by e-mail.
+  emailReady: boolean;
+}
+
+export type TodoKind =
+  | "FIX_POST"
+  | "CAPTURE"
+  | "SEND_POST"
+  | "FIX_ACCOUNT"
+  | "LIVE_INVITE"
+  | "IDENTITY"
+  | "PAY_CAMPAIGN"
+  | "FIX_CAMPAIGN"
+  | "FINISH_CAMPAIGN"
+  | "PAY_LIVE"
+  | "OUT_OF_STOCK";
+
+/** Something that waits for this person; gone once done. */
+export interface Todo {
+  id: string;
+  kind: TodoKind;
+  side: "CREATOR" | "ADVERTISER";
+  title: string;
+  detail: string;
+  action: string;
+  link: string;
+  urgent: boolean;
+  dueAt: string | null;
+}
+
 export const notificationsApi = {
+  todo: () => call<Todo[]>("/me/notifications/todo"),
+  settings: () => call<NotificationSettings>("/me/notifications/settings"),
+  setChannel: (body: {
+    group: NotificationGroup;
+    app?: boolean;
+    email?: boolean;
+  }) =>
+    call<NotificationSettings>("/me/notifications/settings", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   list: () =>
     call<{ unread: number; items: NotificationView[] }>("/me/notifications"),
   unread: () => call<{ unread: number }>("/me/notifications/unread"),

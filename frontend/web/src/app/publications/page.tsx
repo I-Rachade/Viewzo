@@ -10,15 +10,12 @@ import {
   REVIEW_STATUS_LABELS,
   REVIEW_STATUS_TONES,
 } from "@/lib/api";
+import { count, dayTime } from "@/lib/format";
 import { DisputeBox } from "../dispute-box";
 import { LoadingCard } from "../loading-card";
 import { Toast } from "../toast";
 import { useRequireUser } from "../_shell/session";
 
-const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 // "Mes résultats": what the team validated, what it paid, and what to fix.
 export default function ResultsPage() {
@@ -55,7 +52,7 @@ export default function ResultsPage() {
       <div className="stats">
         <div>
           <small>Vues validées</small>
-          <strong>{results.validViews.toLocaleString("fr-FR")}</strong>
+          <strong>{count(results.validViews)}</strong>
         </div>
         <div>
           <small>Gagné ce mois</small>
@@ -160,20 +157,20 @@ function TaskCard({
       </header>
       <p>
         {task.task.campaign.hashtag} · jusqu’au{" "}
-        {DATE.format(new Date(task.task.campaign.endsAt))} ·{" "}
+        {dayTime(task.task.campaign.endsAt)} ·{" "}
         {task.task.creatorRatePer1000} FCFA / 1 000 vues
       </p>
       {task.reviewReason && <p className="error">{task.reviewReason}</p>}
       <p>
-        {task.validViews.toLocaleString("fr-FR")} vues validées ·{" "}
+        {count(task.validViews)} vues validées ·{" "}
         {formatFcfa(task.earned)} gagnés
         {task.declaredViews != null && task.declaredViews !== task.validViews && (
-          <> · {task.declaredViews.toLocaleString("fr-FR")} déclarées</>
+          <> · {count(task.declaredViews)} déclarées</>
         )}
       </p>
       {task.status === "SUBMITTED" && !refused && task.validViews < task.minPaidViews && (
         <p className="hint">
-          Le paiement commence à {task.minPaidViews.toLocaleString("fr-FR")} vues validées.
+          Le paiement commence à {count(task.minPaidViews)} vues validées.
         </p>
       )}
 
@@ -212,9 +209,9 @@ function TaskCard({
                 <small className="hint">
                   {" "}
                   {s.doneAt
-                    ? `envoyée le ${DATE.format(new Date(s.doneAt))}`
+                    ? `envoyée le ${dayTime(s.doneAt)}`
                     : s.dueAt
-                      ? `à envoyer vers le ${DATE.format(new Date(s.dueAt))}`
+                      ? `à envoyer vers le ${dayTime(s.dueAt)}`
                       : "dès que le statut est publié"}
                 </small>
               </span>

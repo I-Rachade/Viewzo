@@ -15,6 +15,7 @@ import {
   SESSION_STATUS_LABELS,
   SESSION_STATUS_TONES,
 } from "@/lib/api";
+import { count, day } from "@/lib/format";
 import { countryName } from "../../country-select";
 import { LoadingCard } from "../../loading-card";
 import { useRequireUser } from "../../_shell/session";
@@ -28,7 +29,6 @@ import {
 } from "../board-parts";
 import { isUnavailable, UNAVAILABLE } from "../unavailable";
 
-const DAY = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 
 type Act = (action: () => Promise<unknown>, ask?: string) => Promise<boolean>;
 
@@ -126,7 +126,7 @@ export default function LiveScreen() {
             ? `Ton live · ${DATE.format(new Date(live.startsAt))}`
             : booked
               ? `Live réservé · ${DATE.format(new Date(live.startsAt))}${live.endsAt ? ` → ${DATE.format(new Date(live.endsAt))}` : ""}`
-              : `${DAY.format(new Date(live.startsAt))} → ${live.endsAt ? DAY.format(new Date(live.endsAt)) : "?"} · ${live.slots} créateur${live.slots > 1 ? "s" : ""} · ${live.countries.map(countryName).join(", ")}`}
+              : `${day(live.startsAt)} → ${live.endsAt ? day(live.endsAt) : "?"} · ${live.slots} créateur${live.slots > 1 ? "s" : ""} · ${live.countries.map(countryName).join(", ")}`}
           {live.demo ? " · démo" : ""}
         </p>
         {live.whatsapp && (
@@ -256,7 +256,7 @@ function Money({
           >
             Payer depuis mon solde
           </button>
-          <Link className="button secondary" href="/wallet">
+          <Link className="button secondary" href="/portefeuille">
             Recharger mon solde
           </Link>
         </div>
@@ -386,7 +386,7 @@ function Creators({
             <br />
             <small>
               {s.followers != null
-                ? `${s.followers.toLocaleString("fr-FR")} abonnés`
+                ? `${count(s.followers)} abonnés`
                 : ""}
               {s.scheduledAt
                 ? ` · prévu ${DATE.format(new Date(s.scheduledAt))}`
@@ -400,7 +400,7 @@ function Creators({
               <>
                 <br />
                 <small>
-                  {s.peakViewers.toLocaleString("fr-FR")} spectateurs au plus
+                  {count(s.peakViewers)} spectateurs au plus
                   fort · {PAYOUT_LABELS[s.payout]}
                   {s.cost > 0 ? ` · ${formatFcfa(s.cost)}` : ""}
                 </small>
@@ -426,7 +426,7 @@ function Creators({
                     {c.firstName ? ` · ${c.firstName}` : ""}
                     <br />
                     <small>
-                      {c.followers.toLocaleString("fr-FR")} abonnés ·{" "}
+                      {count(c.followers)} abonnés ·{" "}
                       {countryName(c.country)}
                     </small>
                   </span>

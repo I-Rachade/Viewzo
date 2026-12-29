@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { dayTime } from "@/lib/format";
 
-export const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+// One way to write a date; kept as an object for its callers.
+export const DATE = { format: (d: Date | number) => dayTime(d) };
 
 // Loads a back-office list and runs actions on it, reloading afterwards.
 export function useQueue<T>(load: () => Promise<T[]>, onChange: () => void) {

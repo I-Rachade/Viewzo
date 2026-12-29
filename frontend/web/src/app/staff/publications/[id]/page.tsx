@@ -16,6 +16,7 @@ import {
   REVIEW_STATUS_TONES,
   staffPostsApi,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { LoadingCard } from "../../../loading-card";
 import { Toast } from "../../../toast";
 import { ViewsChart } from "../../../views-chart";
@@ -34,7 +35,7 @@ const SOURCE_LABELS = {
 // Decisions that pay or can't be taken back are confirmed first.
 const CONFIRM: Partial<Record<PostDecision, (views: number) => string>> = {
   VALIDATE: (views) =>
-    `Valider ${views.toLocaleString("fr-FR")} vues ? Le créateur est payé pour ces vues.`,
+    `Valider ${count(views)} vues ? Le créateur est payé pour ces vues.`,
   REJECT: () =>
     "Refuser cette publication ? Les gains encore bloqués sont repris et le créateur ne pourra plus rien envoyer.",
   SUSPEND_ACCOUNT: () =>
@@ -166,7 +167,7 @@ export default function PostDossierPage() {
                     {[...post.snapshots].reverse().map((s, i) => (
                       <tr key={i}>
                         <td>{DATE.format(new Date(s.takenAt))}</td>
-                        <td className="num">{s.views.toLocaleString("fr-FR")}</td>
+                        <td className="num">{count(s.views)}</td>
                         <td>
                           {SOURCE_LABELS[s.source]}
                           {s.by ? ` (${s.by})` : ""}
@@ -204,7 +205,7 @@ export default function PostDossierPage() {
                       <span>
                         {DATE.format(new Date(p.uploadedAt))}
                         <br />
-                        {p.declaredViews?.toLocaleString("fr-FR") ?? "?"} vues
+                        {(p.declaredViews == null ? "?" : count(p.declaredViews))} vues
                       </span>
                     </a>
                   ))}
@@ -304,17 +305,17 @@ export default function PostDossierPage() {
               />
             </label>
             <p className="hint">
-              Gain prévu pour {post.latestViews.toLocaleString("fr-FR")} vues
+              Gain prévu pour {count(post.latestViews)} vues
               déclarées : {formatFcfa(post.expectedEarning)} ({post.creatorRatePer1000}{" "}
-              FCFA / 1 000). Déjà validé : {post.validViews.toLocaleString("fr-FR")} vues,{" "}
+              FCFA / 1 000). Déjà validé : {count(post.validViews)} vues,{" "}
               {formatFcfa(post.earned)}. Rien n’est payé sous{" "}
-              {MIN_PAID_VIEWS.toLocaleString("fr-FR")} vues validées.
+              {count(MIN_PAID_VIEWS)} vues validées.
             </p>
             <button
               disabled={busy || views < post.validViews}
               onClick={() => decide("VALIDATE", "Publication validée")}
             >
-              Valider {views.toLocaleString("fr-FR")} vues
+              Valider {count(views)} vues
             </button>
             <label>
               Raison (visible par le créateur)
@@ -425,8 +426,8 @@ export default function PostDossierPage() {
               <dt>Audience</dt>
               <dd>
                 {statusAccount
-                  ? `${c.account?.avgStatusViews?.toLocaleString("fr-FR") ?? "?"} vues / statut en moyenne`
-                  : `${c.account?.followers?.toLocaleString("fr-FR") ?? "?"} abonnés`}
+                  ? `${(c.account?.avgStatusViews == null ? "?" : count(c.account?.avgStatusViews))} vues / statut en moyenne`
+                  : `${(c.account?.followers == null ? "?" : count(c.account?.followers))} abonnés`}
               </dd>
               <dt>Historique</dt>
               <dd>

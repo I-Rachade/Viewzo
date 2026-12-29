@@ -4,68 +4,55 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { authApi, setToken } from "@/lib/api";
-import { LoadingCard } from "../loading-card";
 import { AuthScreen } from "../_auth/auth-screen";
 import { CodeField } from "../_auth/code-field";
-import {
-  NewPasswordFields,
-  PasswordInput,
-  passwordsReady,
-} from "../_auth/password-input";
+import { isStrongPassword, NewPasswordField } from "../_auth/password-input";
 import { fullNumber, PhoneField, showNumber } from "../_auth/phone-field";
-import { Recap } from "../_auth/recap";
-import { TermsCheck } from "../_auth/terms-check";
 import { Role, RolePicker } from "../_auth/role-picker";
+import { TermsCheck } from "../_auth/terms-check";
 import { useAction } from "../_auth/use-action";
 import { useResend } from "../_auth/use-resend";
+import { LoadingCard } from "../loading-card";
 
-// The way in: the phone number first. A known number logs in with its
-// password; a new one gives its profile, first name and e-mail, proves the
-// number with an SMS code and sets a password.
-type Step = "phone" | "login" | "details" | "code" | "password";
+// Three steps: the number, the code that proves it, then who they are.
+type Step = "phone" | "code" | "details";
+const NUMBER: Record<Step, number> = { phone: 1, code: 2, details: 3 };
 
-const TITLES: Record<Step, string> = {
-  phone: "Bienvenue",
-  login: "Connexion",
-  details: "Créer ton compte",
-  code: "Vérification",
-  password: "Ton mot de passe",
-};
-
-export default function WelcomePage() {
+export default function SignUpPage() {
   return (
     <Suspense fallback={<LoadingCard />}>
-      <Welcome />
+      <SignUp />
     </Suspense>
   );
 }
 
-function Welcome() {
+function SignUp() {
   const router = useRouter();
-  // The home page's cards already say which profile to start with.
+  // The home page's buttons already say which profile to start with.
   const asked = useSearchParams().get("profil");
   const [step, setStep] = useState<Step>("phone");
   const [country, setCountry] = useState("TG");
   const [number, setNumber] = useState("");
+  const [terms, setTerms] = useState(false);
   const [phone, setPhone] = useState("");
+  // A number that already has an account.
+  const [known, setKnown] = useState(false);
+  const [code, setCode] = useState("");
+  const [ticket, setTicket] = useState("");
   const [role, setRole] = useState<Role | null>(
     asked === "CREATOR" || asked === "ADVERTISER" ? asked : null,
   );
   const [firstName, setFirstName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [sentTo, setSentTo] = useState("");
-  const [code, setCode] = useState("");
-  const [ticket, setTicket] = useState("");
-  const [terms, setTerms] = useState(false);
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
   const resend = useResend();
 
-  function go(next: Step) {
-    setPassword("");
-    setConfirm("");
-    setStep(next);
+  async function sendCode(to: string) {
+    await authApi.registerStart(to);
+    resend.markSent();
+    setCode("");
+    setStep("code");
   }
 
   function submitPhone(e: FormEvent) {
@@ -73,119 +60,79 @@ function Welcome() {
     run(async () => {
       const res = await authApi.phoneCheck(fullNumber(country, number));
       setPhone(res.phone);
-      setTicket("");
-      if (!res.exists) return go("details");
-      if (res.hasPassword) return go("login");
-      // Accounts from the code-only login set their password first.
-      router.push(
-        `/mot-de-passe-oublie?premier=1&identifiant=${encodeURIComponent(res.phone)}`,
-      );
+      setKnown(res.exists);
+      if (!res.exists) await sendCode(res.phone);
     });
-  }
-
-  function submitLogin(e: FormEvent) {
-    e.preventDefault();
-    run(async () => {
-      const res = await authApi.login(phone, password);
-      setToken(res.accessToken);
-      router.push("/dashboard");
-    });
-  }
-
-  function sendCode() {
-    run(async () => {
-      const res = await authApi.registerStart(phone);
-      resend.markSent();
-      setSentTo(
-        res.sentTo.startsWith("+") ? showNumber(res.sentTo) : res.sentTo,
-      );
-      setCode("");
-      setStep("code");
-    });
-  }
-
-  function submitDetails(e: FormEvent) {
-    e.preventDefault();
-    // The number is already proven when coming back to change the e-mail.
-    if (ticket) go("password");
-    else sendCode();
   }
 
   function submitCode(e: FormEvent) {
     e.preventDefault();
     run(async () => {
-      const res = await authApi.registerVerify(phone, code);
-      setTicket(res.ticket);
-      go("password");
+      setTicket((await authApi.registerVerify(phone, code)).ticket);
+      setStep("details");
     });
   }
 
-  function submitPassword(e: FormEvent) {
+  function submitDetails(e: FormEvent) {
     e.preventDefault();
-    run(
-      async () => {
-        const res = await authApi.registerComplete({
-          ticket,
-          password,
-          role: role!,
-          firstName,
-          email: email.trim() || undefined,
-          acceptTerms: terms,
-        });
-        setToken(res.accessToken);
-        router.push("/dashboard");
-      },
-      (err) => {
-        // The e-mail belongs to another account: change it, keep the code.
-        if (err.status !== 409) return false;
-        setStep("details");
-        return false;
-      },
+    run(async () => {
+      const res = await authApi.registerComplete({
+        ticket,
+        password,
+        role: role!,
+        firstName: firstName.trim(),
+        email: email.trim() || undefined,
+        acceptTerms: terms,
+      });
+      setToken(res.accessToken);
+      router.push("/dashboard");
+    });
+  }
+
+  const problem = error && (
+    <p className="error" role="alert">
+      {error}
+    </p>
+  );
+  const frame = {
+    promise: "Tes vues, payées.",
+    step: { now: NUMBER[step], of: 3 },
+  };
+
+  if (step === "code") {
+    return (
+      <AuthScreen
+        {...frame}
+        title="Entre le code reçu"
+        hint={
+          <>
+            Envoyé par SMS au <b>{showNumber(phone)}</b>.
+          </>
+        }
+        onBack={() => {
+          setError(null);
+          setStep("phone");
+        }}
+      >
+        <form className="stack" onSubmit={submitCode}>
+          <CodeField
+            value={code}
+            onChange={setCode}
+            waitMs={resend.waitMs}
+            busy={busy}
+            onResend={() => run(() => sendCode(phone))}
+          />
+          {problem}
+          <button disabled={busy || code.length < 6}>Continuer</button>
+        </form>
+      </AuthScreen>
     );
   }
 
-  const detailsReady =
-    !!role && !!firstName.trim() && !!email.trim() && terms;
-
-  return (
-    <AuthScreen title={TITLES[step]}>
-      {step === "phone" && (
-        <form className="stack" onSubmit={submitPhone}>
-          <PhoneField
-            country={country}
-            onCountry={setCountry}
-            value={number}
-            onChange={setNumber}
-          />
-          <button disabled={busy || !number.trim()}>Continuer</button>
-          <Link className="button secondary" href="/login?mode=email">
-            Se connecter avec l&apos;e-mail
-          </Link>
-        </form>
-      )}
-
-      {step === "login" && (
-        <form className="stack" onSubmit={submitLogin}>
-          <Recap text={showNumber(phone)} onChange={() => go("phone")} />
-          <PasswordInput
-            label="Mot de passe"
-            value={password}
-            onChange={setPassword}
-            autoComplete="current-password"
-          />
-          <Link
-            className="auth-forgot"
-            href={`/mot-de-passe-oublie?identifiant=${encodeURIComponent(phone)}`}
-          >
-            Mot de passe oublié ?
-          </Link>
-          <button disabled={busy || !password}>Se connecter</button>
-        </form>
-      )}
-
-      {step === "details" && (
+  if (step === "details") {
+    return (
+      <AuthScreen {...frame} title="Que veux-tu faire ?">
         <form className="stack" onSubmit={submitDetails}>
-          <Recap text={showNumber(phone)} onChange={() => go("phone")} />
           <RolePicker value={role} onChange={setRole} />
           <label>
             Ton prénom
@@ -197,56 +144,79 @@ function Welcome() {
               required
             />
           </label>
+          <NewPasswordField
+            label="Ton mot de passe"
+            value={password}
+            onChange={setPassword}
+          />
           <label>
-            Ton adresse e-mail
+            E-mail (facultatif)
             <input
               type="email"
               autoComplete="email"
-              placeholder="toi@exemple.com"
+              placeholder="Pour recevoir tes reçus"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               maxLength={254}
-              required
             />
+            <small className="hint muted">Tu peux l’ajouter plus tard.</small>
           </label>
-          <TermsCheck checked={terms} onChange={setTerms} />
-          <button disabled={busy || !detailsReady}>
-            {ticket ? "Continuer" : "Recevoir le code par SMS"}
-          </button>
-        </form>
-      )}
-
-      {step === "code" && (
-        <form className="stack" onSubmit={submitCode}>
-          <Recap text={showNumber(phone)} onChange={() => go("details")} />
-          <CodeField
-            sentTo={sentTo}
-            value={code}
-            onChange={setCode}
-            waitMs={resend.waitMs}
-            busy={busy}
-            onResend={sendCode}
-          />
-          <button disabled={busy}>Valider</button>
-        </form>
-      )}
-
-      {step === "password" && (
-        <form className="stack" onSubmit={submitPassword}>
-          <Recap text={`${showNumber(phone)} · numéro vérifié`} />
-          <NewPasswordFields
-            password={password}
-            confirm={confirm}
-            onPassword={setPassword}
-            onConfirm={setConfirm}
-          />
-          <button disabled={busy || !passwordsReady(password, confirm)}>
+          {problem}
+          <button
+            disabled={
+              busy || !role || !firstName.trim() || !isStrongPassword(password)
+            }
+          >
             Créer mon compte
           </button>
         </form>
-      )}
+      </AuthScreen>
+    );
+  }
 
-      {error && <p className="error">{error}</p>}
+  return (
+    <AuthScreen
+      {...frame}
+      title="Ton numéro"
+      hint="Il sert à te connecter et à être payé."
+    >
+      <form className="stack" onSubmit={submitPhone}>
+        <PhoneField
+          country={country}
+          onCountry={(c) => {
+            setCountry(c);
+            setKnown(false);
+          }}
+          value={number}
+          onChange={(v) => {
+            setNumber(v);
+            setKnown(false);
+          }}
+        />
+        <TermsCheck checked={terms} onChange={setTerms} />
+        {problem}
+        {known ? (
+          <>
+            <p className="note">
+              Ce numéro a déjà un compte Viewzo. Connecte-toi avec un code ou
+              ton mot de passe.
+            </p>
+            <Link
+              className="button"
+              href={`/login?identifiant=${encodeURIComponent(phone)}`}
+            >
+              Me connecter
+            </Link>
+          </>
+        ) : (
+          <button disabled={busy || !number.trim() || !terms}>
+            Recevoir un code
+          </button>
+        )}
+      </form>
+      <div className="auth-links" style={{ justifyContent: "center" }}>
+        <Link href="/login">J’ai déjà un compte</Link>
+      </div>
     </AuthScreen>
   );
 }

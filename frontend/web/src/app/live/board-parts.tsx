@@ -11,14 +11,12 @@ import {
   LiveLeadStatus,
   LiveStats,
 } from "@/lib/api";
+import { dayTime, hour } from "@/lib/format";
 
 // Pieces of the live screen shared by the advertiser and the creators.
 
-export const TIME = new Intl.DateTimeFormat("fr-FR", { timeStyle: "short" });
-export const DATE = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+export const TIME = { format: (d: Date | number) => hour(d) };
+export const DATE = { format: (d: Date | number) => dayTime(d) };
 
 // How often the screen reads the live again while it runs.
 export const POLL_MS = 3000;

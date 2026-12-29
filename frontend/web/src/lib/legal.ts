@@ -33,6 +33,19 @@ export const PUBLISHER: Record<
 };
 
 /**
+ * WhatsApp number where the team answers, digits only with the country's
+ * code. Null hides every "Écris-nous sur WhatsApp": never guess it.
+ */
+export const SUPPORT_WHATSAPP: string | null = null;
+
+/** Opens WhatsApp with [message] typed, or null while there is no number. */
+export function supportLink(message: string) {
+  return SUPPORT_WHATSAPP
+    ? `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(message)}`
+    : null;
+}
+
+/**
  * How long Didit keeps the identity photos, as set in its console (Application
  * settings, Data and privacy, Data retention). Null shows "À compléter".
  */

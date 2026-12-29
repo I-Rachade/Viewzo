@@ -10,6 +10,7 @@ import {
   reportApi,
   STATUS_LABELS,
 } from "@/lib/api";
+import { count } from "@/lib/format";
 import { DisputeBox } from "../../dispute-box";
 import { LoadingCard } from "../../loading-card";
 import { Toast } from "../../toast";
@@ -94,7 +95,7 @@ export default function CampaignReportPage() {
       <div className="stats">
         <div>
           <small>Vues vérifiées</small>
-          <strong>{report.verifiedViews.toLocaleString("fr-FR")}</strong>
+          <strong>{count(report.verifiedViews)}</strong>
         </div>
         <div>
           <small>Dépensé</small>
@@ -120,7 +121,7 @@ export default function CampaignReportPage() {
         {report.posts.toReview > 0 &&
           `${report.posts.toReview} publication${report.posts.toReview > 1 ? "s" : ""} en vérification. `}
         {report.unbilledViews > 0 &&
-          `${report.unbilledViews.toLocaleString("fr-FR")} vues déclarées ne sont pas (encore) vérifiées, elles ne sont pas facturées.`}
+          `${count(report.unbilledViews)} vues déclarées ne sont pas (encore) vérifiées, elles ne sont pas facturées.`}
       </p>
 
       <h2>Vues vérifiées, cumul par jour</h2>
@@ -137,7 +138,7 @@ export default function CampaignReportPage() {
           {report.byNetwork.map((n) => (
             <div key={n.network}>
               <p>
-                {NETWORK_LABELS[n.network]} : {n.views.toLocaleString("fr-FR")} vues ·{" "}
+                {NETWORK_LABELS[n.network]} : {count(n.views)} vues ·{" "}
                 {n.posts} publication{n.posts > 1 ? "s" : ""}
               </p>
               <div className="bar" aria-hidden="true">
@@ -152,7 +153,7 @@ export default function CampaignReportPage() {
           {report.byCountry.map((c) => (
             <div key={c.country} className="line">
               <span>{COUNTRY_NAMES.of(c.country) ?? c.country}</span>
-              <span>{c.views.toLocaleString("fr-FR")} vues</span>
+              <span>{count(c.views)} vues</span>
             </div>
           ))}
         </section>
@@ -185,7 +186,7 @@ export default function CampaignReportPage() {
                 <span>
                   {NETWORK_LABELS[p.network]} · {p.handle ?? p.country}
                   <br />
-                  {p.views.toLocaleString("fr-FR")} vues
+                  {count(p.views)} vues
                 </span>
               </a>
             ))}
@@ -200,7 +201,7 @@ export default function CampaignReportPage() {
             <div key={p.id} className="line">
               <span>
                 {NETWORK_LABELS[p.network]} · {p.handle ?? p.country} ·{" "}
-                {p.views.toLocaleString("fr-FR")} vues
+                {count(p.views)} vues
               </span>
               <span>
                 <DisputeBox
