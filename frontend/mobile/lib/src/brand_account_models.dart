@@ -195,6 +195,7 @@ class BrandAccount {
     required this.steps,
     required this.pay,
     required this.earned,
+    this.earnedTotal = 0,
     this.city,
     this.statusReason,
     this.profileUrl,
@@ -217,7 +218,12 @@ class BrandAccount {
   final String? inviteUrl;
   final List<GuidedStep> steps;
   final MissionPay pay;
+
+  /// Creation and warm-up pay, out of pay.total.
   final int earned;
+
+  /// Everything the account paid, posts and bonuses included.
+  final int earnedTotal;
   final Warmup? warmup;
 
   String get statusLabel => brandAccountStatusLabels[status] ?? status;
@@ -242,6 +248,7 @@ class BrandAccount {
     ],
     pay: MissionPay.fromJson(j['pay'] as Map<String, dynamic>),
     earned: j['earned'] as int? ?? 0,
+    earnedTotal: j['earnedTotal'] as int? ?? (j['earned'] as int? ?? 0),
     warmup: j['warmup'] == null
         ? null
         : Warmup.fromJson(j['warmup'] as Map<String, dynamic>),

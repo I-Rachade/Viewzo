@@ -408,14 +408,26 @@ class _BrandAccountScreenState extends State<BrandAccountScreen> {
     trailing: Pill(a.statusLabel, tone: _tone(a.status)),
     children: [
       ValueRow(
-        'Gagné',
+        'Création et échauffement',
         '${formatFcfa(a.earned)} sur ${formatFcfa(a.pay.total)}',
         color: moneyColor(context),
       ),
       Meter(
-        a.pay.total == 0 ? 0 : a.earned / a.pay.total,
+        a.pay.total == 0 ? 0 : (a.earned / a.pay.total).clamp(0, 1).toDouble(),
         label: 'Paie de la mission',
       ),
+      if (a.earnedTotal > a.earned) ...[
+        ValueRow(
+          'Publications et bonus',
+          formatFcfa(a.earnedTotal - a.earned),
+          color: moneyColor(context),
+        ),
+        ValueRow(
+          'Total gagné',
+          formatFcfa(a.earnedTotal),
+          color: moneyColor(context),
+        ),
+      ],
       if (a.profileUrl != null)
         VzLink('Ouvrir le compte', onTap: () => openLink(a.profileUrl!)),
     ],
