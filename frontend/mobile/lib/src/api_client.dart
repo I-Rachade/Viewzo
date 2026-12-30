@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'brand_post_models.dart';
 import 'campaign_models.dart';
 import 'creator_models.dart';
 import 'identity_models.dart';
@@ -1221,6 +1222,63 @@ class ApiClient {
       );
     return _decode(await http.Response.fromStream(await _client.send(request)));
   }
+
+  // --- Comptes Marque, publishing (phase 7): lib/src/brand_post_models.dart ---
+
+  /// The brand posts of the day: to publish, late, next, open for replies.
+  Future<List<BrandPost>> brandPosts() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/brand-posts'),
+      headers: _headers,
+    );
+    return [
+      for (final p in _decodeList(res))
+        BrandPost.fromJson(p as Map<String, dynamic>),
+    ];
+  }
+
+  /// End of the guided publishing: link, screenshot and the network's boxes.
+  Future<void> publishBrandPost(
+    String id, {
+    required String url,
+    required bool brandedContent,
+    required bool aiLabel,
+    required List<int> bytes,
+    required String filename,
+    DateTime? capturedAt,
+  }) async {
+    final request =
+        http.MultipartRequest(
+            'POST',
+            Uri.parse('$baseUrl/me/brand-posts/$id/publish'),
+          )
+          ..headers.addAll({
+            if (token != null) 'Authorization': 'Bearer $token',
+            'X-Device-Id': ?deviceId,
+          })
+          ..fields['url'] = url
+          ..fields['brandedContent'] = '$brandedContent'
+          ..fields['aiLabel'] = '$aiLabel'
+          ..files.add(
+            http.MultipartFile.fromBytes('file', bytes, filename: filename),
+          );
+    if (capturedAt != null) {
+      request.fields['capturedAt'] = capturedAt.toUtc().toIso8601String();
+    }
+    _decode(await http.Response.fromStream(await _client.send(request)));
+  }
+
+  /// Three replies in the brand's voice, to copy; Viewzo never answers itself.
+  Future<ReplySuggestions> suggestBrandReplies(
+    String id,
+    String comment,
+  ) async => ReplySuggestions.fromJson(
+    await _post('/me/brand-posts/$id/replies/suggest', {'comment': comment}),
+  );
+
+  Future<int> brandRepliesDone(String id) async =>
+      (await _post('/me/brand-posts/$id/replies/done', {'count': 1}))['replies']
+          as int;
 
   Future<Map<String, dynamic>> _post(String path, Object body) async {
     final res = await _client.post(

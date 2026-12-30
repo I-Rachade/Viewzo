@@ -1,4 +1,5 @@
 import 'home_head.dart';
+
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
@@ -11,9 +12,12 @@ import '../ui/format.dart';
 import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import 'tasks_screen.dart';
 import 'todo_rows.dart';
+import 'brand_posts_screen.dart';
 import 'video_studio_screen.dart';
 import 'wallet_screen.dart';
 
@@ -365,6 +369,16 @@ class MorePanel extends StatelessWidget {
           title: 'Lives de vente',
           subtitle: 'Vends en live TikTok, payé à l’audience',
           onTap: () => store.go('/lives'),
+        ),
+      // Comptes Marque: the posts to publish today for the brands.
+      if (store.brandAccountsOn && store.has(ProfileType.creator))
+        RowItem(
+          icon: LucideIcons.clapperboard,
+          title: 'Publications du jour',
+          subtitle: 'Les vidéos à publier sur tes comptes marque',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => BrandPostsScreen(store: store)),
+          ),
         ),
       if (store.marketOn)
         RowItem(
