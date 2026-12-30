@@ -10,8 +10,8 @@ const DAY = 24 * 3600 * 1000;
 const PER_RUN = 200;
 
 /**
- * Erases the screenshots sent, and whose campaign ended, more than 90 days
- * ago. Never while the team still has to look at the post or decide a dispute.
+ * Erases the screenshots sent, and whose campaign ended (or brand post was
+ * paid or refused), more than 90 days ago. Never while the team still has to look at the post or decide a dispute.
  */
 export async function eraseOldCaptures(env: Env, now = new Date()) {
   const db = prismaFor(env);
@@ -20,11 +20,17 @@ export async function eraseOldCaptures(env: Env, now = new Date()) {
     where: {
       fileKey: { not: null },
       uploadedAt: { lt: before },
-      assignment: {
-        task: { campaign: { endsAt: { lt: before } } },
-        NOT: { status: "SUBMITTED", reviewStatus: "TO_REVIEW" },
-        disputes: { none: { status: "OPEN" } },
-      },
+      OR: [
+        {
+          assignment: {
+            task: { campaign: { endsAt: { lt: before } } },
+            NOT: { status: "SUBMITTED", reviewStatus: "TO_REVIEW" },
+            disputes: { none: { status: "OPEN" } },
+          },
+        },
+        // Comptes marque: a post paid or refused more than 90 days ago.
+        { brandPost: { status: { in: ["PAID", "REJECTED"] }, updatedAt: { lt: before } } },
+      ],
     },
     select: { id: true, fileKey: true },
     orderBy: { uploadedAt: "asc" },

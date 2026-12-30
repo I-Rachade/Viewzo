@@ -116,7 +116,7 @@ export function accountVerdict(
       action: "GUARANTEE",
       postIds: ids,
       refund: g.reduce((s, p) => s + p.charge, 0),
-      reason: `${GUARANTEE.posts} publications de suite sous ${GUARANTEE.below} vues (${views}) sans faute du créateur : compte remplacé, crédits rendus`,
+      reason: `${GUARANTEE.posts} publications de suite sous ${GUARANTEE.below} vues (${views}) sans faute du créateur : garantie demandée, l'équipe décide sous 24 h`,
     };
   }
   const p = last(PAUSE.posts);

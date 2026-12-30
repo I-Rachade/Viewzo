@@ -25,8 +25,6 @@ import { assessRisk } from "./risk";
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
-/** Views a healthy account makes per post, until the country settings carry their own. */
-export const HEALTH_TARGET_VIEWS = 1_500;
 
 /** Essai is paid per post; every other plan is a monthly package (Croissance prices). */
 export const planKind = (plan: DbPlan): BrandPlan => (plan === "TRIAL" ? "TRIAL" : "GROWTH");
@@ -84,13 +82,14 @@ async function creatorCredit(
  * Takes a charge from the order's escrow, at most what is left. The post
  * keeps what was really taken, so the report and a guarantee refund add up.
  */
-function chargeStatements(env: Env, orderId: string, postId: string, charge: number, column: "cost") {
+function chargeStatements(env: Env, orderId: string, postId: string, charge: number, guard: string) {
   if (charge <= 0) return [];
   return [
     env.DB.prepare(
-      `UPDATE "BrandPost" SET "${column}" = "${column}" + MIN(?, (SELECT MAX(0, "budget" - "spent" - "refunded") FROM "BrandAccountOrder" WHERE "id" = ?)) WHERE "id" = ?`,
+      `UPDATE "BrandPost" SET "cost" = "cost" + MIN(?, (SELECT MAX(0, "budget" - "spent" - "refunded") FROM "BrandAccountOrder" WHERE "id" = ?)) WHERE "id" = ? AND ${guard}`,
     ).bind(charge, orderId, postId),
-    env.DB.prepare(`UPDATE "BrandAccountOrder" SET "spent" = MIN("budget" - "refunded", "spent" + ?), "updatedAt" = ? WHERE "id" = ?`).bind(
+    // Only when the post took the charge just above.
+    env.DB.prepare(`UPDATE "BrandAccountOrder" SET "spent" = MIN("budget" - "refunded", "spent" + ?), "updatedAt" = ? WHERE "id" = ? AND changes() = 1`).bind(
       charge,
       dbDate(new Date()),
       orderId,
@@ -164,6 +163,20 @@ export async function checkBrandPost(env: Env, postId: string, deps: CheckDeps =
   const duplicates = hashes.length
     ? await db.postProof.count({ where: { sha256: { in: hashes }, NOT: { brandPostId: post.id } } })
     : 0;
+  // Other creators who sent proofs from the same phone or connection (campaigns or brand posts).
+  const devices = post.proofs.map((p) => p.deviceId).filter((d): d is string => !!d);
+  const ips = post.proofs.map((p) => p.ip).filter((d): d is string => !!d);
+  const others =
+    devices.length || ips.length
+      ? await db.postProof.findMany({
+          where: { OR: [...(devices.length ? [{ deviceId: { in: devices } }] : []), ...(ips.length ? [{ ip: { in: ips } }] : [])], NOT: { brandPostId: post.id } },
+          select: { brandPost: { select: { creatorId: true } }, assignment: { select: { creatorId: true } } },
+          take: 200,
+        })
+      : [];
+  const sharedDeviceCreators = new Set(
+    others.map((o) => o.brandPost?.creatorId ?? o.assignment?.creatorId).filter((id) => id && id !== post.creatorId),
+  ).size;
   const risk = assessRisk({
     network: post.account.network,
     acceptedAt: post.releasedAt ?? post.windowStart,
@@ -172,7 +185,7 @@ export async function checkBrandPost(env: Env, postId: string, deps: CheckDeps =
     proofs: post.proofs.map((p) => ({ kind: p.kind, capturedAt: p.capturedAt, uploadedAt: p.uploadedAt, declaredViews: p.declaredViews })),
     audience: null,
     duplicateImages: duplicates,
-    sharedDeviceCreators: 0,
+    sharedDeviceCreators,
     history: { reviewed: 0, rejected: 0 },
   });
   const result = precheck({
@@ -234,7 +247,7 @@ export async function checkBrandPost(env: Env, postId: string, deps: CheckDeps =
 
 export async function verifyPost(
   env: Env,
-  input: { postId: string; actor: { userId: string; role: never } | Parameters<typeof moveStatements>[1]["actor"]; approve: boolean; views?: number; reason: string },
+  input: { postId: string; actor: Parameters<typeof moveStatements>[1]["actor"]; approve: boolean; views?: number; reason: string },
   now = new Date(),
 ) {
   const db = prismaFor(env);
@@ -256,7 +269,8 @@ export async function verifyPost(
   }
   if (!input.approve) {
     statements.unshift(...moveStatements(env, { machine: "BrandPost", id: post.id, from: "PUBLISHED", to: "REJECTED", actor: input.actor, reason: input.reason, set: { statusReason: input.reason } }, now));
-    await env.DB.batch(statements);
+    const done = await env.DB.batch(statements);
+    if (done[0].meta.changes !== 1) return { ok: false as const, error: "Publication déjà décidée" };
     if (post.creatorId) {
       await notify(env, post.creatorId, { type: "POST_REJECTED", title: "Publication refusée", body: input.reason, link: "/comptes-marque/missions" });
     }
@@ -274,12 +288,14 @@ export async function verifyPost(
         now,
       )
     : null;
-  statements.unshift(
-    ...moveStatements(env, { machine: "BrandPost", id: post.id, from: "PUBLISHED", to: "VERIFIED", actor: input.actor, reason: input.reason, set: { earned: base } }, now),
+  // The move alone first: money follows only if this request won it.
+  const moved = await env.DB.batch(
+    moveStatements(env, { machine: "BrandPost", id: post.id, from: "PUBLISHED", to: "VERIFIED", actor: input.actor, reason: input.reason, set: { earned: base } }, now),
   );
+  if (moved[0].meta.changes !== 1) return { ok: false as const, error: "Publication déjà décidée" };
   if (credit) statements.push(credit);
-  statements.push(...chargeStatements(env, order.id, post.id, rates.brand.post, "cost"));
-  await env.DB.batch(statements);
+  statements.push(...chargeStatements(env, order.id, post.id, rates.brand.post, `"cost" = 0`));
+  if (statements.length) await env.DB.batch(statements);
   if (post.creatorId) {
     await notify(env, post.creatorId, { type: "POST_VALIDATED", title: "Publication validée", body: `${base} FCFA crédités, le bonus vues suit pendant 30 jours.`, link: "/comptes-marque/gains" });
   }
@@ -337,7 +353,7 @@ async function freezeAndPay(
       ? await creatorCredit(
           env,
           db,
-          { creatorId: p.creatorId, amount: viewBonus, payKey: `brand:views:${p.id}`, postId: p.id, accountId: p.accountId, orderId: p.account.order.id, note: `Bonus vues @${p.account.handle ?? ""} · ${views} vues` },
+          { creatorId: p.creatorId, amount: viewBonus, payKey: `brand:views:${p.id}`, postId: p.id, accountId: p.accountId, orderId: p.account.order.id, note: `Bonus vues @${p.account.handle ?? ""} · ${views.toLocaleString("fr-FR")} vues` },
           now,
         )
       : null;
@@ -350,7 +366,7 @@ async function freezeAndPay(
   if (results[0].meta.changes !== 1) return false;
   const statements: D1PreparedStatement[] = [
     env.DB.prepare(`UPDATE "BrandPost" SET "earned" = "earned" + ? WHERE "id" = ?`).bind(credit ? viewBonus : 0, p.id),
-    ...chargeStatements(env, p.account.order.id, p.id, viewsCharge, "cost"),
+    ...chargeStatements(env, p.account.order.id, p.id, viewsCharge, `"status" = 'FROZEN'`),
     ...moveStatements(env, { machine: "BrandPost", id: p.id, from: "FROZEN", to: "PAID", actor: null }, now),
   ];
   if (credit) statements.unshift(credit);
@@ -474,8 +490,9 @@ async function applyVerdict(env: Env, db: Db, accountId: string, now: Date) {
     await env.DB.batch([
       ...moveStatements(env, { machine: "BrandAccount", id: accountId, from, to: from === "ACTIVE" ? "FRAGILE" : "PAUSED", actor: null, reason: verdict.reason, set: { statusReason: verdict.reason, pausedAt: now, pauseReason: verdict.reason } }, now),
       env.DB.prepare(
-        `INSERT INTO "Guarantee" ("id","accountId","reason","status","postIds","refunded","createdAt") VALUES (?,?,'LOW_VIEWS','REQUESTED',?,0,?)`,
-      ).bind(guaranteeId, accountId, JSON.stringify(verdict.postIds), dbDate(now)),
+        `INSERT INTO "Guarantee" ("id","accountId","reason","status","postIds","refunded","createdAt")
+         SELECT ?,?,'LOW_VIEWS','REQUESTED',?,0,? WHERE NOT EXISTS (SELECT 1 FROM "Guarantee" WHERE "accountId" = ? AND "status" = 'REQUESTED')`,
+      ).bind(guaranteeId, accountId, JSON.stringify(verdict.postIds), dbDate(now), accountId),
       auditStatement(env, { actor: null, action: "guarantee.requested", entity: "Guarantee", entityId: guaranteeId, after: { postIds: verdict.postIds }, reason: verdict.reason }, {}, now),
     ]);
     await notify(env, account.order.advertiserId, {
@@ -555,16 +572,17 @@ export async function decideGuarantee(
     ...moveStatements(env, { machine: "Guarantee", id: g.id, from: "REQUESTED", to: "ACCEPTED", actor: input.actor, reason: input.reason, set: { ...decided, refunded: refund, replacementId, fault: "ACCOUNT" } }, now),
     env.DB.prepare(
       `INSERT INTO "BrandAccount" ("id","orderId","network","formula","mode","country","city","loginEmail","verificationCode","status","statusReason","createdAt","updatedAt")
-       VALUES (?,?,?,?,?,?,?,?,?,'REQUESTED',?,?,?)`,
-    ).bind(replacementId, order.id, account.network, account.formula, account.mode, account.country, account.city, fresh.loginEmail, fresh.verificationCode, `Remplace @${account.handle ?? ""} (garantie)`, at, at),
+       SELECT ?,?,?,?,?,?,?,?,?,'REQUESTED',?,?,? WHERE EXISTS (SELECT 1 FROM "Guarantee" WHERE "id" = ? AND "replacementId" = ?)`,
+    ).bind(replacementId, order.id, account.network, account.formula, account.mode, account.country, account.city, fresh.loginEmail, fresh.verificationCode, `Remplace @${account.handle ?? ""} (garantie)`, at, at, g.id, replacementId),
     ...moveStatements(env, { machine: "BrandAccount", id: account.id, from: account.status, to: "REPLACED", actor: input.actor, reason: input.reason, set: { replacedById: replacementId } }, now),
   ];
   if (refund > 0) {
     statements.push(
       env.DB.prepare(
         `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","brandOrderId","brandAccountId","payKey","note","createdAt","updatedAt")
-         SELECT ?,?,'REFUND',?,'XOF','COMPLETED',?,0,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)`,
-      ).bind(randomUUID(), order.advertiserId, refund, at, order.id, account.id, payKey, `Garantie @${account.handle ?? ""}`, at, at, payKey),
+         SELECT ?,?,'REFUND',?,'XOF','COMPLETED',?,0,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)
+           AND EXISTS (SELECT 1 FROM "Guarantee" WHERE "id" = ? AND "replacementId" = ?)`,
+      ).bind(randomUUID(), order.advertiserId, refund, at, order.id, account.id, payKey, `Garantie @${account.handle ?? ""}`, at, at, payKey, g.id, replacementId),
       env.DB.prepare(`UPDATE "BrandAccountOrder" SET "spent" = "spent" - ?, "updatedAt" = ? WHERE "id" = ? AND changes() = 1`).bind(refund, at, order.id),
     );
   }

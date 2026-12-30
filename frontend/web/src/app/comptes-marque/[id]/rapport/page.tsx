@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { brandMeasureApi, BrandReportLine, BrandReportView, formatFcfa, NETWORK_LABELS, SocialNetwork } from "@/lib/api";
-import { count, day } from "@/lib/format";
+import { count, day, stop } from "@/lib/format";
 import { PageHead } from "../../../_ui/page-head";
 import { Empty, Kpi } from "../../../_ui/parts";
 import { LoadingCard } from "../../../loading-card";
@@ -42,7 +42,7 @@ export default function BrandReportPage() {
   const t = report.total;
   return (
     <div className="page">
-      <PageHead title={`Rapport · ${order.brandName}`} hint={`Du ${day(report.from)} au ${day(report.to)}. Seules les vues vérifiées par l’équipe comptent.`}>
+      <PageHead title={`Rapport · ${order.brandName}`} hint={`Du ${day(report.from)} au ${stop(day(new Date(new Date(report.to).getTime() - 86_400_000)))} Seules les vues vérifiées par l’équipe comptent.`}>
         <button className="secondary small" onClick={() => void exportCsv()}>
           Exporter en CSV
         </button>
@@ -71,7 +71,7 @@ export default function BrandReportPage() {
         <h2>Comptes et santé</h2>
         <p className="hint">
           Santé sur 100 : vues médianes des 14 derniers jours, retards, alertes de fraude et blocages. Pause après 2 publications de suite sous 50 vues ;
-          garantie après 3 sous 100 sans faute du créateur, avec le compte remplacé et les crédits rendus.
+          garantie après 3 sous 100 sans faute du créateur, si l’équipe l’accepte, le compte est remplacé et les crédits rendus.
         </p>
         {data.accounts.length === 0 ? (
           <Empty icon="users" title="Pas encore de compte actif" />
@@ -109,7 +109,11 @@ export default function BrandReportPage() {
         )}
       </section>
 
-      <Breakdown title="Par compte" lines={report.byAccount} />
+      <Breakdown
+        title="Par compte"
+        lines={report.byAccount}
+        name={(k) => k.replace(/ · ([A-Z_]+)$/, (_, n: string) => ` · ${NETWORK_LABELS[n as SocialNetwork] ?? n}`)}
+      />
       <Breakdown title="Par ville" lines={report.byCity} />
       <Breakdown title="Par réseau" lines={report.byNetwork} name={(k) => NETWORK_LABELS[k as SocialNetwork] ?? k} />
 
