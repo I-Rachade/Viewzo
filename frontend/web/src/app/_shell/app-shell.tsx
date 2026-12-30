@@ -58,7 +58,15 @@ const WALLET: Item = {
 // Module VIDEO_STUDIO, for both sides.
 const STUDIO: Item = { href: "/studio", label: "Studio vidéo", short: "Studio", icon: "play" };
 
-function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean): Item[] {
+const BRAND_MISSIONS: Item = {
+  href: "/comptes-marque",
+  label: "Comptes marque",
+  short: "Marques",
+  icon: "shield",
+  match: ["/comptes-marque/"],
+};
+
+function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean, brand = false): Item[] {
   return mode === "ADVERTISER"
     ? [
         HOME,
@@ -111,6 +119,7 @@ function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean): 
           match: ["/competences"],
         },
         ...(OAUTH_CONNECTIONS ? [CONNECTIONS] : []),
+        ...(brand ? [BRAND_MISSIONS] : []),
         ...(live
           ? [
               {
@@ -153,6 +162,7 @@ function staffMenu(
   staff: StaffOverview | null,
   live: boolean,
   market: boolean,
+  brand = false,
 ): { title?: string; items: Item[] }[] {
   const role = staff?.me.staffRole;
   const pays = !!role && CAN_PAY.includes(role);
@@ -186,6 +196,12 @@ function staffMenu(
           icon: "at",
           count: staff?.accounts,
         },
+        ...when(brand, {
+          href: "/staff/comptes-marque",
+          label: "Comptes marque",
+          short: "Marques",
+          icon: "shield",
+        }),
         {
           href: "/staff/identites",
           label: "Identités",
@@ -325,7 +341,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         t.side === mode && (page === href || page?.startsWith(`${href}/`))
       );
     }).length;
-  const main = itemsFor(mode, liveOn, marketOn, studioOn).map((item) => ({
+  const brandOn = modules.includes("COMPTES_MARQUE");
+  const main = itemsFor(mode, liveOn, marketOn, studioOn, brandOn).map((item) => ({
     ...item,
     count: waiting(item.href),
   }));
@@ -359,7 +376,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     pathname === item.href ||
     !!item.match?.some((m) => pathname.startsWith(m));
 
-  const groups = atWork ? staffMenu(staff, liveOn, marketOn) : [];
+  const groups = atWork ? staffMenu(staff, liveOn, marketOn, brandOn) : [];
   const tabs = atWork
     ? groups.flatMap((g) => g.items).filter((i) => STAFF_TABS.includes(i.href))
     : [...main.filter((item) => TABS[mode].includes(item.href)), profile];

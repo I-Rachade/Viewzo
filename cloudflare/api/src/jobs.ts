@@ -4,6 +4,7 @@ import { runBrandJobs } from "./brand-measure";
 import { sendMondayReports } from "./brand-measure-routes";
 import { isModuleEnabled } from "./modules";
 import { prismaFor } from "./db";
+import { warmupJobs } from "./brand-missions";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
 import { backupDatabase, backupFiles } from "./backup";
 import type { Env } from "./env";
@@ -76,6 +77,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["backupDatabase", () => backupDatabase(env, now)],
     ["backupFiles", () => backupFiles(env, now)],
     ["books", () => nightlyBooks(env, now)],
+    ["brandWarmups", async () => ((await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? warmupJobs(env, now) : "off")],
     ["oldAlerts", () => forgetOldAlerts(env, now)],
     ["alerts", () => tellTeam(env, now)],
   ]);
