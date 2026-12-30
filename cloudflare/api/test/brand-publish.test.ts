@@ -322,6 +322,66 @@ describe("Retards (étape 69)", () => {
     expect((await call("POST", `/staff/brand-accounts/queue/accounts/${account.id}/assign`, modToken, { creatorId: next.user.id, reason: "encore" })).status).toBe(409);
   });
 
+  it("retrait à 72 h : les autres publications du créateur retiré et la file attendent le nouveau créateur (revue)", async () => {
+    const { brand, order, accounts } = await setup(["Lomé"]);
+    for (const t of ["A", "B", "C"]) await approvedContent(brand.token, order.id, brand.user.id, t);
+    await call("POST", `/me/brand-orders/${order.id}/schedule`, brand.token, { fromDay: tomorrow(), days: 1, perDay: 3 });
+    const posts = await db().brandPost.findMany({ where: { account: { orderId: order.id } }, orderBy: { windowStart: "asc" } });
+    expect(posts).toHaveLength(3);
+    const [first, second, queued] = posts;
+    const t0 = new Date(Date.now() - 100 * H);
+    await db().brandPost.update({ where: { id: first.id }, data: { windowStart: t0, windowEnd: new Date(t0.getTime() + 3 * H) } });
+    await db().brandPost.update({ where: { id: second.id }, data: { windowStart: new Date(t0.getTime() + 3 * H), windowEnd: new Date(t0.getTime() + 6 * H) } });
+    const at = (h: number) => new Date(t0.getTime() + h * H + 60_000);
+    await brandQueueJobs(env, at(0));
+    await brandQueueJobs(env, at(3));
+    await brandQueueJobs(env, at(6));
+    expect((await db().brandPost.findUnique({ where: { id: second.id } }))?.status).toBe("LATE");
+
+    const r = await brandQueueJobs(env, at(75.5));
+    expect(r.reassigned).toBe(1);
+    const { account, token } = accounts[0];
+    expect((await db().brandAccount.findUnique({ where: { id: account.id } }))?.creatorId).toBeNull();
+    // Ni la deuxième publication en retard ni celle en file ne sont perdues, et l'ancien créateur ne peut plus publier.
+    expect(await db().brandPost.findUnique({ where: { id: second.id } })).toMatchObject({ status: "CANCELLED", dedupeKey: null });
+    expect((await db().brandPost.findUnique({ where: { id: queued.id } }))?.status).toBe("CANCELLED");
+    expect((await publish(token, second.id, { url: `https://www.tiktok.com/@${account.handle}/video/1`, brandedContent: "true", aiLabel: "false" })).status).not.toBe(201);
+
+    const { email } = await makeUser({ staffRole: "MODERATOR" });
+    const modToken = await tokenFor(email);
+    const queue = await call("GET", "/staff/brand-accounts/queue", modToken);
+    expect(queue.body.toReassign.find((a: { id: string }) => a.id === account.id)).toMatchObject({ postsToRedo: 3 });
+    const next = await makeUser({ level: 2 });
+    const assigned = await call("POST", `/staff/brand-accounts/queue/accounts/${account.id}/assign`, modToken, { creatorId: next.user.id, reason: "Relève" });
+    expect(assigned.body.requeued).toBe(3);
+    // Un passage plus tard, rien n'est retiré au nouveau créateur.
+    await brandQueueJobs(env);
+    expect(await db().brandPost.count({ where: { accountId: account.id, status: "QUEUED" } })).toBe(3);
+    expect((await db().brandAccount.findUnique({ where: { id: account.id } }))?.creatorId).toBe(next.user.id);
+  });
+
+  it("fenêtre passée pendant un arrêt : personne n'est sanctionné, la publication revient en file, sauf contenu archivé (revue)", async () => {
+    const { brand, order, accounts } = await setup(["Lomé"]);
+    const keep = await approvedContent(brand.token, order.id, brand.user.id, "A");
+    const gone = await approvedContent(brand.token, order.id, brand.user.id, "B");
+    await call("POST", `/me/brand-orders/${order.id}/schedule`, brand.token, { fromDay: tomorrow(), days: 1, perDay: 2 });
+    const posts = await db().brandPost.findMany({ where: { account: { orderId: order.id } } });
+    const past = new Date(Date.now() - 100 * H);
+    for (const p of posts) await db().brandPost.update({ where: { id: p.id }, data: { windowStart: past, windowEnd: new Date(past.getTime() + 3 * H) } });
+    await call("POST", `/me/brand-orders/${order.id}/contents/${gone}/archive`, brand.token, {});
+    // Archivé : ses publications quittent la file et ne reviennent jamais.
+    const r = await brandQueueJobs(env);
+    expect(r.late + r.reassigned).toBe(0);
+    const { account } = accounts[0];
+    expect((await db().brandAccount.findUnique({ where: { id: account.id } }))?.creatorId).toBe(accounts[0].creator.user.id);
+    const missed = await db().brandPost.findMany({ where: { accountId: account.id, statusReason: { contains: "replacée" } } });
+    expect(missed.map((p) => p.contentId)).toEqual([keep]);
+    await brandQueueJobs(env);
+    const queued = await db().brandPost.findMany({ where: { accountId: account.id, status: "QUEUED" } });
+    expect(queued.map((p) => p.contentId)).toEqual([keep]);
+    expect(queued[0].windowStart!.getTime()).toBeGreaterThan(Date.now());
+  });
+
   it("publiée en retard : marquée en retard", async () => {
     const { brand, order, accounts } = await setup(["Lomé"]);
     await approvedContent(brand.token, order.id, brand.user.id, "A");

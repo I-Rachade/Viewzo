@@ -174,6 +174,9 @@ export interface CalendarPost {
   windowEnd: string | null;
   publishedAt: string | null;
   late: boolean;
+  /** The account's zone and the window's hour there. */
+  timeZone: string;
+  slotHour: number | null;
   url: string | null;
   views: number;
   replies: number;
@@ -323,12 +326,14 @@ export const weekdayOf = (day: string) => {
   return new Date(y, m - 1, d).getDay();
 };
 
-/** "14 h – 17 h" in the browser's time. */
-export function windowLabel(start: string | null, end: string | null) {
+/** "14 h – 17 h", in the given time zone (the account's), else the browser's. */
+export function windowLabel(start: string | null, end: string | null, timeZone?: string) {
   if (!start || !end) return "";
   const h = (s: string) => {
-    const d = new Date(s);
-    return `${d.getHours()} h${d.getMinutes() ? String(d.getMinutes()).padStart(2, "0") : ""}`;
+    const parts = new Intl.DateTimeFormat("fr-FR", { timeZone, hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(s));
+    const hour = Number(parts.find((x) => x.type === "hour")?.value ?? 0);
+    const minute = parts.find((x) => x.type === "minute")?.value ?? "00";
+    return `${hour} h${minute !== "00" ? minute : ""}`;
   };
   return `${h(start)} – ${h(end)}`;
 }

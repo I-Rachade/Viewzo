@@ -148,7 +148,7 @@ function Calendar() {
                 <span className="cal-date">{Number(d.slice(8))}</span>
                 {list.slice(0, view === "month" ? 4 : 30).map((p) => (
                   <button key={p.id} type="button" className={`cal-post ${POST_TONE[p.status]}`} onClick={() => setOpen(p)}>
-                    <small>{windowLabel(p.windowStart, p.windowEnd).split(" –")[0]}</small> @{p.account.handle ?? "…"}
+                    <small>{windowLabel(p.windowStart, p.windowEnd, p.timeZone).split(" –")[0]}</small> @{p.account.handle ?? "…"}
                     {view === "week" && <em>{p.content?.title}</em>}
                   </button>
                 ))}
@@ -160,7 +160,7 @@ function Calendar() {
       )}
 
       <p className="hint">
-        Les heures sont celles de ton appareil. Chaque compte publie dans les fenêtres de son pays : 8 h, 11 h, 14 h, 17 h, et 20 h si tu l’actives.
+        Les heures sont celles du pays de chaque compte, qui publie dans ses fenêtres : 8 h, 11 h, 14 h, 17 h, et 20 h si tu l’actives.
         Jamais le même contenu sur deux comptes d’une même ville le même jour.
       </p>
 
@@ -192,7 +192,7 @@ function Select({ label, value, onChange, options }: { label: string; value: str
 
 function PostDetail({ orderId, post, onClose, onChanged }: { orderId: string; post: CalendarPost; onClose: () => void; onChanged: () => void }) {
   const [day, setDay] = useState(post.localDay ?? isoDay(new Date()));
-  const [slot, setSlot] = useState(post.windowStart ? new Date(post.windowStart).getHours() : 8);
+  const [slot, setSlot] = useState(post.slotHour ?? 8);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run(fn: () => Promise<unknown>) {
@@ -218,7 +218,7 @@ function PostDetail({ orderId, post, onClose, onChanged }: { orderId: string; po
           {post.variant && ` · ${post.variant.label}`}
         </p>
         <p className="hint">
-          {post.account.city ?? post.account.country} · {post.localDay} · fenêtre {windowLabel(post.windowStart, post.windowEnd)}
+          {post.account.city ?? post.account.country} · {post.localDay} · fenêtre {windowLabel(post.windowStart, post.windowEnd, post.timeZone)}
         </p>
         {post.statusReason && <p className="note">{post.statusReason}</p>}
         {post.url && (

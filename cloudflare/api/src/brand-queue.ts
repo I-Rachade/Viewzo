@@ -225,6 +225,8 @@ export function planQueue(input: PlanInput) {
         const content = contents
           .filter((c) => !takenCityDay.has(cityDayKey(c.id, account.city, day)))
           .filter((c) => !onAccount.has(`${account.id}|${c.id}`))
+          // A variant in another language never goes to this account.
+          .filter((c) => c.variants.some((v) => !v.language || v.language === account.language))
           .sort((a, b) => (contentUse.get(a.id) ?? 0) - (contentUse.get(b.id) ?? 0))[0];
         if (!content) {
           // The window just taken counts, the ones already past do not.
@@ -233,7 +235,7 @@ export function planQueue(input: PlanInput) {
         }
         const own = content.variants.filter((v) => v.language === account.language);
         // A variant without a language fits all; the account's own comes first.
-        const variant = (own.length ? own : content.variants)
+        const variant = (own.length ? own : content.variants.filter((v) => !v.language))
           .slice()
           .sort((a, b) => (variantUse.get(a.id) ?? 0) - (variantUse.get(b.id) ?? 0) || a.id.localeCompare(b.id))[0];
         const { start, end } = windowFor(day, slotHour, account.timeZone, hours);

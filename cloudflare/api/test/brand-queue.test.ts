@@ -188,6 +188,18 @@ describe("rythme et répartition", () => {
     expect(new Set([byAccount.fr1, byAccount.fr2])).toEqual(new Set(["x-fr-0", "x-fr-2"]));
   });
 
+  it("ne donne jamais une variante d’une autre langue (revue)", () => {
+    const neutral: QueueContent = { id: "n", status: "APPROVED", variants: [{ id: "n-0", language: null, status: "APPROVED" }] };
+    const { posts } = planQueue({
+      accounts: [account("fr1", "lome", { perDay: 2 })],
+      contents: [content("en-only", ["en"]), neutral],
+      fromDay: "2027-01-04",
+      days: 1,
+      now: NOW,
+    });
+    expect(posts.map((p) => p.variantId)).toEqual(["n-0"]);
+  });
+
   it("même entrée, même plan", () => {
     const input = {
       accounts: [account("b", "lome"), account("a", "lome")],

@@ -37,7 +37,7 @@ import { isModuleEnabled, requireModule } from "./modules";
 import { notify, notifyMany } from "./notifications";
 import { MAX_PROOF_BYTES, sniffImage } from "./proofs";
 import { clientIp } from "./ratelimit";
-import type { StaffVars } from "./staff";
+import { assertCountry, countryScope, type StaffActor, type StaffVars } from "./staff";
 import {
   arrayMaxSize,
   body,
@@ -389,7 +389,8 @@ brandContent.post("/:orderId/contents/:id/approve", async (c) => {
   }
   for (const v of chosen) {
     statements.push(
-      updateStatement(c.env, "ContentVariant", { status: "APPROVED" }, `"id" = ? AND "status" = ?`, [v.id, v.status]),
+      // Only once the content itself is validated, in the same transaction.
+      updateStatement(c.env, "ContentVariant", { status: "APPROVED" }, `"id" = ? AND "status" = ? AND ${CONTENT_APPROVED}`, [v.id, v.status, content.id]),
       auditStatement(
         c.env,
         { actor, action: "contentvariant.approved", entity: "ContentVariant", entityId: v.id, before: { status: v.status }, after: { status: "APPROVED" } },
@@ -408,13 +409,15 @@ brandContent.post("/:orderId/contents/:id/approve", async (c) => {
         fileKeys: "[]",
         status: "APPROVED",
         createdAt: now,
-      }),
+      }, CONTENT_APPROVED, [content.id]),
     );
   }
   const results = await c.env.DB.batch(statements);
   if (results[0]?.meta.changes !== 1 && content.status !== "APPROVED") fail(409, "Le contenu a changé entre-temps, recharge la page");
   return c.json({ ok: true });
 });
+
+const CONTENT_APPROVED = `EXISTS (SELECT 1 FROM "BrandContent" WHERE "id" = ? AND "status" = 'APPROVED')`;
 
 /** Archived: no new posts; its posts not yet released leave the queue. */
 brandContent.post("/:orderId/contents/:id/archive", async (c) => {
@@ -423,10 +426,12 @@ brandContent.post("/:orderId/contents/:id/archive", async (c) => {
   if (content.status === "ARCHIVED") return c.json({ ok: true, cancelled: 0 });
   const from = content.status === "TO_VALIDATE" ? "DRAFT" : content.status;
   const actor = { userId: c.var.userId, ip: clientIp(c.req.raw) };
-  if (content.status === "TO_VALIDATE") {
-    await move(c.env, { machine: "BrandContent", id: content.id, from: "TO_VALIDATE", to: "DRAFT", actor });
+  if (content.status === "TO_VALIDATE" && !(await move(c.env, { machine: "BrandContent", id: content.id, from: "TO_VALIDATE", to: "DRAFT", actor }))) {
+    fail(409, "Le contenu a changé entre-temps, recharge la page");
   }
-  await move(c.env, { machine: "BrandContent", id: content.id, from, to: "ARCHIVED", actor, reason: "Archivé par la marque" });
+  if (!(await move(c.env, { machine: "BrandContent", id: content.id, from, to: "ARCHIVED", actor, reason: "Archivé par la marque" }))) {
+    fail(409, "Le contenu a changé entre-temps, recharge la page");
+  }
   const cancelled = await cancelQueued(c.env, { contentId: content.id }, actor, "Contenu archivé par la marque");
   return c.json({ ok: true, cancelled });
 });
@@ -596,7 +601,8 @@ brandQueue.post("/:orderId/schedule", async (c) => {
     );
   }
   try {
-    for (let i = 0; i < statements.length; i += 80) await c.env.DB.batch(statements.slice(i, i + 80));
+    // One batch is one transaction: the plan is saved whole or not at all.
+    if (statements.length) await c.env.DB.batch(statements);
   } catch (e) {
     if (String(e).includes("UNIQUE")) {
       fail(409, "Une autre planification est passée en même temps : recharge le calendrier et recommence", { code: "QUEUE_CONFLICT" });
@@ -634,10 +640,15 @@ brandQueue.get("/:orderId/calendar", async (c) => {
     },
     orderBy: [{ windowStart: "asc" }],
   });
+  const zones = new Map<string, string>();
+  for (const country of new Set(posts.map((p) => p.account.country))) zones.set(country, (await brandSettingsFor(db, country)).timeZone);
   return c.json(
     posts.map((p) => ({
       id: p.id,
       status: p.status,
+      // The window's hour where the account publishes, and that zone, for display and moves.
+      timeZone: zones.get(p.account.country) ?? "UTC",
+      slotHour: p.windowStart ? localHourOf(p.windowStart, zones.get(p.account.country) ?? "UTC") : null,
       statusReason: p.statusReason,
       localDay: p.localDay,
       windowStart: p.windowStart,
@@ -680,7 +691,7 @@ brandQueue.patch("/:orderId/posts/:id", async (c) => {
   const city = placeOf(post.account);
   const problem = placementProblem(
     { id: post.id, accountId: post.accountId, contentId: post.contentId, variantId: post.variantId ?? "", city, localDay: dto.localDay, slotHour: dto.slotHour },
-    existingOf(existing, tz).filter((p) => p.accountId !== post.accountId || p.id === post.id || true),
+    existingOf(existing, tz),
     s.maxPostsPerDay,
   );
   if (problem) fail(409, problem, { code: "PLACEMENT" });
@@ -1002,7 +1013,10 @@ creatorBrandPosts.post("/:id/replies/suggest", async (c) => {
   const voice = voiceOf(post.account.order);
   let aiText: string | null = null;
   let by: "IA" | "MODELES" = "MODELES";
-  if (c.env.ANTHROPIC_API_KEY) {
+  // Each AI call costs money: 10 a minute per creator, then the stock replies.
+  const limiter = c.env.CHECK_LIMIT;
+  const allowed = !limiter || c.env.RATE_LIMITS === "off" || (await limiter.limit({ key: `brand-replies:${c.var.userId}` })).success;
+  if (c.env.ANTHROPIC_API_KEY && allowed) {
     try {
       const client = new Anthropic({ apiKey: c.env.ANTHROPIC_API_KEY });
       const message = await client.messages.create({
@@ -1022,14 +1036,20 @@ creatorBrandPosts.post("/:id/replies/suggest", async (c) => {
   return c.json({ replies: pickReplies(voice, aiText), by });
 });
 
+const MAX_REPLIES = 300;
+
 /** The creator says they answered: counted for the brand's report. */
 creatorBrandPosts.post("/:id/replies/done", async (c) => {
   const dto = await body<{ count?: number }>(c, { count: { optional: true, rules: [isInt, min(1), max(50)] } });
   const db = prismaFor(c.env);
   const post = await creatorPost(db, c.var.userId, uuidParam(c.req.param("id")));
   if (!canReply(post.publishedAt, post.repliesUntil, new Date())) fail(409, "La période de réponses de cette publication est finie");
-  const updated = await db.brandPost.update({ where: { id: post.id }, data: { replies: { increment: dto.count ?? 1 } }, select: { replies: true } });
-  return c.json({ replies: updated.replies });
+  const add = Math.min(dto.count ?? 1, Math.max(0, MAX_REPLIES - post.replies));
+  if (!add) return c.json({ replies: post.replies });
+  // Capped, so the brand's report cannot be inflated without end.
+  await db.brandPost.updateMany({ where: { id: post.id, replies: { lte: MAX_REPLIES - add } }, data: { replies: { increment: add } } });
+  const updated = await db.brandPost.findUnique({ where: { id: post.id }, select: { replies: true } });
+  return c.json({ replies: updated?.replies ?? post.replies });
 });
 
 // ---------------------------------------------------------------------------
@@ -1040,19 +1060,21 @@ staffBrandQueue.use("*", requireAuth);
 
 staffBrandQueue.get("/", requireBrandPermission("read"), requireModule(MODULE), async (c) => {
   const db = prismaFor(c.env);
+  const scope = countryScope(c.var.staff as StaffActor);
+  const inScope = scope ? { country: { in: scope } } : {};
   const [late, orphans] = await Promise.all([
     db.brandPost.findMany({
-      where: { status: "LATE" },
+      where: { status: "LATE", account: inScope },
       include: { account: { select: { id: true, handle: true, network: true, city: true, country: true, order: { select: { brandName: true } } } } },
       orderBy: { windowEnd: "asc" },
       take: 200,
     }),
     db.brandAccount.findMany({
-      where: { creatorId: null, status: { in: ["ACTIVE", "PAUSED", "FRAGILE"] } },
+      where: { creatorId: null, status: { in: ASSIGNABLE }, ...inScope },
       include: {
         order: { select: { brandName: true } },
         operators: { where: { endReason: "LATE" }, orderBy: { endedAt: "desc" }, take: 1, include: { creator: { select: { id: true, firstName: true } } } },
-        posts: { where: { status: "REASSIGNED", replacedById: null }, select: { id: true } },
+        posts: { where: TO_REQUEUE, select: { id: true } },
       },
       take: 200,
     }),
@@ -1099,6 +1121,8 @@ staffBrandQueue.post("/accounts/:id/assign", requireBrandPermission("reassign"),
   const db = prismaFor(c.env);
   const account = await db.brandAccount.findUnique({ where: { id: uuidParam(c.req.param("id")) }, include: { order: true } });
   if (!account) fail(404, "Compte introuvable");
+  assertCountry(c.var.staff as StaffActor, account.country);
+  if (!ASSIGNABLE.includes(account.status)) fail(409, "Ce compte n’est plus en service");
   if (account.creatorId) fail(409, "Ce compte a déjà un créateur");
   const creator = await db.user.findFirst({
     where: { id: dto.creatorId, deletedAt: null, profiles: { some: { type: "CREATOR" } } },
@@ -1139,12 +1163,27 @@ staffBrandQueue.post("/accounts/:id/assign", requireBrandPermission("reassign"),
   return c.json({ ok: true, requeued });
 });
 
+// Accounts the team can give to a new creator.
+const ASSIGNABLE: BrandAccount["status"][] = ["ACTIVE", "PAUSED", "FRAGILE"];
+// Taken from a removed creator, or missed while the service was down.
+const WAITING_REASON = "Compte en attente d’un nouveau créateur";
+const MISSED_REASON = "Fenêtre passée avant l’envoi, replacée dans la file";
+/** Posts that go back in the queue once the account has a creator again. */
+const TO_REQUEUE = {
+  replacedById: null,
+  OR: [{ status: "REASSIGNED" as const }, { status: "CANCELLED" as const, statusReason: { in: [WAITING_REASON, MISSED_REASON] } }],
+};
+
 /** Puts each reassigned post of the account back in the queue, in the next free window. */
 export async function requeueReassigned(env: Env, accountId: string, now = new Date()) {
   const db = prismaFor(env);
   const account = await db.brandAccount.findUnique({ where: { id: accountId }, include: { order: true } });
-  if (!account || account.status !== "ACTIVE") return 0;
-  const todo = await db.brandPost.findMany({ where: { accountId, status: "REASSIGNED", replacedById: null }, orderBy: { windowStart: "asc" } });
+  if (!account || account.status !== "ACTIVE" || !account.creatorId || account.order.status !== "ACTIVE") return 0;
+  // Never a content the brand archived meanwhile.
+  const todo = await db.brandPost.findMany({
+    where: { accountId, ...TO_REQUEUE, variant: { content: { status: "APPROVED" } } },
+    orderBy: { windowStart: "asc" },
+  });
   if (!todo.length) return 0;
   const s = await brandSettingsFor(db, account.country);
   const slots = slotsFor(account.order.eveningWindow, s.windowStarts, s.eveningWindowStart, s.windowHours);
@@ -1172,6 +1211,7 @@ export async function requeueReassigned(env: Env, accountId: string, now = new D
     if (!placed) continue;
     const w = windowFor(placed.day, placed.slot, s.timeZone, s.windowHours);
     const id = randomUUID();
+    try {
     await env.DB.batch([
       insertStatement(env, "BrandPost", {
         id,
@@ -1195,6 +1235,11 @@ export async function requeueReassigned(env: Env, accountId: string, now = new D
       }),
       updateStatement(env, "BrandPost", { replacedById: id }, `"id" = ? AND "replacedById" IS NULL`, [old.id]),
     ]);
+    } catch (e) {
+      // A plan took this place meanwhile: the job tries again next minute.
+      if (String(e).includes("UNIQUE")) continue;
+      throw e;
+    }
     taken.push({ id, accountId, contentId: old.contentId, variantId: old.variantId ?? "", city, localDay: placed.day, slotHour: placed.slot });
     done++;
   }
@@ -1210,53 +1255,88 @@ export async function requeueReassigned(env: Env, accountId: string, now = new D
  * or on the reminder's own date.
  */
 export async function brandQueueJobs(env: Env, now = new Date()) {
-  if (!(await isModuleEnabled(prismaFor(env), MODULE))) return { released: 0, cancelled: 0, late: 0, reminded: 0, reassigned: 0 };
+  const out = { released: 0, cancelled: 0, missed: 0, requeued: 0, late: 0, reminded: 0, reassigned: 0, failed: 0 };
+  if (!(await isModuleEnabled(prismaFor(env), MODULE))) return out;
   const db = prismaFor(env);
-  const out = { released: 0, cancelled: 0, late: 0, reminded: 0, reassigned: 0 };
+  const settings = new Map<string, Awaited<ReturnType<typeof brandSettingsFor>>>();
+  const settingsOf = async (country: string) => {
+    let s = settings.get(country);
+    if (!s) settings.set(country, (s = await brandSettingsFor(db, country)));
+    return s;
+  };
+  // One post that fails never holds up the others.
+  const each = async <T extends { id: string }>(rows: T[], work: (row: T) => Promise<void>) => {
+    for (const row of rows) {
+      try {
+        await work(row);
+      } catch (e) {
+        out.failed++;
+        console.error(`brandQueueJobs: post ${row.id}`, e);
+      }
+    }
+  };
 
   // Release: the account's creator of the moment gets it.
+  const accountSelect = { id: true, country: true, creatorId: true, status: true, handle: true, order: { select: { brandName: true } } } as const;
   const due = await db.brandPost.findMany({
     where: { status: "QUEUED", windowStart: { lte: now } },
-    include: { account: { select: { id: true, creatorId: true, status: true, handle: true, order: { select: { brandName: true } } } } },
+    include: { account: { select: accountSelect } },
+    orderBy: { windowStart: "asc" },
     take: 300,
   });
-  for (const p of due) {
+  await each(due, async (p) => {
+    // The whole window passed before the job saw it (service or module off):
+    // nobody is blamed, it goes back in the queue.
+    if (p.windowEnd && p.windowEnd.getTime() <= now.getTime()) {
+      if (await move(env, { machine: "BrandPost", id: p.id, from: "QUEUED", to: "CANCELLED", actor: null, reason: MISSED_REASON, set: { dedupeKey: null, statusReason: MISSED_REASON } }, now)) out.missed++;
+      return;
+    }
     const open = p.account.status === "ACTIVE" && p.account.creatorId;
     if (!open) {
       const reason = p.account.creatorId ? "Compte pas actif à l’heure de la fenêtre" : "Compte sans créateur à l’heure de la fenêtre";
       if (await move(env, { machine: "BrandPost", id: p.id, from: "QUEUED", to: "CANCELLED", actor: null, reason, set: { dedupeKey: null, statusReason: reason } }, now)) out.cancelled++;
-      continue;
+      return;
     }
     const moved = await move(env, { machine: "BrandPost", id: p.id, from: "QUEUED", to: "RELEASED", actor: null, set: { creatorId: p.account.creatorId, releasedAt: now } }, now);
     if (moved) {
       out.released++;
+      const s = await settingsOf(p.account.country);
       await notify(env, p.account.creatorId!, {
         type: "NEW_TASK",
         title: "Publication à faire maintenant",
-        body: `@${p.account.handle ?? "compte"} (${p.account.order.brandName}) : la fenêtre est ouverte jusqu’à ${p.windowEnd ? fmtHour(p.windowEnd) : "la fin de la fenêtre"}.`,
+        body: `@${p.account.handle ?? "compte"} (${p.account.order.brandName}) : la fenêtre est ouverte jusqu’à ${p.windowEnd ? fmtHour(p.windowEnd, s.timeZone) : "la fin de la fenêtre"}.`,
         link: `/publications-marque/${p.id}`,
       });
     }
-  }
-
-  // Late: end of window, second reminder, removal at 72 h.
-  const open = await db.brandPost.findMany({
-    where: { status: { in: ["RELEASED", "LATE"] }, windowEnd: { lte: now } },
-    include: { account: { select: { id: true, country: true, creatorId: true, handle: true, order: { select: { brandName: true } } } } },
-    take: 300,
   });
-  const settings = new Map<string, Awaited<ReturnType<typeof brandSettingsFor>>>();
-  for (const p of open) {
-    if (!p.windowEnd) continue;
-    let s = settings.get(p.account.country);
-    if (!s) settings.set(p.account.country, (s = await brandSettingsFor(db, p.account.country)));
+
+  // Back in the queue: posts of accounts that have a creator again, or missed windows.
+  const waiting = await db.brandPost.findMany({
+    where: { ...TO_REQUEUE, variant: { content: { status: "APPROVED" } }, account: { status: "ACTIVE", creatorId: { not: null }, order: { status: "ACTIVE" } } },
+    select: { accountId: true },
+    distinct: ["accountId"],
+    take: 50,
+  });
+  await each(waiting.map((w) => ({ id: w.accountId })), async (a) => {
+    out.requeued += await requeueReassigned(env, a.id, now);
+  });
+
+  // Late: end of window, second reminder, removal at 72 h. Three lists, oldest
+  // first, so the posts already reminded never crowd out the newly ended ones.
+  const lateInclude = { account: { select: accountSelect } } as const;
+  const lists = await Promise.all([
+    db.brandPost.findMany({ where: { status: "RELEASED", windowEnd: { lte: now } }, include: lateInclude, orderBy: { windowEnd: "asc" }, take: 200 }),
+    db.brandPost.findMany({ where: { status: "LATE", remindedWaAt: null, windowEnd: { lte: new Date(now.getTime() - HOUR) } }, include: lateInclude, orderBy: { windowEnd: "asc" }, take: 200 }),
+    db.brandPost.findMany({ where: { status: "LATE", remindedWaAt: { not: null }, windowEnd: { lte: new Date(now.getTime() - HOUR) } }, include: lateInclude, orderBy: { windowEnd: "asc" }, take: 200 }),
+  ]);
+  await each(lists.flat(), async (p) => {
+    if (!p.windowEnd) return;
+    const s = await settingsOf(p.account.country);
     const rules = { remindAfterHours: s.whatsappReminderHours, reassignAfterHours: s.reassignHours };
     const handle = `@${p.account.handle ?? "compte"}`;
-    let status = p.status;
-    for (const action of lateActions({ status, windowEnd: p.windowEnd, remindedWaAt: p.remindedWaAt }, now, rules)) {
+    for (const action of lateActions({ status: p.status, windowEnd: p.windowEnd, remindedWaAt: p.remindedWaAt }, now, rules)) {
       if (action === "MARK_LATE") {
         if (await move(env, { machine: "BrandPost", id: p.id, from: "RELEASED", to: "LATE", actor: null, reason: "Fenêtre passée sans preuve", set: { lateAt: now, remindedAt: now } }, now)) {
-          status = "LATE";
           out.late++;
           if (p.creatorId) {
             await notify(env, p.creatorId, {
@@ -1280,46 +1360,77 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
           });
         }
       } else if (action === "FLAG_REASSIGN") {
-        const reason = `Pas publiée ${s.reassignHours} h après la fenêtre`;
-        const statements = [
-          ...moveStatements(env, { machine: "BrandPost", id: p.id, from: "LATE", to: "REASSIGNED", actor: null, reason, set: { dedupeKey: null, statusReason: reason } }, now),
-        ];
-        if (p.creatorId && p.account.creatorId === p.creatorId) {
-          statements.push(
-            updateStatement(env, "BrandAccountOperator", { endedAt: now, endReason: "LATE", endNote: reason }, `"accountId" = ? AND "creatorId" = ? AND "endedAt" IS NULL AND EXISTS (SELECT 1 FROM "BrandPost" WHERE "id" = ? AND "status" = 'REASSIGNED')`, [p.account.id, p.creatorId, p.id]),
-            updateStatement(env, "BrandAccount", { creatorId: null, updatedAt: now }, `"id" = ? AND "creatorId" = ? AND EXISTS (SELECT 1 FROM "BrandPost" WHERE "id" = ? AND "status" = 'REASSIGNED')`, [p.account.id, p.creatorId, p.id]),
-          );
-        }
-        const [moved] = await env.DB.batch(statements);
-        if (moved.meta.changes === 1) {
-          out.reassigned++;
-          // The account's other queued posts wait for the new creator.
-          await cancelQueued(env, { accountId: p.account.id }, null, "Compte en attente d’un nouveau créateur");
-          if (p.creatorId) {
-            await notify(env, p.creatorId, {
-              type: "ACCOUNT_REVIEWED",
-              title: "Compte marque retiré",
-              body: `${handle} t’a été retiré : la publication n’a pas été faite ${s.reassignHours} h après sa fenêtre.`,
-              link: "/publications-marque",
-            });
-          }
-          const team = await db.user.findMany({
-            where: { role: "STAFF", staffRole: { in: ["SUPER_ADMIN", "COUNTRY_MANAGER", "MODERATOR"] }, deletedAt: null },
-            select: { id: true },
-          });
-          await notifyMany(env, team.map((u) => u.id), {
-            type: "TEAM_MESSAGE",
-            title: "Compte marque à réattribuer",
-            body: `${handle} (${p.account.order.brandName}) n’a plus de créateur après ${s.reassignHours} h de retard.`,
-            link: "/staff/comptes-marque/retards",
-          });
-        }
+        await flagReassign(env, p, s, handle, now, out);
       }
     }
-  }
+  });
   return out;
 }
 
-const fmtHour = (d: Date) => `${String(d.getUTCHours()).padStart(2, "0")} h ${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+/**
+ * 72 h late: the post goes back in the queue. When its creator still holds the
+ * account, they lose it, and their other open posts there wait for the new
+ * creator. When the account already has a new creator, only this post moves.
+ */
+async function flagReassign(
+  env: Env,
+  p: BrandPost & { account: { id: string; creatorId: string | null; handle: string | null; order: { brandName: string } } },
+  s: Awaited<ReturnType<typeof brandSettingsFor>>,
+  handle: string,
+  now: Date,
+  out: { reassigned: number },
+) {
+  const db = prismaFor(env);
+  const reason = `Pas publiée ${s.reassignHours} h après la fenêtre`;
+  const statements = [...moveStatements(env, { machine: "BrandPost", id: p.id, from: "LATE", to: "REASSIGNED", actor: null, reason, set: { dedupeKey: null, statusReason: reason } }, now)];
+  const removing = !!p.creatorId && p.account.creatorId === p.creatorId;
+  if (removing) {
+    const wasReassigned = `EXISTS (SELECT 1 FROM "BrandPost" WHERE "id" = ? AND "status" = 'REASSIGNED')`;
+    statements.push(
+      updateStatement(env, "BrandAccountOperator", { endedAt: now, endReason: "LATE", endNote: reason }, `"accountId" = ? AND "creatorId" = ? AND "endedAt" IS NULL AND ${wasReassigned}`, [p.account.id, p.creatorId, p.id]),
+      updateStatement(env, "BrandAccount", { creatorId: null, updatedAt: now }, `"id" = ? AND "creatorId" = ? AND ${wasReassigned}`, [p.account.id, p.creatorId, p.id]),
+    );
+  }
+  const results = await env.DB.batch(statements);
+  if (results[0].meta.changes !== 1) return;
+  out.reassigned++;
+  const removed = removing && results[results.length - 1].meta.changes === 1;
+  if (!removed) return; // the job re-queues it for the account's current creator
+  // Queued posts and the removed creator's other open posts wait for the new creator.
+  await cancelQueued(env, { accountId: p.account.id }, null, WAITING_REASON);
+  const others = await db.brandPost.findMany({ where: { accountId: p.account.id, creatorId: p.creatorId, status: { in: ["RELEASED", "LATE"] } }, select: { id: true, status: true } });
+  for (const o of others) {
+    await move(env, { machine: "BrandPost", id: o.id, from: o.status, to: "CANCELLED", actor: null, reason: WAITING_REASON, set: { dedupeKey: null, statusReason: WAITING_REASON } }, now);
+  }
+  await notify(env, p.creatorId!, {
+    type: "ACCOUNT_REVIEWED",
+    title: "Compte marque retiré",
+    body: `${handle} t’a été retiré : la publication n’a pas été faite ${s.reassignHours} h après sa fenêtre.`,
+    link: "/publications-marque",
+  });
+  const team = await db.user.findMany({
+    where: { role: "STAFF", staffRole: { in: ["SUPER_ADMIN", "COUNTRY_MANAGER", "MODERATOR"] }, deletedAt: null },
+    select: { id: true },
+  });
+  await notifyMany(env, team.map((u) => u.id), {
+    type: "TEAM_MESSAGE",
+    title: "Compte marque à réattribuer",
+    body: `${handle} (${p.account.order.brandName}) n’a plus de créateur après ${s.reassignHours} h de retard.`,
+    link: "/staff/comptes-marque/retards",
+  });
+}
+
+/** The hour (0-23) of a moment in a time zone. */
+function localHourOf(d: Date, timeZone: string) {
+  const h = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(d);
+  return Number(h) % 24;
+}
+
+/** "14 h 00", in the account's time zone. */
+const fmtHour = (d: Date, timeZone: string) => {
+  const parts = new Intl.DateTimeFormat("fr-FR", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d);
+  const get = (type: string) => parts.find((x) => x.type === type)?.value ?? "00";
+  return `${get("hour")} h ${get("minute")}`;
+};
 
 export { EVENING_SLOT };
