@@ -2,6 +2,11 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
+  BrandCountrySettings,
+  BrandSettingGroup,
+  BrandSettingSpec,
+  brandSettingsApi,
+  BrandSettingValues,
   countriesApi,
   formatFcfa,
   ModuleActivity,
@@ -32,6 +37,7 @@ const ICONS: Record<ModuleKey, IconName> = {
   MARKETPLACE: "shop",
   ZEDEKA: "truck",
   VIDEO_STUDIO: "play",
+  COMPTES_MARQUE: "users",
 };
 
 const activityOf = (key: ModuleKey, a: ModuleActivity) =>
@@ -41,7 +47,9 @@ const activityOf = (key: ModuleKey, a: ModuleActivity) =>
       ? `${plural(a.MARKETPLACE.products, "produit")} · ${plural(a.MARKETPLACE.shops, "boutique")}`
       : key === "ZEDEKA"
         ? plural(a.ZEDEKA.deliveries, "colis en route", "colis en route")
-        : "Ouvert aux créateurs, annonceurs et prestataires";
+        : key === "COMPTES_MARQUE"
+          ? `${plural(a.COMPTES_MARQUE.orders, "commande")} · ${plural(a.COMPTES_MARQUE.accounts, "compte")}`
+          : "Ouvert aux créateurs, annonceurs et prestataires";
 
 /** What stops at once when a module goes off. */
 const stops = (key: ModuleKey, a: ModuleActivity): [string, string][] =>
@@ -75,7 +83,17 @@ const stops = (key: ModuleKey, a: ModuleActivity): [string, string][] =>
             ["Nouvelles livraisons", "plus proposées"],
             ["Colis en route", `${a.ZEDEKA.deliveries}, livrés jusqu’au bout`],
           ]
-        : [
+        : key === "COMPTES_MARQUE"
+          ? [
+              ["Menus et pages", "cachés aux marques et aux créateurs"],
+              ["Commandes en cours", String(a.COMPTES_MARQUE.orders)],
+              ["Publications prévues", `${a.COMPTES_MARQUE.posts}, plus libérées`],
+              [
+                "Argent en séquestre",
+                a.COMPTES_MARQUE.held ? `${formatFcfa(a.COMPTES_MARQUE.held)}, reste en séquestre` : "aucun",
+              ],
+            ]
+          : [
             ["Menu Studio vidéo", "caché"],
             ["studio.viewzo.app", "fermé, les montages en cours restent sur l’appareil"],
           ];
@@ -93,6 +111,7 @@ export default function SettingsPage() {
         <>
           <Modules />
           <Countries />
+          <BrandSettings />
         </>
       ) : (
         <section className="panel">
@@ -260,6 +279,176 @@ function Countries() {
           Ajouter
         </button>
       </form>
+    </section>
+  );
+}
+
+const BRAND_GROUPS: [BrandSettingGroup, string][] = [
+  ["WINDOWS", "Fenêtres de publication"],
+  ["WARMUP", "Échauffement"],
+  ["CREATOR_PAY", "Paie des créateurs"],
+  ["BRAND_PRICES", "Prix pour les marques"],
+  ["ELIGIBILITY", "Qui peut tenir un compte"],
+  ["LATE", "Retards"],
+  ["HEALTH", "Santé, pauses et garanties"],
+  ["PROFILE", "Changements de profil"],
+];
+
+const shown = (v: number | number[] | undefined) =>
+  Array.isArray(v) ? v.join(", ") : v === undefined ? "" : String(v);
+
+/** "8, 11, 14" → [8, 11, 14]; "400" → 400. Unreadable text stays as NaN for the API to refuse. */
+const read = (text: string, spec: BrandSettingSpec) =>
+  spec.list
+    ? text
+        .split(/[,; ]+/)
+        .filter(Boolean)
+        .map((x) => Number(x))
+    : Number(text.trim());
+
+/** Rules and pay of the Comptes Marque module per country (étape 35). */
+function BrandSettings() {
+  const [data, setData] = useState<Awaited<ReturnType<typeof brandSettingsApi.all>> | null>(null);
+  const [country, setCountry] = useState("");
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const load = useCallback(
+    () =>
+      brandSettingsApi.all().then(
+        (d) => {
+          setData(d);
+          setCountry((c) => c || d.countries[0]?.country || "");
+        },
+        (e: Error) => setError(e.message),
+      ),
+    [],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const current: BrandCountrySettings | undefined = data?.countries.find((c) => c.country === country);
+  useEffect(() => {
+    if (!current) return;
+    setDraft(Object.fromEntries(Object.entries(current.values).map(([k, v]) => [k, shown(v)])));
+    setReason("");
+  }, [current]);
+
+  async function save(values: BrandSettingValues, message: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await brandSettingsApi.save(country, values, reason.trim() || undefined);
+      await load();
+      setToast(message);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!data) return;
+    const values: BrandSettingValues = {};
+    for (const [k, spec] of Object.entries(data.specs)) {
+      if (draft[k] !== undefined) values[k] = read(draft[k], spec);
+    }
+    void save(values, `Comptes marque · ${countryName(country)} : réglages enregistrés`);
+  }
+
+  return (
+    <section className="panel">
+      {toast && <Toast message={toast} onDone={() => setToast(null)} />}
+      <h2>Comptes marque · réglages par pays</h2>
+      <p className="muted">
+        Fenêtres, paie, prix, plafonds et seuils de garantie. Un pays sans réglage
+        propre suit les valeurs du plan. Valables même module éteint, pour préparer
+        l’ouverture.
+      </p>
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      {!data && !error && <div className="skeleton" />}
+      {data && (
+        <form onSubmit={submit}>
+          <label>
+            Pays
+            <CountrySelect
+              value={country}
+              onChange={setCountry}
+              options={data.countries.map((c) => c.country)}
+              emptyLabel="Choisir un pays"
+              required
+            />
+          </label>
+          {current && (
+            <p className="muted">
+              Heure locale : {current.timeZone}.{" "}
+              {Object.keys(current.overrides).length
+                ? plural(Object.keys(current.overrides).length, "réglage propre", "réglages propres")
+                : "Valeurs du plan"}
+            </p>
+          )}
+          {current &&
+            BRAND_GROUPS.map(([group, title]) => (
+              <fieldset key={group}>
+                <legend>{title}</legend>
+                <div className="row">
+                  {Object.entries(data.specs)
+                    .filter(([, spec]) => spec.group === group)
+                    .map(([key, spec]) => {
+                      const own = key in current.overrides;
+                      return (
+                        <label key={key}>
+                          {spec.label}
+                          {spec.unit ? ` (${spec.unit})` : ""}
+                          {own && " · propre au pays"}
+                          <input
+                            inputMode={spec.list ? "text" : "numeric"}
+                            value={draft[key] ?? ""}
+                            onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                            aria-describedby={`plan-${key}`}
+                          />
+                          <small id={`plan-${key}`} className="muted">
+                            Plan : {shown(data.defaults[key])}
+                          </small>
+                        </label>
+                      );
+                    })}
+                </div>
+              </fieldset>
+            ))}
+          {current && (
+            <>
+              <label>
+                Raison du changement (inscrite au journal)
+                <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+              </label>
+              <div className="modal-actions">
+                <button disabled={busy}>Enregistrer</button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy || !Object.keys(current.overrides).length}
+                  onClick={() =>
+                    void save({}, `Comptes marque · ${countryName(country)} : valeurs du plan remises`)
+                  }
+                >
+                  Revenir aux valeurs du plan
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
     </section>
   );
 }

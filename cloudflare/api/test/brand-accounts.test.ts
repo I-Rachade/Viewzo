@@ -36,7 +36,7 @@ async function setModule(enabled: boolean) {
 async function orderWithAccount(accountStatus = "REQUESTED") {
   const { user } = await makeUser();
   const order = await db().brandAccountOrder.create({
-    data: { advertiserId: user.id, brandName: "Kiosque", network: "TIKTOK", country: "TG", quantity: 1 },
+    data: { advertiserId: user.id, code: `CM-${crypto.randomUUID().slice(0, 8)}`, brandName: "Kiosque", network: "TIKTOK", country: "TG", quantity: 1 },
   });
   const account = await db().brandAccount.create({
     data: {
@@ -213,7 +213,7 @@ describe("Comptes Marque · états (étape 33)", () => {
 
   it("moves the tables without updatedAt too", async () => {
     const { account } = await orderWithAccount("WARMUP");
-    const s = await db().warmupSession.create({ data: { accountId: account.id, creatorId: account.id, day: 1 } });
+    const s = await db().warmupSession.create({ data: { accountId: account.id, creatorId: account.id, day: 1, localDate: "2027-01-04" } });
     expect(await move(env, { machine: "WarmupSession", id: s.id, from: "STARTED", to: "SUBMITTED", actor: null })).toBe(true);
     expect((await db().warmupSession.findUnique({ where: { id: s.id } }))?.status).toBe("SUBMITTED");
   });

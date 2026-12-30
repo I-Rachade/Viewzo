@@ -31,6 +31,7 @@ class _SkillsScreenState extends State<SkillsScreen> {
 
   bool _provides = true;
   bool _live = false;
+  bool _brand = false;
   bool _face = false;
   Set<CreatorSpecialty> _specialties = {};
   final _links = <TextEditingController>[];
@@ -69,6 +70,7 @@ class _SkillsScreenState extends State<SkillsScreen> {
       if (s != null) {
         _provides = s.taskTypes.any(_provided.contains);
         _live = s.taskTypes.contains(CreatorTaskType.liveSelling);
+        _brand = s.taskTypes.contains(CreatorTaskType.brandAccount);
         _face = s.showsFace;
         _specialties = {...s.specialties};
         _languages.text = s.languages.join(', ');
@@ -105,6 +107,7 @@ class _SkillsScreenState extends State<SkillsScreen> {
       if (_provides) ..._provided,
       if (_specialties.isNotEmpty) CreatorTaskType.createVideo,
       if (_live) CreatorTaskType.liveSelling,
+      if (_brand) CreatorTaskType.brandAccount,
     };
     final problem = types.isEmpty
         ? 'Choisis au moins une chose que tu veux faire.'
@@ -213,6 +216,13 @@ class _SkillsScreenState extends State<SkillsScreen> {
             hint: 'Sur TikTok, dès 1 000 abonnés',
             value: _live,
             onChanged: (on) => setState(() => _live = on),
+          ),
+        if (store.brandAccountsOn || _brand)
+          SwitchRow(
+            title: 'Je tiens un compte de marque',
+            hint: 'Tu publies pour une marque sur un compte à son nom, dès le niveau 2',
+            value: _brand,
+            onChanged: (on) => setState(() => _brand = on),
           ),
       ],
     ),
