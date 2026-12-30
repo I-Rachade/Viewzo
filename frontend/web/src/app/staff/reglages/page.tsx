@@ -425,7 +425,7 @@ function BrandCountryForm({
         </p>
       )}
       {BRAND_GROUPS.map(([group, title]) => (
-        <fieldset key={group}>
+        <fieldset key={group} className="settings-group">
           <legend>{title}</legend>
           <div className="row">
             {Object.entries(specs)
@@ -434,7 +434,7 @@ function BrandCountryForm({
                 <label key={key}>
                   {spec.label}
                   {spec.unit ? ` (${spec.unit})` : ""}
-                  {key in current.overrides && " · propre au pays"}
+                  {key in current.overrides && <span className="own"> · propre au pays</span>}
                   <input
                     inputMode={spec.list ? "text" : "numeric"}
                     value={draft[key] ?? ""}

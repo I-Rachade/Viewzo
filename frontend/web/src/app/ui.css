@@ -3981,3 +3981,20 @@ a.back-link:hover {
 .panel.sums {
   background: var(--surface);
 }
+
+/* Back-office: groups of the Comptes Marque settings per country. */
+.settings-group {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px 16px 16px;
+  margin: 16px 0;
+  min-width: 0;
+}
+.settings-group legend {
+  padding: 0 8px;
+  font-weight: 700;
+}
+.settings-group .own {
+  color: var(--accent, #5b3df5);
+  font-weight: 600;
+}

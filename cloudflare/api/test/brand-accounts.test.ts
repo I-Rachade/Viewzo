@@ -106,6 +106,20 @@ describe("Comptes Marque · tables (étape 32)", () => {
     await expect(db().brandPost.create({ data: { accountId: account.id, contentId: content.id, dedupeKey } })).rejects.toThrow();
   });
 
+  it("holds one open post per account and window, closed ones aside", async () => {
+    const { account } = await orderWithAccount("ACTIVE");
+    const windowStart = new Date("2027-01-05T08:00:00Z");
+    const first = await db().brandPost.create({ data: { accountId: account.id, windowStart, status: "QUEUED" } });
+    await expect(db().brandPost.create({ data: { accountId: account.id, windowStart, status: "RELEASED" } })).rejects.toThrow();
+    // A cancelled or published post frees the window.
+    await db().brandPost.create({ data: { accountId: account.id, windowStart, status: "CANCELLED" } });
+    await db().brandPost.update({ where: { id: first.id }, data: { status: "PUBLISHED" } });
+    await db().brandPost.create({ data: { accountId: account.id, windowStart, status: "LATE" } });
+    // Drafts have no window yet and never collide.
+    await db().brandPost.create({ data: { accountId: account.id } });
+    await db().brandPost.create({ data: { accountId: account.id } });
+  });
+
   it("pays one reason only once (payKey)", async () => {
     const { user } = await makeUser();
     const { account } = await orderWithAccount();
@@ -132,6 +146,7 @@ describe("Comptes Marque · états (étape 33)", () => {
     expect(canMove("BrandAccount", "ACTIVE", "PAUSED")).toBe(true);
     expect(canMove("BrandAccount", "PAUSED", "ACTIVE")).toBe(true);
     expect(canMove("BrandAccount", "PAUSED", "FRAGILE")).toBe(true);
+    expect(canMove("BrandAccount", "PAUSED", "WARMUP")).toBe(true);
     expect(canMove("BrandAccount", "FRAGILE", "REPLACED")).toBe(true);
     const post = ["DRAFT", "TO_VALIDATE", "QUEUED", "RELEASED", "PUBLISHED", "VERIFIED", "FROZEN", "PAID"] as const;
     for (let i = 1; i < post.length; i++) expect(canMove("BrandPost", post[i - 1], post[i])).toBe(true);

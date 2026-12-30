@@ -1259,7 +1259,16 @@ async function reviewCampaign(
     env.DB.prepare(
       `UPDATE "Campaign" SET "status" = ?, "statusReason" = ?, "updatedAt" = ? WHERE "id" = ? AND "status" = 'PENDING_REVIEW'`,
     ).bind(status, reason, now, id),
-    // Right after the decision, so it is written only if this batch made it.
+    insertStatement(
+      env,
+      "CampaignReview",
+      { id: randomUUID(), campaignId: id, reviewerId: actor.userId, status, reason, createdAt: now },
+      // Right after the decision: written only if this batch made it. Two
+      // decisions in the same millisecond share `now`, so `mine` alone is not enough.
+      "changes() = 1",
+      [],
+    ),
+    // Right after the review row, which exists only if this batch made the decision.
     auditStatement(
       env,
       {
@@ -1272,13 +1281,6 @@ async function reviewCampaign(
         reason,
       },
       { onlyIfChanged: true },
-    ),
-    insertStatement(
-      env,
-      "CampaignReview",
-      { id: randomUUID(), campaignId: id, reviewerId: actor.userId, status, reason, createdAt: now },
-      mine.sql,
-      mine.params,
     ),
   ];
   if (status === "REJECTED") {
