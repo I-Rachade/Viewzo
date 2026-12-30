@@ -226,6 +226,9 @@ describe("Actions groupées (étape 67)", () => {
     const resume = await call("POST", `/me/brand-orders/${order.id}/accounts/bulk`, brand.token, { accountIds: ids, action: "RESUME" });
     expect(resume.body.results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true, false]);
     expect(resume.body.results[2].message).toMatch(/équipe/);
+    const list = await call("GET", `/me/brand-orders/${order.id}/accounts`, brand.token);
+    expect(list.body.map((a: { status: string }) => a.status).sort()).toEqual(["ACTIVE", "ACTIVE", "PAUSED"]);
+    expect(list.body.find((a: { id: string }) => a.id === ids[2])).toMatchObject({ pausedByBrand: false, hasCreator: true });
   });
 });
 

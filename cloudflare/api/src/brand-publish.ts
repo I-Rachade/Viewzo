@@ -497,6 +497,8 @@ const existingOf = (rows: Awaited<ReturnType<typeof queueInputs>>["existing"], t
     slotHour: p.windowStart ? Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz.get(p.accountId) ?? "UTC", hour: "numeric", hourCycle: "h23" }).format(p.windowStart)) : -1,
   }));
 
+const BRAND_PAUSE = "Mis en pause par la marque";
+
 export const brandQueue = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 brandQueue.use("*", requireAuth, requireModule(MODULE));
 
@@ -712,7 +714,34 @@ brandQueue.post("/:orderId/posts/:id/cancel", async (c) => {
   return c.json({ ok: true });
 });
 
-const BRAND_PAUSE = "Mis en pause par la marque";
+/** The accounts of the order, for the bulk actions: state, creator present, posts to come. */
+brandQueue.get("/:orderId/accounts", async (c) => {
+  const db = prismaFor(c.env);
+  const order = await ownOrder(db, c.var.userId, uuidParam(c.req.param("orderId")));
+  const accounts = await db.brandAccount.findMany({ where: { orderId: order.id }, orderBy: [{ city: "asc" }, { createdAt: "asc" }] });
+  const upcoming = await db.brandPost.groupBy({
+    by: ["accountId"],
+    where: { accountId: { in: accounts.map((a) => a.id) }, status: { in: ["QUEUED", "RELEASED", "LATE"] } },
+    _count: { _all: true },
+  });
+  return c.json(
+    accounts.map((a) => ({
+      id: a.id,
+      handle: a.handle,
+      network: a.network,
+      city: a.city,
+      country: a.country,
+      status: a.status,
+      health: a.health,
+      pauseReason: a.pauseReason,
+      pausedByBrand: a.pauseReason === BRAND_PAUSE,
+      hasCreator: !!a.creatorId,
+      upcoming: upcoming.find((u) => u.accountId === a.id)?._count._all ?? 0,
+    })),
+  );
+});
+
+
 
 /**
  * Step 67: one action on many accounts. Each account answers on its own: one
@@ -1105,7 +1134,7 @@ staffBrandQueue.post("/accounts/:id/assign", requireBrandPermission("reassign"),
     type: "NEW_TASK",
     title: "Un compte marque t’est confié",
     body: `L’équipe Viewzo te confie @${account.handle ?? "compte"} (${account.order.brandName}). Tes publications apparaissent dans Comptes marque.`,
-    link: "/comptes-marque",
+    link: "/publications-marque",
   });
   return c.json({ ok: true, requeued });
 });
@@ -1205,7 +1234,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
         type: "NEW_TASK",
         title: "Publication à faire maintenant",
         body: `@${p.account.handle ?? "compte"} (${p.account.order.brandName}) : la fenêtre est ouverte jusqu’à ${p.windowEnd ? fmtHour(p.windowEnd) : "la fin de la fenêtre"}.`,
-        link: `/comptes-marque/publier/${p.id}`,
+        link: `/publications-marque/${p.id}`,
       });
     }
   }
@@ -1234,7 +1263,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
               type: "PROOF_REMINDER",
               title: "Publication en retard",
               body: `${handle} : la fenêtre est passée. Publie dès que possible, elle sera payée à moitié prix.`,
-              link: `/comptes-marque/publier/${p.id}`,
+              link: `/publications-marque/${p.id}`,
             });
           }
         }
@@ -1247,7 +1276,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
             type: "PROOF_REMINDER",
             title: "Dernier rappel avant de perdre le compte",
             body: `${handle} attend sa publication depuis ${s.whatsappReminderHours} h. Sans publication ${s.reassignHours} h après la fenêtre, le compte est confié à un autre créateur.`,
-            link: `/comptes-marque/publier/${p.id}`,
+            link: `/publications-marque/${p.id}`,
           });
         }
       } else if (action === "FLAG_REASSIGN") {
@@ -1271,7 +1300,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
               type: "ACCOUNT_REVIEWED",
               title: "Compte marque retiré",
               body: `${handle} t’a été retiré : la publication n’a pas été faite ${s.reassignHours} h après sa fenêtre.`,
-              link: "/comptes-marque",
+              link: "/publications-marque",
             });
           }
           const team = await db.user.findMany({

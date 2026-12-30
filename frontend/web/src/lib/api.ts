@@ -3137,3 +3137,6 @@ export const staffMarketApi = {
       body: JSON.stringify(body),
     }),
 };
+
+// For the modules that keep their calls in their own file (lib/brand-publish.ts).
+export const http = { call, upload };
