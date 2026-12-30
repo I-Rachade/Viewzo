@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'brand_post_models.dart';
+import 'brand_measure_models.dart';
 import 'campaign_models.dart';
 import 'creator_models.dart';
 import 'identity_models.dart';
@@ -1176,6 +1177,25 @@ class ApiClient {
     if (token != null) 'Authorization': 'Bearer $token',
     'X-Device-Id': ?deviceId,
   };
+
+  // ---- Comptes marque, phase 8 ----
+
+  /// The creator's brand posts with their hourly estimates.
+  Future<BrandEarnings> brandEarnings() async =>
+      BrandEarnings.fromJson(await _get('/me/brand-earnings'));
+
+  /// Earnings by source; null while the Comptes marque module is off.
+  Future<List<EarningSource>?> walletSources() async {
+    try {
+      return [
+        for (final s in await _getList('/me/wallet/sources'))
+          EarningSource.fromJson(s as Map<String, dynamic>),
+      ];
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
 
   Future<Map<String, dynamic>> _get(String path) async =>
       _decode(await _client.get(Uri.parse('$baseUrl$path'), headers: _headers));

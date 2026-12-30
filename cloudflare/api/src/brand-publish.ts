@@ -26,6 +26,7 @@ import {
   type QueueAccount,
   type QueueContent,
 } from "./brand-queue";
+import { checkBrandPost } from "./brand-measure";
 import { brandSettingsFor } from "./brand-settings";
 import { moveStatements, move } from "./brand-states";
 import { fileView } from "./campaign-files";
@@ -105,11 +106,15 @@ const placeOf = (a: Pick<BrandAccount, "city" | "country">) => cityKey(a.city ||
 const dedupeKeyOf = (contentId: string, city: string, day: string) => `${contentId}:${cityKey(city)}:${day}`;
 
 // ---------------------------------------------------------------------------
-// After publishing: the automatic check of phase 8 (brand-measure.ts) is
-// called here once both parts are on the same branch.
+// After publishing: the automatic check of phase 8 (brand-measure.ts).
 
-export async function afterBrandPostPublished(_env: Env, _postId: string) {
-  // checkBrandPost(env, postId) — phase 8.
+export async function afterBrandPostPublished(env: Env, postId: string) {
+  try {
+    await checkBrandPost(env, postId);
+  } catch (e) {
+    // The post is published either way; the team checks it by hand.
+    console.error(`checkBrandPost ${postId}`, e);
+  }
 }
 
 // ---------------------------------------------------------------------------

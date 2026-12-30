@@ -3,7 +3,7 @@ import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { isModuleEnabled } from "./modules";
 import { proofPlan } from "./proof-views";
-import { balance, minWithdrawal } from "./wallet";
+import { balance, currentMinWithdrawal } from "./wallet";
 import { fcfa } from "./french";
 
 // "À faire maintenant": what waits for this person, read from the state of
@@ -176,7 +176,7 @@ async function creatorTodo(env: Env, creatorId: string, level: number, livesOn: 
     });
   }
 
-  if (level < 2 && available >= minWithdrawal(env)) {
+  if (level < 2 && available >= (await currentMinWithdrawal(env))) {
     const waiting = await db.identityCheck.count({ where: { userId: creatorId, status: "IN_REVIEW" } });
     if (!waiting) {
       add({
