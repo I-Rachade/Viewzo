@@ -1940,6 +1940,11 @@ model Invoice {
   lines         String             @default("[]")
   // WALLET or MOBILE_MONEY.
   method        String
+  // The buyer as they were when invoiced: the invoice stays the same after
+  // the account changes or is deleted.
+  buyerName     String?
+  buyerEmail    String?
+  buyerCountry  String?
   createdAt     DateTime           @default(now())
   brandOrder    BrandAccountOrder? @relation(fields: [brandOrderId], references: [id], onDelete: SetNull)
 
