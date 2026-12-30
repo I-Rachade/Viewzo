@@ -23,9 +23,7 @@ export interface MissionRules {
   missedDaysForReview: number;
 }
 
-type Optional = { minJudgedPosts?: number; warmupVideoMaxSeconds?: number };
-
-export function missionRules(s: BrandSettings & Optional): MissionRules {
+export function missionRules(s: BrandSettings): MissionRules {
   return {
     creationPay: s.creationPay,
     warmupDayPay: s.warmupDayPay,
@@ -35,10 +33,10 @@ export function missionRules(s: BrandSettings & Optional): MissionRules {
     proofDays: s.warmupProofDays,
     minLevel: s.minLevel,
     minValidationPct: s.minValidationPct,
-    minJudgedPosts: s.minJudgedPosts ?? 5,
+    minJudgedPosts: s.minJudgedPosts,
     maxAccountsPerNetwork: s.maxAccountsPerNetwork,
     minWhatsAppContacts: s.minWhatsAppContacts,
-    videoMaxSeconds: s.warmupVideoMaxSeconds ?? 30,
+    videoMaxSeconds: s.warmupVideoMaxSeconds,
     missedDaysForReview: 2,
   };
 }
