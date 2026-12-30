@@ -3195,6 +3195,8 @@ export const staffMarketApi = {
     }),
 };
 
+// For the modules that keep their calls in their own file (lib/brand-publish.ts).
+export const http = { call, upload };
 // ---- Comptes marque, phase 8: measure, pay, health, guarantee ----------------
 
 export type CheckColor = "GREEN" | "ORANGE" | "RED";
