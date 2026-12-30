@@ -1678,7 +1678,8 @@ p.center {
   .tabbar,
   .public-head,
   .page-actions,
-  .receipt-page .page-head {
+  .receipt-page .page-head,
+  .status-share {
     display: none !important;
   }
 
@@ -3997,4 +3998,71 @@ a.back-link:hover {
 .settings-group .own {
   color: var(--accent, #5b3df5);
   font-weight: 600;
+}
+
+/* Seal "Vues vérifiées": violet everywhere, green stays for money. */
+.verified-seal {
+  flex: none;
+}
+
+.verified-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--on-accent-tint);
+}
+
+.seal-note {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.seal-note p {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.seal-note strong {
+  color: var(--text);
+}
+
+.receipt > .brand .verified-seal {
+  margin-left: auto;
+}
+
+/* The receipt as a status image. */
+.panel.status-share {
+  max-width: 520px;
+}
+
+.status-share-body {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  margin-top: 14px;
+}
+
+.status-share-body > img,
+.status-share-wait {
+  flex: none;
+  width: 140px;
+  height: auto;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--field);
+}
+
+.status-share-body > .stack {
+  flex: 1;
 }

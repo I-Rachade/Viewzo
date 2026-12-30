@@ -21,6 +21,7 @@ import { useRequireUser } from "../../_shell/session";
 import { PageHead } from "../../_ui/page-head";
 import { Empty, Kpi } from "../../_ui/parts";
 import { TaskThumb } from "../../_ui/task";
+import { SealNote, VerifiedTag } from "../../_ui/verified-seal";
 import { ResultPanels } from "../results";
 import { ShareReport } from "../share";
 import { TopUp } from "../top-up";
@@ -190,6 +191,7 @@ export default function CampaignReportPage() {
           }
         />
       </div>
+      <SealNote />
 
       <ResultPanels report={report}>
         {running && (
@@ -236,7 +238,7 @@ export default function CampaignReportPage() {
                   {p.handle && ` · ${p.handle.replace(/^@/, "")}`}
                 </h3>
                 <strong className="big">{count(p.views)}</strong>
-                <span className="hint">vues vérifiées</span>
+                <VerifiedTag />
                 <div className="post-links">
                   {p.postUrl && (
                     <a href={p.postUrl} target="_blank" rel="noreferrer">

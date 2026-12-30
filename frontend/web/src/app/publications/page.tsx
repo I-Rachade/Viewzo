@@ -22,6 +22,7 @@ import { Modal } from "../_ui/modal";
 import { PageHead } from "../_ui/page-head";
 import { Empty } from "../_ui/parts";
 import { BriefLines, Downloads } from "../_ui/task";
+import { VerifiedTag } from "../_ui/verified-seal";
 import { LoadingCard } from "../loading-card";
 import { Toast } from "../toast";
 
@@ -341,11 +342,11 @@ function PostTable({
                     p.onlineCheck && `le ${day(p.onlineCheck.dueAt)}`
                   ) : expired ? (
                     <span className="pill neutral">Date dépassée</span>
+                  ) : p.reviewStatus === "VALIDATED" ? (
+                    <VerifiedTag />
                   ) : (
                     <span className={`pill ${REVIEW_STATUS_TONES[p.reviewStatus]}`}>
-                      {p.reviewStatus === "VALIDATED"
-                        ? "Terminé"
-                        : REVIEW_STATUS_LABELS[p.reviewStatus]}
+                      {REVIEW_STATUS_LABELS[p.reviewStatus]}
                     </span>
                   )}
                 </td>

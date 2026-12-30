@@ -68,6 +68,8 @@ export interface Env {
   RATE_LIMITS?: string;
   SEND_CODE_LIMIT?: RateLimit;
   CHECK_LIMIT?: RateLimit;
+  // Public checks of pay receipts (/verifier), apart from sign-in.
+  RECEIPT_LIMIT?: RateLimit;
   REFRESH_LIMIT?: RateLimit;
   GLOBAL_LIMIT?: RateLimit;
   // Phase 1 measurements (src/probe.ts), set only on the beta.

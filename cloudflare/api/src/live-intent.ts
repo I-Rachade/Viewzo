@@ -132,7 +132,7 @@ const RULES: [Intent, RegExp][] = [
   ['question_prix', /\b(combien|prix|co[uû]te|tarif|c'est [àa] combien)\b/i],
   [
     'question_livraison',
-    /\b(livr|livraison|exp[ée]di|payer|paiement|flooz|t-?money|mobile money|r[ée]cup[ée]rer|retrait)/i,
+    /\b(livr|livraison|exp[ée]di|payer|paiement|flooz|t-?money|mixx|moov money|mtn momo|wave\b|mobile money|r[ée]cup[ée]rer|retrait)/i,
   ],
   [
     'question_produit',

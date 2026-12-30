@@ -9,6 +9,7 @@ import { PageHead } from "../_ui/page-head";
 import { Empty, Kpi } from "../_ui/parts";
 import { ResultPanels } from "../campaigns/results";
 import { LoadingCard } from "../loading-card";
+import { SealNote } from "../_ui/verified-seal";
 
 // A campaign's results, for whoever got the link from the advertiser.
 export default function SharedReportPage() {
@@ -86,6 +87,7 @@ function Report() {
           </>
         )}
       </div>
+      <SealNote />
       <ResultPanels report={report} />
       {report.gallery.length > 0 && (
         <section className="panel">

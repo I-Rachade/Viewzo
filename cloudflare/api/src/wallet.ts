@@ -16,6 +16,7 @@ import { peopleNames } from "./journal";
 import { namesMatch } from "./names";
 import { notify } from "./notifications";
 import { paymentRouter } from "./payment-router";
+import { limit } from "./ratelimit";
 import { assertCountry, assertNotSelf, countryScope, FINANCE, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { parsePhone } from "./users";
 import {
@@ -851,6 +852,33 @@ payments.post("/webhooks/:provider", async (c) => {
     if (payment && payment.provider === provider) await refresh(c.env, payment);
   }
   return c.json({ received: true });
+});
+
+// Public: the home page shows the withdrawal minimum that applies now.
+payments.get("/minimum", async (c) => c.json({ minWithdrawal: await currentMinWithdrawal(c.env) }));
+
+/**
+ * Public check of a shared pay receipt. The answer never gives the amount,
+ * the number or the full name: only whether the amount read on the image is
+ * the one sent, when, and the creator's first name (its first word). The
+ * image with the amount hidden carries no receipt number, so the yes/no on
+ * the amount cannot be used to guess it.
+ */
+payments.get("/receipts/:reference", limit("RECEIPT_LIMIT"), async (c) => {
+  const payment = await prismaFor(c.env).payment.findUnique({
+    where: { reference: c.req.param("reference").trim().toUpperCase() },
+    include: { user: { select: { firstName: true } } },
+  });
+  if (!payment || payment.kind !== "PAYOUT" || payment.status !== "SUCCEEDED") {
+    return c.json({ valid: false });
+  }
+  const typed = Number(c.req.query("amount"));
+  return c.json({
+    valid: true,
+    paidAt: payment.completedAt,
+    firstName: payment.user.firstName?.trim().split(/\s+/)[0] || null,
+    amountMatches: Number.isInteger(typed) && typed > 0 ? typed === payment.amount : null,
+  });
 });
 
 payments.get("/:reference", requireAuth, async (c) => {

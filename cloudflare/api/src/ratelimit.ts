@@ -7,7 +7,7 @@ import { fail } from "./errors";
  * money, guessing codes and passwords must stay slow. Counted by
  * Cloudflare's rate limiting binding, per visitor address.
  */
-export type LimitName = "SEND_CODE_LIMIT" | "CHECK_LIMIT" | "REFRESH_LIMIT" | "GLOBAL_LIMIT";
+export type LimitName = "SEND_CODE_LIMIT" | "CHECK_LIMIT" | "REFRESH_LIMIT" | "GLOBAL_LIMIT" | "RECEIPT_LIMIT";
 
 export function clientIp(req: Request) {
   // Set by Cloudflare itself; a Worker is only reached through Cloudflare.

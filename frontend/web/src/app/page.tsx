@@ -7,6 +7,7 @@ import { MarketLink } from "./_ui/market-link";
 import { Questions } from "./_ui/questions";
 import { GainCard } from "./gain-card";
 import { Logo } from "./logo";
+import { PayBand } from "./pay-band";
 import styles from "./page.module.css";
 
 export const metadata: Metadata = { alternates: { canonical: "/" } };
@@ -143,6 +144,8 @@ function Landing() {
         </div>
         <GainCard />
       </section>
+
+      <PayBand />
 
       <ol className={styles.steps} aria-label="Comment ça marche">
         {STEPS.map((s, i) => (

@@ -755,6 +755,22 @@ export interface PaymentView {
   completedAt: string | null;
 }
 
+/** Public check of a shared pay receipt: never the amount, only a yes or no. */
+export interface ReceiptCheck {
+  valid: boolean;
+  paidAt?: string;
+  firstName?: string | null;
+  amountMatches?: boolean | null;
+}
+
+export const receiptApi = {
+  minimum: () => call<{ minWithdrawal: number }>("/payments/minimum"),
+  check: (reference: string, amount?: number) =>
+    call<ReceiptCheck>(
+      `/payments/receipts/${encodeURIComponent(reference.trim())}${amount ? `?amount=${amount}` : ""}`,
+    ),
+};
+
 export const walletApi = {
   summary: () => call<WalletSummary>("/me/wallet"),
   transactions: () => call<WalletTransaction[]>("/me/wallet/transactions"),

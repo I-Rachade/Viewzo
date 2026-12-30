@@ -295,3 +295,33 @@ describe("notifications", () => {
     ]);
   });
 });
+
+describe("public receipt check and minimum", () => {
+  it("gives the minimum that applies now, without sign-in", async () => {
+    const res = await call("GET", "/payments/minimum");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ minWithdrawal: 1000 });
+  });
+
+  it("confirms a paid withdrawal and its amount, never giving the amount itself", async () => {
+    const { email, user } = await makeUser({ level: 2, balance: 5000 });
+    await prismaFor(env).user.update({ where: { id: user.id }, data: { firstName: "Ama" } });
+    const sent = await withdraw(await tokenFor(email), 2000);
+    const ref = sent.body.reference as string;
+
+    // Not paid yet: nothing to confirm.
+    expect((await call("GET", `/payments/receipts/${ref}`)).body).toEqual({ valid: false });
+
+    await prismaFor(env).payment.update({
+      where: { reference: ref },
+      data: { status: "SUCCEEDED", completedAt: new Date("2026-12-28T10:00:00Z") },
+    });
+    const plain = await call("GET", `/payments/receipts/${ref.toLowerCase()}`);
+    expect(plain.status).toBe(200);
+    expect(plain.body).toEqual({ valid: true, paidAt: "2026-12-28T10:00:00.000Z", firstName: "Ama", amountMatches: null });
+    expect(JSON.stringify(plain.body)).not.toContain("2000");
+    expect((await call("GET", `/payments/receipts/${ref}?amount=2000`)).body.amountMatches).toBe(true);
+    expect((await call("GET", `/payments/receipts/${ref}?amount=20000`)).body.amountMatches).toBe(false);
+    expect((await call("GET", "/payments/receipts/VZR0000000000000000")).body).toEqual({ valid: false });
+  });
+});

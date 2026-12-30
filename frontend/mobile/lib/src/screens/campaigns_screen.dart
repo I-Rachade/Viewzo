@@ -8,6 +8,7 @@ import '../store.dart';
 import '../ui/format.dart';
 import '../ui/links.dart';
 import '../ui/parts.dart';
+import '../ui/verified_seal.dart';
 import '../ui/widgets.dart';
 import 'campaign_form_screen.dart';
 import 'posts_screen.dart' show DisputeNote, SendState, openDispute;
@@ -353,6 +354,7 @@ class _CampaignReportScreenState extends State<CampaignReportScreen> {
           Row(
             spacing: 8,
             children: [
+              const VerifiedSeal(size: 44),
               const Expanded(child: Text('Vues vérifiées')),
               Pill(r.status.label, tone: r.status.tone),
             ],
@@ -504,7 +506,7 @@ class _CampaignReportScreenState extends State<CampaignReportScreen> {
                   ].join(' · '),
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-                Text('${count(p.views)} vues vérifiées'),
+                VerifiedTag('${count(p.views)} vues vérifiées'),
                 if (p.postUrl case final url?)
                   VzLink('Voir la publication', onTap: () => openLink(url)),
                 if (p.canDispute)

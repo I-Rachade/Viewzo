@@ -91,3 +91,20 @@ export function exportLines(lines: WalletTransaction[]) {
     ]),
   ]);
 }
+
+// Operator codes of the payment provider, as people call them.
+const OPERATOR_LABELS: Record<string, string> = {
+  MTN: "MTN MoMo",
+  ORANGE: "Orange Money",
+  ORANGEMONEY: "Orange Money",
+  MOOV: "Moov Money",
+  WAVE: "Wave",
+  AIRTEL: "Airtel Money",
+  AIRTELTIGO: "AirtelTigo Money",
+  VODAFONE: "Telecel Cash",
+  MPS: "M-Pesa",
+};
+
+/** "ORANGEMONEY" → "Orange Money"; unknown codes as they are. */
+export const operatorLabel = (code: string | null | undefined) =>
+  code ? (OPERATOR_LABELS[code] ?? code) : "Mobile Money";

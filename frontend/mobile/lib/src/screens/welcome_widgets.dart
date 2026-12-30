@@ -27,6 +27,24 @@ String showNumber(String e164) {
   return e164;
 }
 
+/// "+228 •• •• 45 67": enough to recognise one's own number, not to copy it.
+String maskNumber(String e164) {
+  final shown = showNumber(e164);
+  final space = shown.indexOf(' ');
+  final code = space > 0 ? shown.substring(0, space) : null;
+  final digits = (space > 0 ? shown.substring(space + 1) : e164).replaceAll(
+    RegExp(r'\D'),
+    '',
+  );
+  final end = digits.length > 4 ? digits.substring(digits.length - 4) : digits;
+  final hidden = digits.length - end.length;
+  return [
+    ?code,
+    for (var i = 0; i < (hidden + 1) ~/ 2; i++) '••',
+    if (end.length > 2) ...[end.substring(0, 2), end.substring(2)] else end,
+  ].join('\u00a0');
+}
+
 /// Country (flag) and number, the country's code shown in front of it.
 class PhoneInput extends StatelessWidget {
   const PhoneInput({
