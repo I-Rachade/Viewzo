@@ -12,7 +12,8 @@ import '../ui/widgets.dart';
 import '../wallet_models.dart';
 import 'brand_earnings_screen.dart';
 import 'posts_screen.dart' show SendState;
-import 'welcome_widgets.dart' show showNumber;
+import 'status_receipt_screen.dart';
+import 'welcome_widgets.dart' show maskNumber;
 
 /// Below this, the payment provider takes no deposit.
 const minDeposit = 500;
@@ -326,6 +327,7 @@ class _Line extends StatelessWidget {
           ? () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => ReceiptScreen(
+                  store: store,
                   read: () async => line.payment == null
                       ? Receipt.ofLine(line)
                       : Receipt.ofPayment(
@@ -509,7 +511,7 @@ class _WithdrawFormState extends State<_WithdrawForm> with SendState {
               children: [
                 for (final o in wallet.operators)
                   Choice(
-                    o,
+                    operatorLabel(o),
                     selected: _operator == o,
                     onTap: () => setState(() => _operator = o),
                   ),
@@ -529,15 +531,17 @@ class _WithdrawFormState extends State<_WithdrawForm> with SendState {
         RowItem(
           icon: LucideIcons.creditCard,
           title: [
-            _operator ?? 'Mobile Money',
-            if (phone != null) showNumber(phone),
+            operatorLabel(_operator),
+            if (phone != null) maskNumber(phone),
           ].join(' · '),
           subtitle: wallet.verifiedName == null
               ? 'Le compte doit être à ton nom.'
               : 'Au nom de ${wallet.verifiedName}, comme ta pièce d’identité',
         ),
-        if (fine)
+        if (fine) ...[
+          ValueRow('Frais Viewzo', formatFcfa(0)),
           ValueRow('Il te restera', formatFcfa(wallet.available - _typed)),
+        ],
         if (error != null) ErrorNote(error),
         VzButton(
           fine ? 'Retirer ${formatFcfa(_typed)}' : 'Retirer',
@@ -751,7 +755,7 @@ class _PayoutScreenState extends State<PayoutScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                '${formatFcfa(p.amount)} vers ${p.operator ?? 'Mobile Money'}',
+                '${formatFcfa(p.amount)} vers ${operatorLabel(p.operator)}',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
@@ -799,7 +803,7 @@ class _PayoutScreenState extends State<PayoutScreen> {
               Panel(
                 gap: 8,
                 children: [
-                  if (p.phone != null) ValueRow('Numéro', showNumber(p.phone!)),
+                  if (p.phone != null) ValueRow('Numéro', maskNumber(p.phone!)),
                   if (p.beneficiary != null)
                     ValueRow('Au nom de', p.beneficiary!),
                   ValueRow('Référence', p.reference),
@@ -809,10 +813,11 @@ class _PayoutScreenState extends State<PayoutScreen> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: VzButton(
-                    'Partager le reçu',
+                    'Partager sur mon statut',
                     kind: ButtonKind.outline,
                     icon: LucideIcons.share2,
-                    onPressed: () => shareText(Receipt.ofPayment(p).asText()),
+                    onPressed: () =>
+                        _openStatus(context, p, widget.store.user.firstName),
                   ),
                 ),
               VzButton(
@@ -829,9 +834,16 @@ class _PayoutScreenState extends State<PayoutScreen> {
   }
 }
 
+void _openStatus(BuildContext context, Payment p, String? firstName) =>
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StatusReceiptScreen(payment: p, firstName: firstName),
+      ),
+    );
+
 /// The proof of a payment.
 class Receipt {
-  Receipt(this.title, this.what, this.amount, this.rows);
+  Receipt(this.title, this.what, this.amount, this.rows, {this.paid});
 
   factory Receipt.ofPayment(Payment p) => Receipt(
     p.payout ? 'Reçu de retrait' : 'Reçu de recharge',
@@ -843,7 +855,7 @@ class Receipt {
       if (p.completedAt != null)
         (p.payout ? 'Envoyé le' : 'Reçu le', dayTime(p.completedAt!)),
       if (p.beneficiary != null) ('Au nom de', p.beneficiary!),
-      if (p.phone != null) (p.operator ?? 'Mobile Money', showNumber(p.phone!)),
+      if (p.phone != null) (operatorLabel(p.operator), maskNumber(p.phone!)),
       (
         'État',
         switch (p.status) {
@@ -855,6 +867,7 @@ class Receipt {
         },
       ),
     ],
+    paid: p.payout && p.succeeded ? p : null,
   );
 
   factory Receipt.ofLine(WalletTransaction t) => Receipt(
@@ -876,15 +889,21 @@ class Receipt {
   final int amount;
   final List<(String, String)> rows;
 
+  /// A withdrawal that arrived: it can go on a status, as an image.
+  final Payment? paid;
+
+  /// Shared as text: never the name or the number, which stay on the phone.
   String asText() => [
     'Viewzo · $title',
     '$what : ${formatFcfa(amount)}',
-    for (final (name, value) in rows) '$name : $value',
+    for (final (name, value) in rows)
+      if (name != 'Au nom de' && !value.contains('••')) '$name : $value',
   ].join('\n');
 }
 
 class ReceiptScreen extends StatefulWidget {
-  const ReceiptScreen({super.key, required this.read});
+  const ReceiptScreen({super.key, required this.store, required this.read});
+  final AppStore store;
   final Future<Receipt> Function() read;
 
   @override
@@ -935,11 +954,22 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                           ValueRow(name, value),
                       ],
                     ),
-                    VzButton(
-                      'Partager le reçu',
-                      icon: LucideIcons.share2,
-                      onPressed: () => shareText(receipt.asText()),
-                    ),
+                    if (receipt.paid case final paid?)
+                      VzButton(
+                        'Partager sur mon statut',
+                        icon: LucideIcons.share2,
+                        onPressed: () => _openStatus(
+                          context,
+                          paid,
+                          widget.store.user.firstName,
+                        ),
+                      )
+                    else
+                      VzButton(
+                        'Partager le reçu',
+                        icon: LucideIcons.share2,
+                        onPressed: () => shareText(receipt.asText()),
+                      ),
                   ],
           ),
         ),

@@ -530,3 +530,63 @@ a.door:hover {
     transform: translateY(16px);
   }
 }
+
+/* "Payé en Mobile Money": the wallets by name and three facts. */
+.landing > .payBand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px 48px;
+  margin-top: 48px;
+  padding-block: 28px;
+  border-block: 1px solid var(--border);
+}
+
+.payBand h2 {
+  font: 700 clamp(1.4rem, 2vw, 1.8rem) / 1.2 var(--display);
+}
+
+.payBand h2 em {
+  font-style: normal;
+  color: #ff6b6b;
+}
+
+.operators,
+.payFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.operators li {
+  padding: 8px 16px;
+  border: 1px solid #4a4763;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.payFacts {
+  flex-direction: column;
+  margin: 0;
+}
+
+.payFacts li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.payFacts li::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #8b74ff;
+}

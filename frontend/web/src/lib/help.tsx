@@ -22,7 +22,7 @@ export const QUESTIONS: Question[] = [
     id: "paiement",
     title: "Quand suis-je payé ?",
     answer:
-      "Les gains d’un mois deviennent disponibles le 1er du mois suivant. Tu les retires vers ton Mobile Money, à partir de 1 000 FCFA. Ton premier retrait demande une identité vérifiée.",
+      "Les gains d’un mois deviennent disponibles le 1er du mois suivant. Tu les retires vers ton Mobile Money, dès le minimum affiché dans ton portefeuille. Ton premier retrait demande une identité vérifiée.",
     words: "argent retrait retirer gains mobile money paie salaire arrive reçu versement",
     for: "CREATOR",
     home: true,

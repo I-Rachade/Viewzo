@@ -4,8 +4,8 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { PaymentView, walletApi, WalletSummary } from "@/lib/api";
 import { count, formatFcfa } from "@/lib/format";
-import { payoutSteps } from "@/lib/wallet";
-import { showNumber } from "../_auth/phone-field";
+import { operatorLabel, payoutSteps } from "@/lib/wallet";
+import { maskNumber } from "../_auth/phone-field";
 import { useSession } from "../_shell/session";
 import { Badge, Timeline } from "../_ui/parts";
 
@@ -91,7 +91,7 @@ export function Withdraw({
   }
 
   const quick = QUICK.filter((q) => q >= min && q < available).slice(0, 3);
-  const to = [operator || "Mobile Money", user?.phone && showNumber(user.phone)]
+  const to = [operatorLabel(operator || null), user?.phone && maskNumber(user.phone)]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -148,7 +148,9 @@ export function Withdraw({
               >
                 <option value="">Choisir</option>
                 {wallet.operators.map((o) => (
-                  <option key={o}>{o}</option>
+                  <option key={o} value={o}>
+                    {operatorLabel(o)}
+                  </option>
                 ))}
               </select>
             </label>
@@ -187,6 +189,10 @@ export function Withdraw({
           <div>
             <dt>Tu reçois</dt>
             <dd>{formatFcfa(amount)}</dd>
+          </div>
+          <div>
+            <dt>Frais Viewzo</dt>
+            <dd>0 FCFA</dd>
           </div>
           <div>
             <dt>Il te restera</dt>

@@ -326,5 +326,10 @@ describe("live reader", () => {
     classifier.add({ id: "c3", user: "edem", nickname: "Edem", text: "Je prends 2 pagnes", at: 3 });
     await classifier.stop();
     expect(results[2]).toEqual({ id: "c3", intent: "achat", reply: null, by: "mots-clés" });
+    // Mobile Money under its new names (Mixx by Yas, Moov Money) is a payment question.
+    classifier.add({ id: "c4", user: "yao", nickname: "Yao", text: "Mixx c’est bon ?", at: 4 });
+    classifier.add({ id: "c5", user: "afi", nickname: "Afi", text: "Moov Money ça marche ?", at: 5 });
+    await classifier.stop();
+    expect(results.slice(3).map((r) => r.intent)).toEqual(["question_livraison", "question_livraison"]);
   });
 });

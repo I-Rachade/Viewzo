@@ -211,3 +211,19 @@ class Payment {
 
 DateTime? _date(Object? value) =>
     value == null ? null : DateTime.parse(value as String).toLocal();
+
+// Operator codes of the payment provider, as people call them.
+const _operatorLabels = {
+  'MTN': 'MTN MoMo',
+  'ORANGE': 'Orange Money',
+  'ORANGEMONEY': 'Orange Money',
+  'MOOV': 'Moov Money',
+  'WAVE': 'Wave',
+  'AIRTEL': 'Airtel Money',
+  'AIRTELTIGO': 'AirtelTigo Money',
+  'VODAFONE': 'Telecel Cash',
+};
+
+/// "ORANGEMONEY" → "Orange Money"; unknown codes as they are.
+String operatorLabel(String? code) =>
+    code == null ? 'Mobile Money' : _operatorLabels[code] ?? code;

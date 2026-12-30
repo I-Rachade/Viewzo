@@ -23,6 +23,18 @@ export function showNumber(e164: string) {
   return text.replace(/ /g, "\u00a0");
 }
 
+/** "+228 •• •• 45 67": enough to recognise one's own number, not to copy it. */
+export function maskNumber(e164: string) {
+  const parsed = parsePhoneNumberFromString(e164);
+  const digits = (parsed?.nationalNumber ?? e164.replace(/\D/g, "")).toString();
+  const end = digits.slice(-4);
+  const hidden = Math.max(0, digits.length - 4);
+  const dots = Array.from({ length: Math.ceil(hidden / 2) }, () => "••");
+  return [parsed ? `+${parsed.countryCallingCode}` : null, ...dots, end.slice(0, 2), end.slice(2)]
+    .filter(Boolean)
+    .join("\u00a0");
+}
+
 /** The number as the API reads it: typed with +/00 as is, else with the country's code. */
 export function fullNumber(country: string, value: string) {
   const typed = value.trim();

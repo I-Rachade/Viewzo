@@ -28,6 +28,8 @@ const isMarket = (path: string) =>
 
 // A campaign report sent to someone, who may have no account.
 const SHARED_REPORT = "/rapport";
+// Anyone checks a pay receipt seen on a status, with or without an account.
+const RECEIPT_CHECK = "/verifier";
 
 interface Item {
   href: string;
@@ -329,7 +331,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const asksTerms = user?.termsAccepted === false && pathname !== PROFILE_PAGE;
   // Its own frame, signed in or not.
   const framed =
-    isMarket(pathname) || isLegalPath(pathname) || pathname === SHARED_REPORT;
+    isMarket(pathname) || isLegalPath(pathname) || pathname === SHARED_REPORT ||
+    pathname === RECEIPT_CHECK;
 
   useEffect(() => {
     if (

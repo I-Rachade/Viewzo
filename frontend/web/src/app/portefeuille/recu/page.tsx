@@ -10,19 +10,23 @@ import {
   WalletTransaction,
 } from "@/lib/api";
 import { dayTime, formatFcfa } from "@/lib/format";
-import { lineTitle } from "@/lib/wallet";
-import { showNumber } from "../../_auth/phone-field";
+import { lineTitle, operatorLabel } from "@/lib/wallet";
+import { maskNumber } from "../../_auth/phone-field";
 import { useRequireUser } from "../../_shell/session";
 import { PageHead } from "../../_ui/page-head";
 import { Empty } from "../../_ui/parts";
 import { LoadingCard } from "../../loading-card";
 import { Logo } from "../../logo";
+import { VerifiedSeal } from "../../_ui/verified-seal";
+import { StatusShare } from "./status-share";
 
 interface Receipt {
   title: string;
   what: string;
   amount: number;
   lines: [string, string | null | undefined][];
+  // A withdrawal that arrived: it can go on a status.
+  paid?: PaymentView;
 }
 
 const KINDS: Record<PaymentView["kind"], [string, string]> = {
@@ -44,9 +48,10 @@ function ofPayment(p: PaymentView): Receipt {
         p.completedAt && dayTime(p.completedAt),
       ],
       ["Au nom de", p.beneficiaryName],
-      [p.operator ?? "Mobile Money", p.phone && showNumber(p.phone)],
+      [operatorLabel(p.operator), p.phone && maskNumber(p.phone)],
       ["État", PAYMENT_STATUS_LABELS[p.status]],
     ],
+    paid: p.kind === "PAYOUT" && p.status === "SUCCEEDED" ? p : undefined,
   };
 }
 
@@ -117,6 +122,7 @@ export default function ReceiptPage() {
         <span className="brand">
           <Logo size={30} />
           Viewzo
+          {receipt.paid && <VerifiedSeal size={48} label="Payé par Viewzo" />}
         </span>
         <p>{receipt.what}</p>
         <strong className="big">{formatFcfa(receipt.amount)}</strong>
@@ -131,6 +137,9 @@ export default function ReceiptPage() {
             ))}
         </dl>
       </section>
+      {receipt.paid && user && (
+        <StatusShare payment={receipt.paid} firstName={user.firstName} />
+      )}
     </div>
   );
 }

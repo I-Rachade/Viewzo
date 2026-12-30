@@ -10,6 +10,7 @@ import '../ui/format.dart';
 import '../ui/links.dart';
 import '../ui/parts.dart';
 import '../ui/theme.dart';
+import '../ui/verified_seal.dart';
 import '../ui/widgets.dart';
 import 'tasks_screen.dart';
 
@@ -437,7 +438,12 @@ class PostScreen extends StatelessWidget {
       if (valid)
         DarkPanel(
           children: [
-            const Text('Gagné'),
+            const Row(
+              children: [
+                Expanded(child: Text('Gagné')),
+                VerifiedSeal(size: 44),
+              ],
+            ),
             BigAmount(formatFcfa(post.earned)),
             Text(
               '${count(post.validViews)} vues validées',
