@@ -112,10 +112,17 @@ export default function BrandAccountPage() {
       )}
       <section className="panel">
         <p>
-          Gagné : <strong>{formatFcfa(a.earned)}</strong> sur{" "}
+          Création et échauffement : <strong>{formatFcfa(a.earned)}</strong> sur{" "}
           {formatFcfa(a.pay.total)} ({formatFcfa(a.pay.creation)} à la création,{" "}
           {formatFcfa(a.pay.warmupDay)} par jour d’échauffement validé).
         </p>
+        {a.earnedTotal > a.earned && (
+          <p>
+            Publications et bonus :{" "}
+            <strong>{formatFcfa(a.earnedTotal - a.earned)}</strong>. Total gagné
+            sur ce compte : <strong>{formatFcfa(a.earnedTotal)}</strong>.
+          </p>
+        )}
         {a.profileUrl && (
           <a
             className="button small secondary"

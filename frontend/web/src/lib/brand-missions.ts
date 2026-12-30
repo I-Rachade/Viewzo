@@ -87,7 +87,10 @@ export interface BrandAccount {
   inviteUrl: string | null;
   steps: GuidedStep[];
   pay: MissionPay;
+  /** Creation and warm-up pay, out of pay.total. */
   earned: number;
+  /** Everything the account paid, posts and bonuses included. */
+  earnedTotal: number;
   warmup: Warmup | null;
 }
 

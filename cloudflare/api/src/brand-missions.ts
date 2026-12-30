@@ -177,15 +177,15 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
     warmupDayPay: operator?.warmupDayPay ?? rules.warmupDayPay,
     warmupDays: rules.warmupDays,
   });
-  const [earned, sessions] = await Promise.all([
-    db.transaction.aggregate({
+  const [credits, sessions] = await Promise.all([
+    db.transaction.findMany({
       where: {
         userId: creatorId,
         brandAccountId: a.id,
         type: "EARNING",
         status: "COMPLETED",
       },
-      _sum: { amount: true },
+      select: { amount: true, payKey: true },
     }),
     a.warmupStartedAt
       ? db.warmupSession.findMany({
@@ -268,7 +268,10 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
           })
         : [],
     pay,
-    earned: earned._sum.amount ?? 0,
+    // The creation and warm-up pay, compared with pay.total; the posts and
+    // bonuses that follow are in earnedTotal.
+    earned: credits.filter((t) => t.payKey?.startsWith("brand:creation:") || t.payKey?.startsWith("brand:warmup:")).reduce((n, t) => n + t.amount, 0),
+    earnedTotal: credits.reduce((n, t) => n + t.amount, 0),
     warmup,
   };
 }

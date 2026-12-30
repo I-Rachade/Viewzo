@@ -223,6 +223,13 @@ describe("Comptes Marque · missions des créateurs (phase 6)", () => {
     }
     expect(r.body.warmup).toMatchObject({ completedDays: 1, currentDay: 2 });
     expect(r.body.earned).toBe(1800);
+    // A post paid later is not part of the mission's pay.
+    await db().transaction.create({
+      data: { userId: c.user.id, type: "EARNING", amount: 640, currency: "XOF", status: "COMPLETED", brandAccountId: id, payKey: `brand:post:${id}:test` },
+    });
+    const withPost = await call("GET", `/me/brand-accounts/${id}`, c.token);
+    expect(withPost.body).toMatchObject({ earned: 1800, earnedTotal: 2440 });
+    await db().transaction.deleteMany({ where: { payKey: `brand:post:${id}:test` } });
     expect(await db().transaction.findUnique({ where: { payKey: warmupDayKey(id, 1) } })).not.toBeNull();
     expect((await call("POST", `/me/brand-accounts/${id}/sessions`, c.token)).status).toBe(409);
 
