@@ -89,8 +89,8 @@ export default function AccountsPage() {
               <button type="button" className="button secondary small" disabled={!chosen.size || busy} onClick={() => run("RESUME")}>
                 Reprendre
               </button>
-              <button type="button" className="danger-link" disabled={!chosen.size || busy} onClick={() => run("CANCEL_UPCOMING")}>
-                Annuler les publications à venir
+              <button type="button" className="button secondary small danger-link" title="Annule les publications à venir des comptes cochés" disabled={!chosen.size || busy} onClick={() => run("CANCEL_UPCOMING")}>
+                Vider la file
               </button>
             </div>
           </div>

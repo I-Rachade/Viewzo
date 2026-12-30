@@ -111,7 +111,7 @@ function Guide({ post, onDone }: { post: CreatorPost; onDone: () => void }) {
         </h3>
         {c?.files.map((f) => (
           <a key={f.id} className="button secondary small" href={f.url} download={f.name} onClick={() => setDownloaded(true)}>
-            {f.name} · {Math.max(1, Math.round(f.sizeBytes / 1024 / 1024))} Mo
+            {f.name} · {f.sizeBytes < 1024 * 1024 ? `${Math.max(1, Math.round(f.sizeBytes / 1024))} ko` : `${Math.round(f.sizeBytes / 1024 / 1024)} Mo`}
           </a>
         ))}
         {c?.sound && <p className="hint">Son à utiliser : {c.sound}</p>}

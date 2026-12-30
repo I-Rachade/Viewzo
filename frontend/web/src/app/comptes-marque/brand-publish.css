@@ -162,3 +162,17 @@
     white-space: normal;
   }
 }
+
+/* Week or month navigation: compact arrows beside the period's name. */
+.cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cal-nav button.small {
+  flex: 0 0 auto;
+  min-width: 40px;
+  width: auto;
+}

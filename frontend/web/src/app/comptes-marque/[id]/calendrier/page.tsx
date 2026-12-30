@@ -109,7 +109,7 @@ function Calendar() {
             { key: "month", label: "Mois" },
           ]}
         />
-        <div className="actions">
+        <div className="cal-nav">
           <button type="button" className="button secondary small" onClick={() => step(-1)} aria-label="Avant">
             ‹
           </button>
@@ -250,7 +250,7 @@ function PostDetail({ orderId, post, onClose, onChanged }: { orderId: string; po
             </div>
             {failed && <p className="error">{failed}</p>}
             <div className="modal-actions">
-              <button type="button" className="danger-link" disabled={busy} onClick={() => run(() => brandQueueApi.cancel(orderId, post.id))}>
+              <button type="button" className="secondary danger-link" disabled={busy} onClick={() => run(() => brandQueueApi.cancel(orderId, post.id))}>
                 Annuler la publication
               </button>
               <button type="button" className="button" disabled={busy} onClick={() => run(() => brandQueueApi.move(orderId, post.id, day, slot))}>

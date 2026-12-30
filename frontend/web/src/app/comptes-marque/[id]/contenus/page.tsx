@@ -151,7 +151,7 @@ export default function ContentsPage() {
             )}
             <button
               type="button"
-              className="danger-link"
+              className="secondary danger-link"
               onClick={() =>
                 window.confirm("Archiver ce contenu ? Ses publications encore en file seront retirées.") &&
                 act(() => brandContentApi.archive(orderId, c.id))
