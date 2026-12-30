@@ -33,64 +33,66 @@ enum ProfileType {
 }
 
 model User {
-  id               String               @id @default(uuid())
+  id                   String                 @id @default(uuid())
   // Used to greet the person; asked at sign-up or taken from the verified ID.
-  firstName        String?
+  firstName            String?
   // At least one of phone and email is set and verified.
-  phone            String?              @unique
-  email            String?              @unique
-  phoneVerifiedAt  DateTime?
-  emailVerifiedAt  DateTime?
+  phone                String?                @unique
+  email                String?                @unique
+  phoneVerifiedAt      DateTime?
+  emailVerifiedAt      DateTime?
   // scrypt hash; null for accounts created by the old code-only login.
-  passwordHash     String?
+  passwordHash         String?
   // Bumped on password change so older tokens stop working.
-  tokenVersion     Int                  @default(0)
-  failedLogins     Int                  @default(0)
-  lockedUntil      DateTime?
+  tokenVersion         Int                    @default(0)
+  failedLogins         Int                    @default(0)
+  lockedUntil          DateTime?
   // ISO 3166-1 alpha-2 country derived from the phone number.
-  country          String
+  country              String
   // Signup position within the country, timestamped and never changed afterwards.
-  priorityRank     Int
-  locale           String               @default("fr")
-  role             UserRole             @default(USER)
+  priorityRank         Int
+  locale               String                 @default("fr")
+  role                 UserRole               @default(USER)
   // Set for team members (role STAFF).
-  staffRole        StaffRole?
+  staffRole            StaffRole?
   // Countries a team member works on; empty means every country.
-  staffCountries   String @default("[]") // list as JSON text (was String[])
+  staffCountries       String                 @default("[]") // list as JSON text (was String[])
   // The terms the person agreed to last, being 18 or older (src/terms.ts).
-  termsVersion     String?
-  termsAcceptedAt  DateTime?
+  termsVersion         String?
+  termsAcceptedAt      DateTime?
   // What the person wants to hear about and where, as JSON; null: the
   // defaults of src/notification-settings.ts.
   notificationSettings String?
   // Account deleted by its owner: the row stays, without anything that names
   // the person, because the wallet history points to it (src/account-deletion.ts).
-  deletedAt        DateTime?
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  profiles         UserProfile[]
-  accounts         SocialAccount[]
-  skills           CreatorSkills?
-  campaigns        Campaign[]
-  assignments      TaskAssignment[]
-  transactions     Transaction[]
-  payments         Payment[]
-  notifications    Notification[]
-  connections      SocialConnection[]
-  sessions         Session[]
-  identityChecks   IdentityCheck[]
-  campaignFiles    CampaignFile[]
-  liveProducts     LiveProduct[]
-  liveSales        LiveSale[]
-  liveSessions     LiveSession[]
-  liveReminders    LiveReminder[]
-  liveAvailability LiveAvailability?
-  liveStanding     LiveCreatorStanding?
-  shop             Shop?
-  shopImages       ShopImage[]
-  campaignUploads  CampaignUpload[]
-  termsAcceptances TermsAcceptance[]
-  staffNotes       StaffNote[]
+  deletedAt            DateTime?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  profiles             UserProfile[]
+  accounts             SocialAccount[]
+  skills               CreatorSkills?
+  campaigns            Campaign[]
+  assignments          TaskAssignment[]
+  transactions         Transaction[]
+  payments             Payment[]
+  notifications        Notification[]
+  connections          SocialConnection[]
+  sessions             Session[]
+  identityChecks       IdentityCheck[]
+  campaignFiles        CampaignFile[]
+  liveProducts         LiveProduct[]
+  liveSales            LiveSale[]
+  liveSessions         LiveSession[]
+  liveReminders        LiveReminder[]
+  liveAvailability     LiveAvailability?
+  liveStanding         LiveCreatorStanding?
+  shop                 Shop?
+  shopImages           ShopImage[]
+  campaignUploads      CampaignUpload[]
+  termsAcceptances     TermsAcceptance[]
+  staffNotes           StaffNote[]
+  brandOrders          BrandAccountOrder[]
+  brandOperations      BrandAccountOperator[]
 
   @@unique([country, priorityRank])
 }
@@ -364,24 +366,27 @@ enum CreatorSpecialty {
 
 // Answers to the creator skills form.
 model CreatorSkills {
-  userId          String             @id
-  taskTypes       String @default("[]") // list as JSON text (was CreatorTaskType[])
-  specialties     String @default("[]") // list as JSON text (was CreatorSpecialty[])
+  userId          String   @id
+  taskTypes       String   @default("[]") // list as JSON text (was CreatorTaskType[])
+  specialties     String   @default("[]") // list as JSON text (was CreatorSpecialty[])
   showsFace       Boolean
   phoneModel      String?
   microphone      String?
   lighting        String?
   editingSoftware String?
   // 3 to 5 links to videos made by the creator.
-  exampleLinks    String @default("[]") // list as JSON text (was String[])
-  languages       String @default("[]") // list as JSON text (was String[])
+  exampleLinks    String   @default("[]") // list as JSON text (was String[])
+  languages       String   @default("[]") // list as JSON text (was String[])
   // Countries (ISO codes) and cities where the creator can shoot.
-  countries       String @default("[]") // list as JSON text (was String[])
-  cities          String @default("[]") // list as JSON text (was String[])
-  themes          String @default("[]") // list as JSON text (was String[])
+  countries       String   @default("[]") // list as JSON text (was String[])
+  cities          String   @default("[]") // list as JSON text (was String[])
+  themes          String   @default("[]") // list as JSON text (was String[])
   tasksPerWeek    Int
-  updatedAt       DateTime           @updatedAt
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Optional, for brands' targeting (Comptes Marque): FEMALE or MALE; 18-24, 25-34, 35-44 or 45+.
+  gender          String?
+  ageRange        String?
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 enum CampaignObjective {
@@ -510,8 +515,8 @@ model Campaign {
   code              String            @unique
   title             String
   objective         CampaignObjective
-  countries         String @default("[]") // list as JSON text (was String[])
-  cities            String @default("[]") // list as JSON text (was String[])
+  countries         String            @default("[]") // list as JSON text (was String[])
+  cities            String            @default("[]") // list as JSON text (was String[])
   startsAt          DateTime
   endsAt            DateTime
   package           CampaignPackage
@@ -519,7 +524,7 @@ model Campaign {
   budget            Int
   contentCase       ContentCase
   // Extra links (a shared folder, for instance); the files are in CampaignFile.
-  assetUrls         String @default("[]") // list as JSON text (was String[])
+  assetUrls         String            @default("[]") // list as JSON text (was String[])
   // Who creates the content when the advertiser brings nothing.
   noAssetsChoice    NoAssetsChoice?
   // The brief: what the post must say and make people do.
@@ -536,9 +541,9 @@ model Campaign {
   minDurationSec    Int?
   maxDurationSec    Int?
   tone              String?
-  mandatoryElements String @default("[]") // list as JSON text (was String[])
-  forbiddenElements String @default("[]") // list as JSON text (was String[])
-  examples          String @default("[]") // list as JSON text (was String[])
+  mandatoryElements String            @default("[]") // list as JSON text (was String[])
+  forbiddenElements String            @default("[]") // list as JSON text (was String[])
+  examples          String            @default("[]") // list as JSON text (was String[])
   status            CampaignStatus    @default(PENDING_PAYMENT)
   statusReason      String?
   // Set once the budget is held in escrow; tasks are only shown after that.
@@ -637,8 +642,10 @@ enum ProofKind {
 
 // Evidence a creator sends for a post: a screenshot (stored on disk) or a link.
 model PostProof {
-  id            String         @id @default(uuid())
-  assignmentId  String
+  id            String          @id @default(uuid())
+  // A campaign task's post, or (module COMPTES_MARQUE) a brand account's post.
+  assignmentId  String?
+  brandPostId   String?
   kind          ProofKind
   url           String?
   fileKey       String?
@@ -653,10 +660,12 @@ model PostProof {
   declaredViews Int?
   deviceId      String?
   ip            String?
-  uploadedAt    DateTime       @default(now())
-  assignment    TaskAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  uploadedAt    DateTime        @default(now())
+  assignment    TaskAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  brandPost     BrandPost?      @relation(fields: [brandPostId], references: [id], onDelete: Cascade)
 
   @@index([assignmentId, uploadedAt])
+  @@index([brandPostId, uploadedAt])
   @@index([sha256])
   @@index([deviceId])
 }
@@ -669,16 +678,20 @@ enum ViewSource {
 
 // One reading of a post's views at a point in time: the views history.
 model ViewSnapshot {
-  id           String         @id @default(uuid())
-  assignmentId String
+  id           String          @id @default(uuid())
+  // As PostProof: a campaign task's post or a brand account's post.
+  assignmentId String?
+  brandPostId  String?
   views        Int
   source       ViewSource
   proofId      String?
   recordedById String?
-  takenAt      DateTime       @default(now())
-  assignment   TaskAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  takenAt      DateTime        @default(now())
+  assignment   TaskAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  brandPost    BrandPost?      @relation(fields: [brandPostId], references: [id], onDelete: Cascade)
 
   @@index([assignmentId, takenAt])
+  @@index([brandPostId, takenAt])
 }
 
 enum PostReviewAction {
@@ -771,31 +784,41 @@ enum TransactionStatus {
 // Wallet ledger: credits are positive, debits negative. The balance is the sum
 // of completed entries already available, minus pending withdrawals.
 model Transaction {
-  id            String            @id @default(uuid())
-  userId        String
-  type          TransactionType
-  amount        Int
-  currency      String            @default("XOF")
-  status        TransactionStatus @default(COMPLETED)
+  id             String            @id @default(uuid())
+  userId         String
+  type           TransactionType
+  amount         Int
+  currency       String            @default("XOF")
+  status         TransactionStatus @default(COMPLETED)
   // Earnings are held until this date (security hold, see specification).
-  availableAt   DateTime          @default(now())
+  availableAt    DateTime          @default(now())
   // Earnings of a post under dispute cannot be withdrawn.
-  frozen        Boolean           @default(false)
-  campaignId    String?
-  assignmentId  String?
+  frozen         Boolean           @default(false)
+  campaignId     String?
+  assignmentId   String?
   // Live sale offer the escrow, earning or service fee belongs to.
-  liveId        String?
-  liveSessionId String?
-  paymentId     String?           @unique
-  note          String?
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
-  user          User              @relation(fields: [userId], references: [id], onDelete: Restrict)
-  payment       Payment?          @relation(fields: [paymentId], references: [id])
+  liveId         String?
+  liveSessionId  String?
+  // Comptes Marque: the order whose escrow it moves, the account or post it pays.
+  brandOrderId   String?
+  brandAccountId String?
+  brandPostId    String?
+  // One payment per reason, never twice: "brand:creation:<accountId>",
+  // "brand:warmup:<accountId>:<day>", "brand:post:<postId>", "brand:views:<postId>".
+  payKey         String?           @unique
+  paymentId      String?           @unique
+  note           String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  user           User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  payment        Payment?          @relation(fields: [paymentId], references: [id])
 
   @@index([userId, createdAt])
   @@index([campaignId])
   @@index([liveId])
+  @@index([brandOrderId])
+  @@index([brandAccountId])
+  @@index([brandPostId])
 }
 
 enum PaymentKind {
@@ -831,6 +854,8 @@ model Payment {
   operator          String?
   // Campaign funded by this payment, if any.
   campaignId        String?
+  // Brand account order funded by this payment, if any.
+  brandOrderId      String?
   checkoutUrl       String?
   status            PaymentStatus
   failureReason     String?
@@ -1182,11 +1207,11 @@ model LiveSale {
   // How many creators may accept (CREATORS).
   slots         Int            @default(1)
   // Countries of the creators who may accept.
-  countries     String @default("[]") // list as JSON text (was String[])
+  countries     String         @default("[]") // list as JSON text (was String[])
   // Simulated comments instead of TikTok, to try the module.
   demo          Boolean        @default(false)
   // Products of the offer; empty means every active product of the seller.
-  productIds    String @default("[]") // list as JSON text (was String[])
+  productIds    String         @default("[]") // list as JSON text (was String[])
   // Escrow in FCFA (CREATORS): each slot earns at most budget / slots.
   budget        Int            @default(0)
   fundedAt      DateTime?
@@ -1417,4 +1442,476 @@ model OpsAlert {
   firstAt   DateTime
   lastAt    DateTime
   toldAt    DateTime?
+}
+
+// --- Comptes Marque (module COMPTES_MARQUE) ----------------------------------
+// A brand orders accounts in its image; Viewzo creators open them (or get
+// access to the brand's own), warm them up, publish the brand's videos by
+// hand and answer comments. Lifecycles and allowed moves: src/brand-states.ts.
+// Proofs, view readings, money and notifications reuse PostProof,
+// ViewSnapshot, Transaction and Notification. Amounts are FCFA.
+
+// What the brand buys (plan, part 4).
+enum BrandFormula {
+  PARTNER // A · the creator opens the account, "Partenaire de …" in the bio
+  BRAND_OWNED // B · the brand owns it (TikTok Business Center, Meta Business)
+  WHATSAPP_RELAY // C · a WhatsApp channel of the brand per city
+}
+
+enum BrandPlan {
+  TRIAL // Essai: per post and per 1 000 verified views
+  SME_PACK // Pack PME: a simple package with a sales goal
+  GROWTH // Croissance: monthly package
+  MULTI_COUNTRY // Multi-pays: on quote
+  FULL_SERVICE // Service complet: Croissance + Studio
+}
+
+enum BrandOrderStatus {
+  DRAFT
+  PENDING_PAYMENT
+  PENDING_REVIEW // paid into escrow, the team checks sector, content, mention
+  ACTIVE
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+// How the brand pays the creators' work (Content Rewards' choices).
+enum BrandPayMode {
+  PER_POST
+  PER_VIEWS
+  MONTHLY
+  SHARED_POOL
+}
+
+// A brand's order of accounts: network, where, how many, niche, formula,
+// and the money held in escrow for it.
+model BrandAccountOrder {
+  id                 String           @id @default(uuid())
+  advertiserId       String
+  // Name shown in the bios ("Partenaire de …") and to the creators.
+  brandName          String
+  network            SocialNetwork
+  formula            BrandFormula     @default(PARTNER)
+  plan               BrandPlan        @default(TRIAL)
+  payMode            BrandPayMode     @default(PER_POST)
+  // ISO country and cities of the accounts.
+  country            String
+  cities             String           @default("[]") // list as JSON text
+  // Accounts asked for.
+  quantity           Int
+  niche              String?
+  // 1 to 5 keywords for the warm-up.
+  keywords           String           @default("[]") // list as JSON text
+  language           String           @default("fr")
+  // Creator targeting: { cities, languages, themes, genders, ageRanges }.
+  targeting          String? // JSON text
+  // The brand's WhatsApp number (E.164), for wa.me links with VZ codes.
+  whatsapp           String?
+  // Escrow, as for campaigns and lives.
+  budget             Int              @default(0)
+  fundedAt           DateTime?
+  spent              Int              @default(0)
+  refunded           Int              @default(0)
+  // Version of the three-party contract the brand accepted, and when.
+  contractVersion    String?
+  contractAcceptedAt DateTime?
+  contractIp         String?
+  // Pack PME: sales the brand aims at.
+  salesGoal          Int?
+  // How the creators answer comments: { tone, avoid: [], replies: [] }.
+  brandVoice         String? // JSON text
+  // The 20 h window chosen by the brand, and posts per account per day.
+  eveningWindow      Boolean          @default(false)
+  postsPerDay        Int?
+  status             BrandOrderStatus @default(DRAFT)
+  // Why the team refused, stopped or asked to fix it; the brand sees it.
+  statusReason       String?
+  startsAt           DateTime?
+  endsAt             DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  advertiser         User             @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  accounts           BrandAccount[]
+  contents           BrandContent[]
+  invoices           Invoice[]
+
+  @@index([advertiserId, createdAt])
+  @@index([status, createdAt])
+}
+
+// Lifecycle of a brand account (plan, part 6).
+enum BrandAccountStatus {
+  REQUESTED // Demandé
+  ASSIGNED // Attribué
+  CREATING // En création
+  PROFILE_REVIEW // Profil à vérifier
+  WARMUP // Échauffement
+  ACTIVE // Actif
+  PAUSED // En pause
+  FRAGILE // Fragile
+  REPLACED // Remplacé
+  CLOSED // Clôturé
+  RETURNED // Rendu à la marque
+}
+
+enum BrandAccountMode {
+  CREATE
+  INVITE
+}
+
+// One account in the brand's image, on one network, in one city.
+model BrandAccount {
+  id               String                 @id @default(uuid())
+  orderId          String
+  network          SocialNetwork
+  formula          BrandFormula           @default(PARTNER)
+  // CREATE: the creator opens it; INVITE: the brand owns it and invites them.
+  mode             BrandAccountMode       @default(CREATE)
+  country          String
+  city             String?
+  // The creator holding it now (the open BrandAccountOperator). Null: the
+  // place is free, offered as a mission. Taken with a compare-and-set.
+  creatorId        String?
+  // Handle once created, without @; for a WhatsApp relay, the channel name.
+  handle           String?
+  handleKey        String?
+  // Name, bio, photo, link the brand designed (or accepted from the AI).
+  displayName      String?
+  bio              String?
+  photoKey         String?
+  link             String?
+  // Address Viewzo gives to sign in with, so Viewzo can take the account back.
+  loginEmail       String                 @unique
+  // Code VZ in the bio, as for "Mes comptes".
+  verificationCode String                 @unique
+  // The verified SocialAccount the account became, when there is one.
+  socialAccountId  String?
+  status           BrandAccountStatus     @default(REQUESTED)
+  statusReason     String?
+  // Last health score 0-100 (AccountHealth keeps the history).
+  health           Int?
+  // Paused automatically (weak views) or by the team, and why.
+  pausedAt         DateTime?
+  pauseReason      String?
+  // When the account was replaced, the one that took over.
+  replacedById     String?
+  warmupStartedAt  DateTime?
+  activatedAt      DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  order            BrandAccountOrder      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  operators        BrandAccountOperator[]
+  warmups          WarmupSession[]
+  posts            BrandPost[]
+  profileChanges   ProfileChange[]
+  healthReadings   AccountHealth[]
+  guarantees       Guarantee[]
+
+  @@unique([network, handleKey])
+  @@index([orderId, status])
+  @@index([status, updatedAt])
+  @@index([country, city])
+  @@index([creatorId, status])
+}
+
+// Why a creator stopped holding an account.
+enum OperatorEndReason {
+  LATE // 72 h late, reassigned
+  LEFT // the creator gave it up
+  FRAGILE // replaced after weak views
+  BLOCKED // blocked by the network
+  STAFF // the team decided
+  CONTRACT_END // the order ended
+}
+
+// Which creator holds an account, since when, and why they stopped.
+model BrandAccountOperator {
+  id           String             @id @default(uuid())
+  accountId    String
+  creatorId    String
+  // Pay shown and frozen when the creator accepted the mission, FCFA.
+  creationPay  Int                @default(0)
+  warmupDayPay Int                @default(0)
+  postPay      Int                @default(0)
+  startedAt    DateTime           @default(now())
+  endedAt      DateTime?
+  endReason    OperatorEndReason?
+  endNote      String?
+  account      BrandAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  creator      User               @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, endedAt])
+  @@index([creatorId, endedAt])
+}
+
+enum WarmupStatus {
+  STARTED // timer running
+  SUBMITTED // proof sent, waiting for the team
+  VALIDATED
+  REJECTED
+}
+
+// One warm-up session (2 a day for 7 days by default), with its proof.
+model WarmupSession {
+  id         String       @id @default(uuid())
+  accountId  String
+  creatorId  String
+  // Day 1 to 7 of the warm-up.
+  day        Int
+  startedAt  DateTime     @default(now())
+  endedAt    DateTime?
+  minutes    Int?
+  // Short screen video and capture of the "For you" feed (days 3 and 7).
+  videoKey   String?
+  feedKey    String?
+  status     WarmupStatus @default(STARTED)
+  reviewerId String?
+  reason     String?
+  decidedAt  DateTime?
+  account    BrandAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, day])
+  @@index([status, startedAt])
+}
+
+enum BrandContentStatus {
+  DRAFT // Brouillon
+  TO_VALIDATE // À valider by the brand
+  APPROVED // nothing leaves without it
+  REJECTED
+  ARCHIVED
+}
+
+// A video (or carousel) of the brand, with its caption and sound.
+model BrandContent {
+  id           String             @id @default(uuid())
+  orderId      String
+  title        String
+  // CampaignFile keys (upload in parts, up to 100 MB).
+  fileKeys     String             @default("[]") // list as JSON text
+  caption      String?
+  sound        String?
+  // Generated by AI: the creator must switch on the network's AI label.
+  aiGenerated  Boolean            @default(false)
+  status       BrandContentStatus @default(DRAFT)
+  statusReason String?
+  approvedAt   DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  order        BrandAccountOrder  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variants     ContentVariant[]
+
+  @@index([orderId, status])
+}
+
+// A version of a content for some accounts: hook, language, subtitles.
+model ContentVariant {
+  id        String             @id @default(uuid())
+  contentId String
+  label     String
+  language  String?
+  hook      String?
+  subtitles String?
+  caption   String?
+  fileKeys  String             @default("[]") // list as JSON text
+  createdAt DateTime           @default(now())
+  status    BrandContentStatus @default(DRAFT)
+  content   BrandContent       @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  posts     BrandPost[]
+
+  @@index([contentId])
+}
+
+// Lifecycle of a post (plan, part 6).
+enum BrandPostStatus {
+  DRAFT // Brouillon
+  TO_VALIDATE // À valider
+  QUEUED // En file
+  RELEASED // Libérée: the window opened, the creator may publish
+  LATE // En retard: the window passed
+  PUBLISHED // Publiée: link and capture sent
+  VERIFIED // Vérifiée: checks passed, views read for 30 days
+  FROZEN // Figée: the 30 days are over, the amount is fixed
+  PAID // Payée
+  REASSIGNED // Réattribuée after 72 h late (a new post takes over)
+  REJECTED // Rejetée
+  CANCELLED // Annulée
+}
+
+// One planned post: which account, which variant, which window.
+model BrandPost {
+  id               String          @id @default(uuid())
+  accountId        String
+  contentId        String?
+  variantId        String?
+  // Never the same content twice in one city on one local day:
+  // "<contentId>:<city>:<YYYY-MM-DD>". Set to null when the post is
+  // cancelled or reassigned, so the place frees up.
+  dedupeKey        String?         @unique
+  city             String?
+  localDay         String?
+  // The creator who must publish it (the account's operator at release).
+  creatorId        String?
+  status           BrandPostStatus @default(DRAFT)
+  statusReason     String?
+  // Window in UTC, computed from the local hour of the account.
+  windowStart      DateTime?
+  windowEnd        DateTime?
+  releasedAt       DateTime?
+  publishedAt      DateTime?
+  lateAt           DateTime?
+  lateMinutes      Int?
+  // Reminders already sent: end of window, then WhatsApp at 24 h.
+  remindedAt       DateTime?
+  remindedWaAt     DateTime?
+  url              String?
+  // Branded content and AI label switched on, as seen on the capture.
+  brandedFlag      Boolean         @default(false)
+  aiLabelFlag      Boolean         @default(false)
+  // Automatic check before the team: GREEN, ORANGE or RED, and its reasons (JSON list).
+  checkResult      String?
+  checkReasons     String?
+  // The creator answers comments until then (48 h after publishing).
+  repliesUntil     DateTime?
+  replies          Int             @default(0)
+  // Views are read until then (30 days after publishing), then frozen.
+  countsUntil      DateTime?
+  estimatedEarning Int?
+  estimatedAt      DateTime?
+  views            Int             @default(0)
+  // Creator's pay and what it cost the escrow, once paid.
+  earned           Int             @default(0)
+  cost             Int             @default(0)
+  // The post that took over after a reassignment.
+  replacedById     String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  account          BrandAccount    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  variant          ContentVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  proofs           PostProof[]
+  snapshots        ViewSnapshot[]
+
+  @@index([accountId, windowStart])
+  @@index([status, windowEnd])
+  @@index([creatorId, status])
+}
+
+enum ProfileField {
+  USERNAME
+  NICKNAME
+  BIO
+  PHOTO
+  LINK
+}
+
+enum ProfileChangeStatus {
+  REQUESTED
+  DONE
+  REFUSED
+  CANCELLED
+}
+
+// A change of name, bio, photo or link (2 per account per 30 days).
+model ProfileChange {
+  id          String              @id @default(uuid())
+  accountId   String
+  field       ProfileField
+  value       String
+  status      ProfileChangeStatus @default(REQUESTED)
+  reason      String?
+  requestedAt DateTime            @default(now())
+  doneAt      DateTime?
+  account     BrandAccount        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, requestedAt])
+}
+
+// A health reading of an account, the brand sees the last one.
+model AccountHealth {
+  id          String       @id @default(uuid())
+  accountId   String
+  // Over the last 14 days.
+  medianViews Int          @default(0)
+  latePosts   Int          @default(0)
+  alerts      Int          @default(0)
+  // Posts in a row under the pause and guarantee thresholds.
+  lowStreak   Int          @default(0)
+  blocked     Boolean      @default(false)
+  score       Int
+  computedAt  DateTime     @default(now())
+  account     BrandAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, computedAt])
+}
+
+enum GuaranteeReason {
+  LOW_VIEWS // 3 posts in a row under 100 views
+  BLOCKED // the network blocked the account
+  OPERATOR_LEFT // the creator left
+}
+
+enum GuaranteeFault {
+  CREATOR // the creator (late, rules broken)
+  ACCOUNT // the account itself weakened or was blocked
+  NONE // nobody's: the content
+}
+
+enum GuaranteeStatus {
+  REQUESTED
+  ACCEPTED // the account is replaced, credits given back if not the brand's fault
+  REFUSED
+}
+
+// A brand's guarantee request and the team's decision, with its reason.
+model Guarantee {
+  id             String          @id @default(uuid())
+  accountId      String
+  reason         GuaranteeReason
+  // Who asked: the brand, or null when the system opened it.
+  requestedBy    String?
+  status         GuaranteeStatus @default(REQUESTED)
+  // Whose fault: replaced and credits back unless the brand's content.
+  fault          GuaranteeFault?
+  decisionReason String?
+  deciderId      String?
+  decidedAt      DateTime?
+  refunded       Int             @default(0)
+  replacementId  String?
+  createdAt      DateTime        @default(now())
+  account        BrandAccount    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
+  @@index([status, createdAt])
+}
+
+// Rules and pay of the module per country, set by the team. Countries
+// without a row use the defaults in src/brand-settings.ts.
+model BrandAccountSettings {
+  country   String   @id
+  // Only the values that differ from the defaults, as JSON text.
+  values    String   @default("{}")
+  updatedAt DateTime @updatedAt
+}
+
+// Numbered invoices, one per payment of a brand (later of any advertiser):
+// "VZ-2027-000123", never reused within a year.
+model Invoice {
+  id            String             @id @default(uuid())
+  number        String             @unique
+  year          Int
+  seq           Int
+  advertiserId  String
+  brandOrderId  String?
+  paymentId     String?            @unique
+  transactionId String?            @unique
+  amount        Int
+  currency      String             @default("XOF")
+  createdAt     DateTime           @default(now())
+  brandOrder    BrandAccountOrder? @relation(fields: [brandOrderId], references: [id], onDelete: SetNull)
+
+  @@unique([year, seq])
+  @@index([advertiserId, createdAt])
 }

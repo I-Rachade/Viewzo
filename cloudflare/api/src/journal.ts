@@ -2,6 +2,7 @@ import type { Db } from "./db";
 import { count, fcfa } from "./french";
 import type { AuditLog, Prisma, SocialNetwork } from "./generated/prisma/client";
 import { isModuleKey, PLATFORM_MODULES } from "./modules";
+import { MACHINES, type Machine } from "./brand-states";
 
 // The audit trail in words: what was done, on what, by whom. The rows keep
 // their codes; only what people read is written here.
@@ -23,7 +24,7 @@ export const NETWORK_NAMES: Record<SocialNetwork, string> = {
   TELEGRAM: "Telegram",
 };
 
-const ACTIONS: Record<string, [JournalGroup, string, Tone]> = {
+const OWN_ACTIONS: Record<string, [JournalGroup, string, Tone]> = {
   WITHDRAWAL_FIRST_APPROVAL: ["MONEY", "Retrait préparé, à confirmer", "wait"],
   WITHDRAWAL_APPROVE: ["MONEY", "Retrait envoyé", "good"],
   WITHDRAWAL_REJECT: ["MONEY", "Retrait refusé", "bad"],
@@ -88,10 +89,38 @@ const ACTIONS: Record<string, [JournalGroup, string, Tone]> = {
   STAFF_ADD: ["SETTINGS", "Membre ajouté à l’équipe", "neutral"],
   STAFF_UPDATE: ["SETTINGS", "Rôle modifié", "neutral"],
   STAFF_REMOVE: ["SETTINGS", "Membre retiré de l’équipe", "neutral"],
+  "brand.settings": ["SETTINGS", "Réglages des comptes marque modifiés", "neutral"],
 };
 
+// Built on first use: brand-states.ts and this file import each other through audit.ts.
+let allActions: Record<string, [JournalGroup, string, Tone]> | null = null;
+const actions = () => (allActions ??= { ...OWN_ACTIONS, ...brandActions() });
+
+/** Every move of the Comptes Marque lifecycles, e.g. "brandpost.late" → « Publication marque : En retard ». */
+function brandActions() {
+  const where: Record<Machine, [JournalGroup, string]> = {
+    BrandAccountOrder: ["CAMPAIGNS", "Commande de comptes"],
+    BrandAccount: ["PEOPLE", "Compte marque"],
+    WarmupSession: ["PEOPLE", "Échauffement"],
+    ProfileChange: ["PEOPLE", "Changement de profil"],
+    BrandContent: ["POSTS", "Contenu de marque"],
+    BrandPost: ["POSTS", "Publication marque"],
+    Guarantee: ["MONEY", "Garantie"],
+  };
+  const good = ["ACTIVE", "APPROVED", "VALIDATED", "VERIFIED", "PAID", "DONE", "ACCEPTED", "COMPLETED", "PUBLISHED"];
+  const bad = ["REJECTED", "REFUSED", "CANCELLED", "CLOSED", "REPLACED", "FRAGILE", "LATE"];
+  const out: Record<string, [JournalGroup, string, Tone]> = {};
+  for (const m of Object.keys(MACHINES) as Machine[]) {
+    for (const [state, text] of Object.entries(MACHINES[m].labels as Record<string, string>)) {
+      const tone: Tone = good.includes(state) ? "good" : bad.includes(state) ? "bad" : "wait";
+      out[`${m.toLowerCase()}.${state.toLowerCase()}`] = [where[m][0], `${where[m][1]} : ${text}`, tone];
+    }
+  }
+  return out;
+}
+
 export const actionsOf = (group: JournalGroup) =>
-  Object.entries(ACTIONS)
+  Object.entries(actions())
     .filter(([, [g]]) => g === group)
     .map(([action]) => action);
 
@@ -205,7 +234,7 @@ export async function describe(db: Db, rows: AuditLog[]) {
   const [about, actors] = await Promise.all([subjects(db, rows), peopleNames(db, rows.map((r) => r.actorId))]);
   return rows.map((r) => {
     const after = obj(r.after);
-    let [group, title, tone] = ACTIONS[r.action] ?? (["SETTINGS", r.action, "neutral"] as const);
+    let [group, title, tone] = actions()[r.action] ?? (["SETTINGS", r.action, "neutral"] as const);
     if (r.action === "ACCOUNT_REVIEW") [title, tone] = ACCOUNT_RESULT[String(after.status)] ?? [title, tone];
     if (r.action === "PAYIN_PROVIDER_RESULT" && after.status !== "SUCCEEDED") [title, tone] = ["Paiement échoué", "bad"];
     const subject = [
