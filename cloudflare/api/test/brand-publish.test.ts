@@ -367,7 +367,10 @@ describe("Retards (étape 69)", () => {
     await call("POST", `/me/brand-orders/${order.id}/schedule`, brand.token, { fromDay: tomorrow(), days: 1, perDay: 2 });
     const posts = await db().brandPost.findMany({ where: { account: { orderId: order.id } } });
     const past = new Date(Date.now() - 100 * H);
-    for (const p of posts) await db().brandPost.update({ where: { id: p.id }, data: { windowStart: past, windowEnd: new Date(past.getTime() + 3 * H) } });
+    for (const [i, p] of posts.entries()) {
+      const start = new Date(past.getTime() + i * 3 * H);
+      await db().brandPost.update({ where: { id: p.id }, data: { windowStart: start, windowEnd: new Date(start.getTime() + 3 * H) } });
+    }
     await call("POST", `/me/brand-orders/${order.id}/contents/${gone}/archive`, brand.token, {});
     // Archivé : ses publications quittent la file et ne reviennent jamais.
     const r = await brandQueueJobs(env);
