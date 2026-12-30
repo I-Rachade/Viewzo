@@ -69,14 +69,18 @@ export function isEarningClosed(publishedAt: Date, now = new Date()) {
  * fixed pay, and a lower later reading cannot take money back.
  */
 export function countedViews(
-  readings: { views: number; takenAt: Date }[],
+  readings: { views: number; takenAt: Date; source?: string }[],
   publishedAt: Date,
   until: Date = earningWindowEnd(publishedAt),
 ) {
   const end = until.getTime();
+  // Once the team has counted, its number wins over any reading taken before it.
+  let staffAt = -Infinity;
+  for (const r of readings) if (r.source === "STAFF" && r.takenAt.getTime() > staffAt) staffAt = r.takenAt.getTime();
   let best = 0;
   for (const r of readings) {
     const t = r.takenAt.getTime();
+    if (t < staffAt) continue;
     if (t >= publishedAt.getTime() && t <= end && r.views > best) best = Math.floor(r.views);
   }
   return best;
@@ -124,8 +128,8 @@ export function brandPostCharge(plan: BrandPlan, views: number, rates = DEFAULT_
  * Step 74: estimates are refreshed every hour. Views are read every 10
  * minutes; a post whose estimate is an hour old (or never made) is due.
  */
-export function estimateDue(estimatedAt: Date | null, publishedAt: Date, now = new Date()) {
-  if (isEarningClosed(publishedAt, now) && estimatedAt && estimatedAt >= earningWindowEnd(publishedAt)) return false;
+export function estimateDue(estimatedAt: Date | null, publishedAt: Date, now = new Date(), windowEnd = earningWindowEnd(publishedAt)) {
+  if (now >= windowEnd && estimatedAt && estimatedAt >= windowEnd) return false;
   return !estimatedAt || now.getTime() - estimatedAt.getTime() >= HOUR;
 }
 

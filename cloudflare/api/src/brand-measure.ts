@@ -61,7 +61,9 @@ async function creatorCredit(
   db: Db,
   t: { creatorId: string; amount: number; payKey: string; postId: string; accountId: string; orderId: string; note: string },
   now: Date,
-) {
+  /** Pays only while the post is in this state (same batch as the move that put it there). */
+  onlyIf?: { postStatus: string },
+): Promise<{ statement: D1PreparedStatement; amount: number } | null> {
   const user = await db.user.findUnique({ where: { id: t.creatorId }, include: { profiles: { select: { level: true } } } });
   if (!user) return null;
   const level = Math.max(1, ...user.profiles.map((p) => p.level));
@@ -72,10 +74,15 @@ async function creatorCredit(
   }
   if (amount <= 0) return null;
   const at = dbDate(now);
-  return env.DB.prepare(
+  const guard = onlyIf ? ` AND EXISTS (SELECT 1 FROM "BrandPost" WHERE "id" = ? AND "status" = ?)` : "";
+  const statement = env.DB.prepare(
     `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","brandPostId","brandAccountId","brandOrderId","payKey","note","createdAt","updatedAt")
-     SELECT ?,?,'EARNING',?,'XOF','COMPLETED',?,0,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)`,
-  ).bind(randomUUID(), t.creatorId, amount, dbDate(availableAt(level, now)), t.postId, t.accountId, t.orderId, t.payKey, t.note, at, at, t.payKey);
+     SELECT ?,?,'EARNING',?,'XOF','COMPLETED',?,0,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)${guard}`,
+  ).bind(
+    randomUUID(), t.creatorId, amount, dbDate(availableAt(level, now)), t.postId, t.accountId, t.orderId, t.payKey, t.note, at, at, t.payKey,
+    ...(onlyIf ? [t.postId, onlyIf.postStatus] : []),
+  );
+  return { statement, amount };
 }
 
 /**
@@ -118,8 +125,8 @@ async function imageOf(env: Env, key: string, mime: string | null) {
   const object = await env.FILES.get(key);
   if (!object) return null;
   const bytes = new Uint8Array(await object.arrayBuffer());
-  // Claude takes images up to 5 MB.
-  if (bytes.length > 5 * 1024 * 1024) return null;
+  // Claude takes images up to 5 MB once in base64 (4 characters for 3 bytes).
+  if (Math.ceil(bytes.length / 3) * 4 > 5 * 1024 * 1024) return null;
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return { base64: btoa(bin), mediaType: type };
@@ -161,7 +168,7 @@ export async function checkBrandPost(env: Env, postId: string, deps: CheckDeps =
 
   const hashes = post.proofs.map((p) => p.sha256).filter((h): h is string => !!h);
   const duplicates = hashes.length
-    ? await db.postProof.count({ where: { sha256: { in: hashes }, NOT: { brandPostId: post.id } } })
+    ? await db.postProof.count({ where: { sha256: { in: hashes }, OR: [{ brandPostId: null }, { brandPostId: { not: post.id } }] } })
     : 0;
   // Other creators who sent proofs from the same phone or connection (campaigns or brand posts).
   const devices = post.proofs.map((p) => p.deviceId).filter((d): d is string => !!d);
@@ -169,7 +176,7 @@ export async function checkBrandPost(env: Env, postId: string, deps: CheckDeps =
   const others =
     devices.length || ips.length
       ? await db.postProof.findMany({
-          where: { OR: [...(devices.length ? [{ deviceId: { in: devices } }] : []), ...(ips.length ? [{ ip: { in: ips } }] : [])], NOT: { brandPostId: post.id } },
+          where: { OR: [...(devices.length ? [{ deviceId: { in: devices } }] : []), ...(ips.length ? [{ ip: { in: ips } }] : [])], AND: [{ OR: [{ brandPostId: null }, { brandPostId: { not: post.id } }] }] },
           select: { brandPost: { select: { creatorId: true } }, assignment: { select: { creatorId: true } } },
           take: 200,
         })
@@ -256,18 +263,17 @@ export async function verifyPost(
   if (post.status !== "PUBLISHED") return { ok: false as const, error: "Seule une publication envoyée peut être vérifiée" };
   const order = post.account.order;
   const statements: D1PreparedStatement[] = [];
-  if (input.views !== undefined) {
-    statements.push(
-      env.DB.prepare(`INSERT INTO "ViewSnapshot" ("id","brandPostId","views","source","recordedById","takenAt") VALUES (?,?,?,'STAFF',?,?)`).bind(
-        randomUUID(),
-        post.id,
-        input.views,
-        input.actor && "userId" in input.actor ? input.actor.userId : null,
-        dbDate(now),
-      ),
-    );
-  }
+  // The team's count, kept only if this request decided the post.
+  const snapshot = (status: string) =>
+    input.views === undefined
+      ? []
+      : [
+          env.DB.prepare(
+            `INSERT INTO "ViewSnapshot" ("id","brandPostId","views","source","recordedById","takenAt") SELECT ?,?,?,'STAFF',?,? WHERE EXISTS (SELECT 1 FROM "BrandPost" WHERE "id" = ? AND "status" = ?)`,
+          ).bind(randomUUID(), post.id, input.views, input.actor && "userId" in input.actor ? input.actor.userId : null, dbDate(now), post.id, status),
+        ];
   if (!input.approve) {
+    statements.push(...snapshot("REJECTED"));
     statements.unshift(...moveStatements(env, { machine: "BrandPost", id: post.id, from: "PUBLISHED", to: "REJECTED", actor: input.actor, reason: input.reason, set: { statusReason: input.reason } }, now));
     const done = await env.DB.batch(statements);
     if (done[0].meta.changes !== 1) return { ok: false as const, error: "Publication déjà décidée" };
@@ -286,20 +292,26 @@ export async function verifyPost(
         db,
         { creatorId: post.creatorId, amount: base, payKey: `brand:post:${post.id}`, postId: post.id, accountId: post.accountId, orderId: order.id, note: `Publication @${post.account.handle ?? ""}${late ? " (en retard)" : ""}` },
         now,
+        { postStatus: "VERIFIED" },
       )
     : null;
-  // The move alone first: money follows only if this request won it.
-  const moved = await env.DB.batch(
-    moveStatements(env, { machine: "BrandPost", id: post.id, from: "PUBLISHED", to: "VERIFIED", actor: input.actor, reason: input.reason, set: { earned: base } }, now),
-  );
-  if (moved[0].meta.changes !== 1) return { ok: false as const, error: "Publication déjà décidée" };
-  if (credit) statements.push(credit);
-  statements.push(...chargeStatements(env, order.id, post.id, rates.brand.post, `"cost" = 0`));
-  if (statements.length) await env.DB.batch(statements);
+  const paid = credit?.amount ?? 0;
+  // One batch: the move, then the money guarded on the new state, so either
+  // all of it happens or none (a retry finds the post still PUBLISHED).
+  const done = await env.DB.batch([
+    ...moveStatements(env, { machine: "BrandPost", id: post.id, from: "PUBLISHED", to: "VERIFIED", actor: input.actor, reason: input.reason, set: { earned: paid } }, now),
+    ...(credit ? [credit.statement] : []),
+    ...chargeStatements(env, order.id, post.id, rates.brand.post, `"status" = 'VERIFIED' AND "cost" = 0`),
+    ...snapshot("VERIFIED"),
+  ]);
+  if (done[0].meta.changes !== 1) return { ok: false as const, error: "Publication déjà décidée" };
   if (post.creatorId) {
-    await notify(env, post.creatorId, { type: "POST_VALIDATED", title: "Publication validée", body: `${base} FCFA crédités, le bonus vues suit pendant 30 jours.`, link: "/comptes-marque/gains" });
+    const body = paid
+      ? `${paid} FCFA crédités, le bonus vues suit pendant ${settings.earningDays} jours.`
+      : "Plafond des gains du niveau 1 atteint : passe au niveau 2 pour être payé.";
+    await notify(env, post.creatorId, { type: "POST_VALIDATED", title: "Publication validée", body, link: "/comptes-marque/gains" });
   }
-  return { ok: true as const, status: "VERIFIED", base };
+  return { ok: true as const, status: "VERIFIED", base: paid };
 }
 
 // ---- Step 74 · hourly estimates; step 72 · freeze and pay at day 30 ------------
@@ -308,8 +320,13 @@ export async function verifyPost(
 export async function refreshEarnings(env: Env, now = new Date()) {
   const db = prismaFor(env);
   const posts = await db.brandPost.findMany({
-    where: { status: { in: ["PUBLISHED", "VERIFIED"] }, publishedAt: { not: null } },
-    include: { snapshots: { select: { views: true, takenAt: true } }, account: { include: { order: true } } },
+    // A PUBLISHED post past its window waits for the team and needs no new
+    // estimate: left out, so it never crowds out posts due to be paid.
+    where: {
+      publishedAt: { not: null },
+      OR: [{ status: "VERIFIED" }, { status: "PUBLISHED", OR: [{ countsUntil: null }, { countsUntil: { gt: now } }] }],
+    },
+    include: { snapshots: { select: { views: true, takenAt: true, source: true } }, account: { include: { order: true } } },
     orderBy: { estimatedAt: { sort: "asc", nulls: "first" } },
     take: 300,
   });
@@ -329,7 +346,7 @@ export async function refreshEarnings(env: Env, now = new Date()) {
       if (await freezeAndPay(env, db, p, views, pay.viewBonus, brandPostCharge(planKind(p.account.order.plan), views, rates.brand) - rates.brand.post, now)) frozen++;
       continue;
     }
-    if (!estimateDue(p.estimatedAt, p.publishedAt!, now)) continue;
+    if (!estimateDue(p.estimatedAt, p.publishedAt!, now, end)) continue;
     await db.brandPost.updateMany({
       where: { id: p.id, status: p.status },
       data: { views, estimatedEarning: pay.total, estimatedAt: now, countsUntil: p.countsUntil ?? end },
@@ -355,53 +372,62 @@ async function freezeAndPay(
           db,
           { creatorId: p.creatorId, amount: viewBonus, payKey: `brand:views:${p.id}`, postId: p.id, accountId: p.accountId, orderId: p.account.order.id, note: `Bonus vues @${p.account.handle ?? ""} · ${views.toLocaleString("fr-FR")} vues` },
           now,
+          { postStatus: "FROZEN" },
         )
       : null;
-  const [frozenUpdate, ...journal] = moveStatements(
-    env,
-    { machine: "BrandPost", id: p.id, from: "VERIFIED", to: "FROZEN", actor: null, set: { views, estimatedEarning: null, estimatedAt: now } },
-    now,
-  );
-  const results = await env.DB.batch([frozenUpdate, ...journal]);
-  if (results[0].meta.changes !== 1) return false;
-  const statements: D1PreparedStatement[] = [
-    env.DB.prepare(`UPDATE "BrandPost" SET "earned" = "earned" + ? WHERE "id" = ?`).bind(credit ? viewBonus : 0, p.id),
+  // One batch: VERIFIED → FROZEN, the money (only while FROZEN), FROZEN → PAID.
+  // A second run finds the post PAID and does nothing.
+  const results = await env.DB.batch([
+    ...moveStatements(env, { machine: "BrandPost", id: p.id, from: "VERIFIED", to: "FROZEN", actor: null, set: { views, estimatedEarning: null, estimatedAt: now } }, now),
+    ...(credit ? [credit.statement] : []),
+    env.DB.prepare(`UPDATE "BrandPost" SET "earned" = "earned" + ? WHERE "id" = ? AND "status" = 'FROZEN'`).bind(credit?.amount ?? 0, p.id),
     ...chargeStatements(env, p.account.order.id, p.id, viewsCharge, `"status" = 'FROZEN'`),
     ...moveStatements(env, { machine: "BrandPost", id: p.id, from: "FROZEN", to: "PAID", actor: null }, now),
-  ];
-  if (credit) statements.unshift(credit);
-  await env.DB.batch(statements);
-  return true;
+  ]);
+  return results[0].meta.changes === 1;
 }
 
-/** Monthly regularity bonus, paid on the first days of the next month for creators whose brand posts were all on time. */
+/**
+ * Monthly regularity bonus: a share of the post pay of the month, for
+ * creators whose brand posts of the month were all published on time and
+ * accepted. Paid once the team has decided every one of them (so from the
+ * 1st of the next month, later if a post still waits).
+ */
 export async function payRegularity(env: Env, now = new Date()) {
-  if (now.getUTCDate() > 3) return 0;
   const db = prismaFor(env);
   const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const month = from.toISOString().slice(0, 7);
+  // Every post due in the month, published or not (a missed one counts against).
   const posts = await db.brandPost.findMany({
-    where: { publishedAt: { gte: from, lt: to }, creatorId: { not: null }, status: { in: ["VERIFIED", "FROZEN", "PAID", "REJECTED"] } },
-    select: { id: true, creatorId: true, lateMinutes: true, status: true, earned: true, accountId: true, account: { select: { country: true, orderId: true } } },
+    where: { creatorId: { not: null }, OR: [{ publishedAt: { gte: from, lt: to } }, { publishedAt: null, windowStart: { gte: from, lt: to } }] },
+    select: { id: true, creatorId: true, lateMinutes: true, status: true, publishedAt: true, accountId: true, account: { select: { country: true, orderId: true } } },
   });
   const byCreator = new Map<string, typeof posts>();
   for (const p of posts) byCreator.set(p.creatorId!, [...(byCreator.get(p.creatorId!) ?? []), p]);
   let paid = 0;
   for (const [creatorId, list] of byCreator) {
+    if (list.some((p) => p.status === "PUBLISHED")) continue; // the team has not decided yet
+    const onTime = list.every((p) => p.publishedAt && ["VERIFIED", "FROZEN", "PAID"].includes(p.status) && (p.lateMinutes ?? 0) === 0);
+    if (!onTime) continue;
+    const key = `brand:regularity:${creatorId}:${month}`;
+    if (await db.transaction.findFirst({ where: { payKey: key }, select: { id: true } })) continue;
     const s = await brandSettingsFor(db, list[0].account.country);
-    const ok = list.every((p) => p.status !== "REJECTED" && (p.lateMinutes ?? 0) === 0);
-    if (!ok) continue;
-    const bonus = Math.floor((list.reduce((t, p) => t + p.earned, 0) * s.regularityBonusPct) / 100);
+    // The post pay really credited (not the view bonus).
+    const base = await db.transaction.aggregate({
+      where: { userId: creatorId, type: "EARNING", brandPostId: { in: list.map((p) => p.id) }, payKey: { startsWith: "brand:post:" } },
+      _sum: { amount: true },
+    });
+    const bonus = Math.floor(((base._sum.amount ?? 0) * s.regularityBonusPct) / 100);
     if (bonus <= 0) continue;
     const credit = await creatorCredit(
       env,
       db,
-      { creatorId, amount: bonus, payKey: `brand:regularity:${creatorId}:${month}`, postId: list[0].id, accountId: list[0].accountId, orderId: list[0].account.orderId, note: `Bonus régularité ${month}` },
+      { creatorId, amount: bonus, payKey: key, postId: list[0].id, accountId: list[0].accountId, orderId: list[0].account.orderId, note: `Bonus régularité ${month}` },
       now,
     );
     if (credit) {
-      const r = await credit.run();
+      const r = await credit.statement.run();
       if (r.meta.changes) paid++;
     }
   }
@@ -550,20 +576,21 @@ export async function decideGuarantee(
   const decided = { decisionReason: input.reason, deciderId: input.actor.userId, decidedAt: now };
 
   if (!input.accept) {
-    await env.DB.batch([
+    const [refused] = await env.DB.batch([
       ...moveStatements(env, { machine: "Guarantee", id: g.id, from: "REQUESTED", to: "REFUSED", actor: input.actor, reason: input.reason, set: decided }, now),
       ...(account.status === "PAUSED" || account.status === "FRAGILE"
         ? moveStatements(env, { machine: "BrandAccount", id: account.id, from: account.status, to: "ACTIVE", actor: input.actor, reason: input.reason, set: { pausedAt: null, pauseReason: null, countFrom: now } }, now)
         : []),
     ]);
+    if (refused.meta.changes !== 1) return { ok: false as const, error: "Garantie déjà décidée ou introuvable" };
     await notify(env, order.advertiserId, { type: "BRAND_UPDATE", title: `Garantie refusée pour @${account.handle ?? ""}`, body: input.reason, link: `/comptes-marque/${order.id}` });
     return { ok: true as const, status: "REFUSED", refunded: 0 };
   }
 
   const postIds: string[] = JSON.parse(g.postIds ?? "[]");
   const posts = postIds.length ? await db.brandPost.findMany({ where: { id: { in: postIds }, accountId: account.id }, select: { cost: true } }) : [];
-  // Never more than what the order really spent.
-  const refund = Math.min(posts.reduce((t, p) => t + p.cost, 0), Math.max(0, order.spent));
+  // Never more than what the order spent and was not given back yet.
+  const refund = Math.min(posts.reduce((t, p) => t + p.cost, 0), Math.max(0, order.spent - order.refunded));
   const replacementId = randomUUID();
   const fresh = await helpers.newAccount({ orderId: order.id, network: account.network, country: account.country, city: account.city });
   const at = dbDate(now);
@@ -583,10 +610,12 @@ export async function decideGuarantee(
          SELECT ?,?,'REFUND',?,'XOF','COMPLETED',?,0,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)
            AND EXISTS (SELECT 1 FROM "Guarantee" WHERE "id" = ? AND "replacementId" = ?)`,
       ).bind(randomUUID(), order.advertiserId, refund, at, order.id, account.id, payKey, `Garantie @${account.handle ?? ""}`, at, at, payKey, g.id, replacementId),
-      env.DB.prepare(`UPDATE "BrandAccountOrder" SET "spent" = "spent" - ?, "updatedAt" = ? WHERE "id" = ? AND changes() = 1`).bind(refund, at, order.id),
+      // Given back, not returned to the escrow: what is left stays budget − spent − refunded.
+      env.DB.prepare(`UPDATE "BrandAccountOrder" SET "refunded" = "refunded" + ?, "updatedAt" = ? WHERE "id" = ? AND changes() = 1`).bind(refund, at, order.id),
     );
   }
-  await env.DB.batch(statements);
+  const [accepted] = await env.DB.batch(statements);
+  if (accepted.meta.changes !== 1) return { ok: false as const, error: "Garantie déjà décidée ou introuvable" };
   await notify(env, order.advertiserId, {
     type: "BRAND_UPDATE",
     title: `Garantie accordée pour @${account.handle ?? ""}`,
@@ -600,7 +629,6 @@ export async function decideGuarantee(
 
 export async function computeHealth(env: Env, now = new Date()) {
   const db = prismaFor(env);
-  const since = new Date(now.getTime() - 14 * DAY);
   const accounts = await db.brandAccount.findMany({
     where: { status: { in: ["ACTIVE", "PAUSED", "FRAGILE"] } },
     include: { healthReadings: { orderBy: { computedAt: "desc" }, take: 1 } },
@@ -609,13 +637,22 @@ export async function computeHealth(env: Env, now = new Date()) {
   for (const a of accounts) {
     const last = a.healthReadings[0];
     if (last && now.getTime() - last.computedAt.getTime() < 20 * HOUR) continue;
+    await scoreAccount(env, db, a, !!last?.blocked, now);
+    computed++;
+  }
+  return computed;
+}
+
+/** Scores one account now and keeps the reading; `blocked` carries the team's mark forward. */
+async function scoreAccount(env: Env, db: Db, a: { id: string; country: string }, blocked: boolean, now: Date) {
+  const since = new Date(now.getTime() - 14 * DAY);
+  {
     const posts = await db.brandPost.findMany({
       where: { accountId: a.id, publishedAt: { gte: since } },
       select: { judgedViews: true, lateMinutes: true, checkResult: true, checkReasons: true, status: true },
     });
     const judged = posts.filter((p) => p.judgedViews !== null).map((p) => p.judgedViews!);
     const alerts = posts.filter((p) => p.checkResult === "RED" || riskOf(p.checkReasons) >= RISK_ALERT).length;
-    const blocked = !!last?.blocked;
     const late = posts.filter((p) => (p.lateMinutes ?? 0) > 0).length;
     const h = healthScore({
       medianViews: median(judged),
@@ -634,9 +671,7 @@ export async function computeHealth(env: Env, now = new Date()) {
       ).bind(randomUUID(), a.id, median(judged), late, alerts, lowStreak, blocked ? 1 : 0, h.score, dbDate(now)),
       env.DB.prepare(`UPDATE "BrandAccount" SET "health" = ? WHERE "id" = ?`).bind(h.score, a.id),
     ]);
-    computed++;
   }
-  return computed;
 }
 
 function riskOf(reasons: string | null) {
@@ -650,10 +685,11 @@ function riskOf(reasons: string | null) {
 /** The team records that the network blocked the account (or lifts it): counts in the next health score. */
 export async function markBlocked(env: Env, accountId: string, blocked: boolean, now = new Date()) {
   const db = prismaFor(env);
-  const last = await db.accountHealth.findFirst({ where: { accountId }, orderBy: { computedAt: "desc" } });
-  await db.accountHealth.create({
-    data: { accountId, blocked, score: last?.score ?? 100, medianViews: last?.medianViews ?? 0, latePosts: last?.latePosts ?? 0, alerts: last?.alerts ?? 0, lowStreak: last?.lowStreak ?? 0, computedAt: new Date(now.getTime() - 21 * HOUR) },
-  });
+  const account = await db.brandAccount.findUnique({ where: { id: accountId }, select: { id: true, country: true } });
+  if (!account) return false;
+  // Scored again at once: the newest reading carries the mark, and the daily score keeps it.
+  await scoreAccount(env, db, account, blocked, now);
+  return true;
 }
 
 // ---- All the module's jobs, every 10 minutes, nothing while it is off -----------

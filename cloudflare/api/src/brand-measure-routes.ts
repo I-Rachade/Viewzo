@@ -13,7 +13,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import { requireModule } from "./modules";
 import { notify } from "./notifications";
-import type { StaffVars } from "./staff";
+import { assertCountry, assertNotSelf, type StaffActor, type StaffVars } from "./staff";
 import { body, isBoolean, isInt, isString, max, maxLength, min, minLength, uuidParam } from "./validate";
 import { earningsBySource, type EarningSource } from "./wallet-sources";
 
@@ -66,8 +66,28 @@ staffBrandMeasure.get("/watch", requireBrandPermission("read"), async (c) => {
   });
 });
 
+/**
+ * Keeps a member to their countries, and out of decisions on their own post
+ * or their own order. Returns the row's id.
+ */
+async function guardRow(c: { env: Env; var: { staff: StaffActor } }, kind: "post" | "account" | "guarantee", rawId: string) {
+  const id = uuidParam(rawId);
+  const db = prismaFor(c.env);
+  const account = { select: { country: true, order: { select: { advertiserId: true } } } } as const;
+  const row =
+    kind === "post"
+      ? await db.brandPost.findUnique({ where: { id }, select: { creatorId: true, account } }).then((r) => r && { country: r.account.country, owners: [r.creatorId, r.account.order.advertiserId] })
+      : kind === "account"
+        ? await db.brandAccount.findUnique({ where: { id }, select: { country: true, creatorId: true, order: { select: { advertiserId: true } } } }).then((r) => r && { country: r.country, owners: [r.creatorId, r.order.advertiserId] })
+        : await db.guarantee.findUnique({ where: { id }, select: { account: { select: { country: true, creatorId: true, order: { select: { advertiserId: true } } } } } }).then((r) => r && { country: r.account.country, owners: [r.account.creatorId, r.account.order.advertiserId] });
+  if (!row) fail(404, "Not Found");
+  assertCountry(c.var.staff, row.country);
+  for (const owner of row.owners) if (owner) assertNotSelf(c.var.staff, owner);
+  return id;
+}
+
 staffBrandMeasure.post("/posts/:id/check", requireBrandPermission("verifyPost"), async (c) => {
-  const result = await checkBrandPost(c.env, uuidParam(c.req.param("id")));
+  const result = await checkBrandPost(c.env, await guardRow(c, "post", c.req.param("id")));
   if (!result) fail(404, "Publication introuvable ou pas encore envoyée");
   return c.json(result);
 });
@@ -78,14 +98,14 @@ staffBrandMeasure.post("/posts/:id/verify", requireBrandPermission("verifyPost")
     views: { optional: true, rules: [isInt, min(0), max(1_000_000_000)] },
     reason: reasonRule,
   });
-  const r = await verifyPost(c.env, { postId: uuidParam(c.req.param("id")), actor: c.var.staff, approve: dto.approve, views: dto.views, reason: dto.reason });
+  const r = await verifyPost(c.env, { postId: await guardRow(c, "post", c.req.param("id")), actor: c.var.staff, approve: dto.approve, views: dto.views, reason: dto.reason });
   if (!r.ok) fail(409, r.error);
   return c.json(r);
 });
 
 staffBrandMeasure.post("/accounts/:id/resume", requireBrandPermission("pause"), async (c) => {
   const dto = await body<{ reason: string }>(c, { reason: reasonRule });
-  if (!(await resumeAccount(c.env, uuidParam(c.req.param("id")), c.var.staff, dto.reason))) {
+  if (!(await resumeAccount(c.env, await guardRow(c, "account", c.req.param("id")), c.var.staff, dto.reason))) {
     fail(409, "Ce compte n’est pas en pause, ou une garantie attend une décision");
   }
   return c.json({ resumed: true });
@@ -93,8 +113,7 @@ staffBrandMeasure.post("/accounts/:id/resume", requireBrandPermission("pause"), 
 
 staffBrandMeasure.post("/accounts/:id/network-block", requireBrandPermission("pause"), async (c) => {
   const dto = await body<{ blocked: boolean }>(c, { blocked: { rules: [isBoolean] } });
-  const id = uuidParam(c.req.param("id"));
-  if (!(await prismaFor(c.env).brandAccount.findUnique({ where: { id }, select: { id: true } }))) fail(404, "Not Found");
+  const id = await guardRow(c, "account", c.req.param("id"));
   await markBlocked(c.env, id, dto.blocked);
   return c.json({ blocked: dto.blocked });
 });
@@ -104,7 +123,7 @@ staffBrandMeasure.post("/guarantees/:id/decide", requireBrandPermission("decideG
   const db = prismaFor(c.env);
   const r = await decideGuarantee(
     c.env,
-    { guaranteeId: uuidParam(c.req.param("id")), accept: dto.accept, reason: dto.reason, actor: c.var.staff },
+    { guaranteeId: await guardRow(c, "guarantee", c.req.param("id")), accept: dto.accept, reason: dto.reason, actor: c.var.staff },
     {
       newAccount: async (a) => {
         const order = await db.brandAccountOrder.findUniqueOrThrow({ where: { id: a.orderId }, select: { brandName: true } });

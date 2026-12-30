@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { brandVerificationCode, loginEmailFor } from "../src/brand-accounts";
-import { checkBrandPost, computeHealth, decideGuarantee, judgePosts, refreshEarnings, resumeAccount, runBrandJobs, verifyPost } from "../src/brand-measure";
+import { checkBrandPost, computeHealth, decideGuarantee, judgePosts, markBlocked, payRegularity, refreshEarnings, resumeAccount, runBrandJobs, verifyPost } from "../src/brand-measure";
 import { sendMondayReports } from "../src/brand-measure-routes";
 import { prismaFor } from "../src/db";
 import { makeUser, tokenFor } from "./helpers";
@@ -221,7 +221,8 @@ describe("phase 8 · pause, garantie de bout en bout, santé (77, 78)", () => {
 
     const refund = await db().transaction.findMany({ where: { userId: brand.user.id, type: "REFUND" } });
     expect(refund.map((t) => t.amount)).toEqual([2_400]);
-    expect((await db().brandAccountOrder.findUniqueOrThrow({ where: { id: order.id } })).spent).toBe(0);
+    // Given back, not returned to the escrow.
+    expect(await db().brandAccountOrder.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ spent: 2_400, refunded: 2_400 });
     const old = await db().brandAccount.findUniqueOrThrow({ where: { id: account.id } });
     expect(old.status).toBe("REPLACED");
     expect(await db().brandAccount.findUniqueOrThrow({ where: { id: old.replacedById! } })).toMatchObject({ status: "REQUESTED", orderId: order.id });
@@ -325,4 +326,66 @@ describe("point de contrôle 8 · 200 publications en base, paie au franc près"
     }
     expect(await db().brandPost.count({ where: { status: "PAID" } })).toBeGreaterThanOrEqual(200);
   }, 120_000);
+});
+
+describe("phase 8 · double contrôle : droits, comptage, régularité, blocage", () => {
+  it("un responsable d'un autre pays ne décide rien ici, ni personne sur sa propre publication", async () => {
+    await setModule(true);
+    const { creator, account } = await setup();
+    const p = await publishedPost(account.id, creator.user.id, new Date(Date.now() - DAY));
+    const manager = await staff("COUNTRY_MANAGER");
+    await db().user.update({ where: { id: manager.user.id }, data: { staffCountries: JSON.stringify(["SN"]) } });
+    expect((await call("POST", `/staff/brand-accounts/posts/${p.id}/verify`, manager.token, { approve: true, reason: "Tout est bon" })).status).toBe(403);
+    expect((await call("POST", `/staff/brand-accounts/accounts/${account.id}/network-block`, manager.token, { blocked: true })).status).toBe(403);
+    // The creator, made staff, can't verify their own post.
+    await db().user.update({ where: { id: creator.user.id }, data: { role: "STAFF", staffRole: "SUPER_ADMIN" } });
+    expect((await call("POST", `/staff/brand-accounts/posts/${p.id}/verify`, await tokenFor(creator.email), { approve: true, reason: "Tout est bon" })).status).toBe(403);
+    expect((await db().brandPost.findUniqueOrThrow({ where: { id: p.id } })).status).toBe("PUBLISHED");
+  });
+
+  it("le nombre de vues de l'équipe remplace une lecture plus haute faite avant", async () => {
+    await setModule(true);
+    const { creator, account } = await setup("GROWTH");
+    const admin = await staff();
+    const at = new Date(Date.now() - 31 * DAY);
+    const p = await publishedPost(account.id, creator.user.id, at, { views: [50_000] });
+    await verifyPost(env, { postId: p.id, actor: admin.actor, approve: true, views: 5_000, reason: "Compté sur le réseau" });
+    // The team counted at publication + 2 h, after the creator's reading.
+    await db().viewSnapshot.updateMany({ where: { brandPostId: p.id, source: "STAFF" }, data: { takenAt: new Date(at.getTime() + 2 * HOUR) } });
+    await refreshEarnings(env);
+    const paid = await db().brandPost.findUniqueOrThrow({ where: { id: p.id } });
+    expect(paid).toMatchObject({ status: "PAID", views: 5_000 });
+    expect(paid.earned).toBe(400 + 750);
+  });
+
+  it("bonus régularité : attend que l'équipe ait tout décidé, payé une fois sur la paie des publications", async () => {
+    await setModule(true);
+    const { creator, account } = await setup("GROWTH");
+    const admin = await staff();
+    const now = new Date();
+    const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 10, 12));
+    const a = await publishedPost(account.id, creator.user.id, lastMonth);
+    const b = await publishedPost(account.id, creator.user.id, new Date(lastMonth.getTime() + DAY));
+    await verifyPost(env, { postId: a.id, actor: admin.actor, approve: true, reason: "ok ok" });
+    const bonuses = () => db().transaction.findMany({ where: { userId: creator.user.id, payKey: { startsWith: "brand:regularity:" } } });
+    await payRegularity(env, now);
+    expect(await bonuses()).toHaveLength(0); // b still waits for the team
+    await verifyPost(env, { postId: b.id, actor: admin.actor, approve: true, reason: "ok ok" });
+    await payRegularity(env, now);
+    await payRegularity(env, now);
+    expect((await bonuses()).map((t) => t.amount)).toEqual([80]); // 10 % of 2 × 400, once
+  });
+
+  it("un blocage du réseau compte tout de suite dans la santé", async () => {
+    await setModule(true);
+    const { creator, account } = await setup();
+    for (const d of [4, 3, 2]) await publishedPost(account.id, creator.user.id, new Date(Date.now() - d * DAY), { views: [3_000] });
+    await judgePosts(env);
+    await computeHealth(env);
+    expect(await markBlocked(env, account.id, true)).toBe(true);
+    const a = await db().brandAccount.findUniqueOrThrow({ where: { id: account.id } });
+    expect(a.health).toBe(80);
+    const last = await db().accountHealth.findFirstOrThrow({ where: { accountId: account.id }, orderBy: { computedAt: "desc" } });
+    expect(last.blocked).toBe(true);
+  });
 });
