@@ -1,5 +1,5 @@
 import { auditStatement, type AuditEntry } from "./audit";
-import { dbDate } from "./db";
+import { sqlValue } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import type {
@@ -164,7 +164,7 @@ export type StateOf<M extends Machine> = keyof (typeof MACHINES)[M]["moves"] & s
 
 /** States nothing leaves any more. */
 export function isFinal<M extends Machine>(machine: M, state: StateOf<M>) {
-  return (MACHINES[machine].moves as Moves<string>)[state].length === 0;
+  return ((MACHINES[machine].moves as Moves<string>)[state]?.length ?? 0) === 0;
 }
 
 export function canMove<M extends Machine>(machine: M, from: StateOf<M>, to: StateOf<M>) {
@@ -182,13 +182,6 @@ export function assertMove<M extends Machine>(machine: M, from: StateOf<M>, to: 
       code: "BAD_TRANSITION",
     });
   }
-}
-
-/** Value as D1 stores it: dates as ISO text, booleans as 0/1. */
-function d1Value(v: unknown) {
-  if (v instanceof Date) return dbDate(v);
-  if (typeof v === "boolean") return v ? 1 : 0;
-  return v ?? null;
 }
 
 const COLUMN = /^[A-Za-z][A-Za-z0-9]*$/;
@@ -218,6 +211,7 @@ export function moveStatements<M extends Machine>(env: Pick<Env, "DB">, m: Move<
   assertMove(m.machine, m.from, m.to);
   const isStaff = !!m.actor && "role" in m.actor;
   if (isStaff && !m.reason?.trim()) fail(400, "Écris la raison de ta décision", { code: "REASON_REQUIRED" });
+  if (m.set && "status" in m.set) throw new Error("set.status: give the state in `to`");
   const set: Record<string, unknown> = { ...m.set, status: m.to, updatedAt: now };
   // Only tables with these columns.
   if (m.machine === "WarmupSession" || m.machine === "ProfileChange" || m.machine === "Guarantee") delete set.updatedAt;
@@ -225,7 +219,7 @@ export function moveStatements<M extends Machine>(env: Pick<Env, "DB">, m: Move<
   for (const c of cols) if (!COLUMN.test(c)) throw new Error(`bad column ${c}`);
   const update = env.DB.prepare(
     `UPDATE "${m.machine}" SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE "id" = ? AND "status" = ?`,
-  ).bind(...cols.map((c) => d1Value(set[c])), m.id, m.from);
+  ).bind(...cols.map((c) => sqlValue(set[c]) ?? null), m.id, m.from);
   const journal = auditStatement(
     env,
     {
@@ -234,7 +228,7 @@ export function moveStatements<M extends Machine>(env: Pick<Env, "DB">, m: Move<
       entity: m.machine,
       entityId: m.id,
       before: { status: m.from },
-      after: { status: m.to, ...(m.set ?? {}) },
+      after: { ...(m.set ?? {}), status: m.to },
       reason: m.reason?.trim() || null,
     },
     { onlyIfChanged: true },

@@ -13,7 +13,7 @@ interface Spec {
   max: number;
   // Lists of whole numbers (hours, days) instead of one number.
   list?: true;
-  unit?: "FCFA" | "%" | "h" | "min" | "j" | "";
+  unit?: "FCFA" | "%" | "h" | "min" | "s" | "j" | "";
 }
 
 export const BRAND_SETTING_SPECS = {
@@ -26,6 +26,7 @@ export const BRAND_SETTING_SPECS = {
   warmupDays: { label: "Jours d’échauffement", group: "WARMUP", min: 1, max: 30, unit: "j" },
   warmupSessionsPerDay: { label: "Sessions par jour", group: "WARMUP", min: 1, max: 6, unit: "" },
   warmupSessionMinutes: { label: "Durée d’une session", group: "WARMUP", min: 5, max: 60, unit: "min" },
+  warmupVideoMaxSeconds: { label: "Vidéo d’écran de preuve, au plus", group: "WARMUP", min: 5, max: 300, unit: "s" },
   warmupProofDays: { label: "Jours avec capture du fil", group: "WARMUP", min: 1, max: 30, list: true, unit: "j" },
 
   creationPay: { label: "Création et profil, par compte validé", group: "CREATOR_PAY", min: 0, max: 100_000, unit: "FCFA" },
@@ -48,11 +49,15 @@ export const BRAND_SETTING_SPECS = {
   growthPosts: { label: "Croissance : publications comprises", group: "BRAND_PRICES", min: 1, max: 100_000, unit: "" },
   growthViewsPerPost: { label: "Croissance : vues comprises par publication", group: "BRAND_PRICES", min: 0, max: 100_000_000, unit: "" },
   growthPer1000ViewsBeyond: { label: "Croissance : prix pour 1 000 vues au-delà", group: "BRAND_PRICES", min: 0, max: 1_000_000, unit: "FCFA" },
+  smeMonthly: { label: "Pack PME : prix par mois", group: "BRAND_PRICES", min: 0, max: 100_000_000, unit: "FCFA" },
+  smeMaxAccounts: { label: "Pack PME : comptes au plus", group: "BRAND_PRICES", min: 1, max: 1000, unit: "" },
+  maxMonths: { label: "Durée d’une commande, au plus", group: "BRAND_PRICES", min: 1, max: 36, unit: "" },
   growthMaxAccounts: { label: "Croissance : comptes au plus", group: "BRAND_PRICES", min: 1, max: 1000, unit: "" },
 
   minLevel: { label: "Niveau du créateur, au moins", group: "ELIGIBILITY", min: 1, max: 3, unit: "" },
   minValidationPct: { label: "Publications validées sur Viewzo, au moins", group: "ELIGIBILITY", min: 0, max: 100, unit: "%" },
   maxAccountsPerNetwork: { label: "Comptes marque par créateur et par réseau, au plus", group: "ELIGIBILITY", min: 1, max: 20, unit: "" },
+  minJudgedPosts: { label: "Publications jugées, au moins (en plus du %)", group: "ELIGIBILITY", min: 0, max: 1000, unit: "" },
   minWhatsAppContacts: { label: "Contacts WhatsApp pour les missions Statut, au moins", group: "ELIGIBILITY", min: 0, max: 100_000, unit: "" },
 
   whatsappReminderHours: { label: "Rappel WhatsApp après la fenêtre", group: "LATE", min: 1, max: 168, unit: "h" },
@@ -63,6 +68,7 @@ export const BRAND_SETTING_SPECS = {
   pauseReviewHours: { label: "Contrôle de l’équipe après une pause, sous", group: "HEALTH", min: 1, max: 168, unit: "h" },
   guaranteeAfterLowPosts: { label: "Garantie après … publications de suite", group: "HEALTH", min: 1, max: 20, unit: "" },
   guaranteeBelowViews: { label: "… sous ce nombre de vues", group: "HEALTH", min: 0, max: 1_000_000, unit: "" },
+  healthTargetViews: { label: "Vues attendues d’un compte sain (score de santé)", group: "HEALTH", min: 1, max: 10_000_000, unit: "" },
   earningDays: { label: "Une publication rapporte des vues pendant", group: "HEALTH", min: 1, max: 365, unit: "j" },
 
   profileChangesPer30Days: { label: "Changements de profil par 30 jours", group: "PROFILE", min: 0, max: 10, unit: "" },
@@ -82,6 +88,7 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   warmupDays: 7,
   warmupSessionsPerDay: 2,
   warmupSessionMinutes: 15,
+  warmupVideoMaxSeconds: 30,
   warmupProofDays: [3, 7],
   creationPay: 1500,
   warmupDayPay: 300,
@@ -106,9 +113,13 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   growthViewsPerPost: 3000,
   growthPer1000ViewsBeyond: 400,
   growthMaxAccounts: 10,
+  smeMonthly: 75_000,
+  smeMaxAccounts: 2,
+  maxMonths: 12,
   minLevel: 2,
   minValidationPct: 90,
   maxAccountsPerNetwork: 3,
+  minJudgedPosts: 5,
   minWhatsAppContacts: 250,
   whatsappReminderHours: 24,
   reassignHours: 72,
@@ -117,6 +128,7 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   pauseReviewHours: 24,
   guaranteeAfterLowPosts: 3,
   guaranteeBelowViews: 100,
+  healthTargetViews: 1500,
   earningDays: 30,
   profileChangesPer30Days: 2,
   profileChangeFrom: 8,

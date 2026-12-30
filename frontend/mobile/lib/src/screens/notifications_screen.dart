@@ -22,6 +22,7 @@ import 'todo_rows.dart';
   'LIVE_UPDATED' => (LucideIcons.radio, PillTone.violet),
   'LIVE_REMINDER' => (LucideIcons.radio, PillTone.pending),
   'MARKET_DELIVERY' => (LucideIcons.truck, PillTone.violet),
+  'BRAND_UPDATE' => (LucideIcons.users, PillTone.violet),
   'TEAM_MESSAGE' => (LucideIcons.messageCircle, PillTone.violet),
   'SHOP_QUESTION' => (LucideIcons.store, PillTone.pending),
   _ => (LucideIcons.bell, PillTone.violet),

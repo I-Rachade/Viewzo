@@ -1405,7 +1405,9 @@ export type CreatorTaskType =
   | "POST_PROVIDED_VISUAL"
   | "POST_PROVIDED_VIDEO"
   | "CREATE_ORIGINAL_VIDEO"
-  | "LIVE_SELLING";
+  | "LIVE_SELLING"
+  // Holds a brand's account (module COMPTES_MARQUE).
+  | "BRAND_ACCOUNT";
 
 export type CreatorSpecialty =
   | "FACECAM"
@@ -1951,7 +1953,7 @@ export const staffPostsApi = {
 
 // ---- Modules switched on by the team ----------------------------------------
 
-export type ModuleKey = "LIVE_SALES" | "MARKETPLACE" | "ZEDEKA" | "VIDEO_STUDIO";
+export type ModuleKey = "LIVE_SALES" | "MARKETPLACE" | "ZEDEKA" | "VIDEO_STUDIO" | "COMPTES_MARQUE";
 
 /** What each module holds today. */
 export interface ModuleActivity {
@@ -1966,6 +1968,7 @@ export interface ModuleActivity {
   ZEDEKA: { deliveries: number };
   // Editing runs on each device: nothing held on Viewzo's side.
   VIDEO_STUDIO: Record<string, never>;
+  COMPTES_MARQUE: { orders: number; accounts: number; posts: number; held: number };
 }
 
 /**
@@ -2000,6 +2003,52 @@ export const modulesApi = {
     call<{ key: ModuleKey; enabled: boolean; cancelled?: number }>(
       `/staff/modules/${key}`,
       patch({ enabled }),
+    ),
+};
+
+// ---- Comptes Marque: rules and pay per country (back-office) ----------------
+
+export type BrandSettingGroup =
+  | "WINDOWS"
+  | "WARMUP"
+  | "CREATOR_PAY"
+  | "BRAND_PRICES"
+  | "ELIGIBILITY"
+  | "LATE"
+  | "HEALTH"
+  | "PROFILE";
+
+export interface BrandSettingSpec {
+  label: string;
+  group: BrandSettingGroup;
+  min: number;
+  max: number;
+  list?: true;
+  unit?: string;
+}
+
+export type BrandSettingValues = Record<string, number | number[]>;
+
+export interface BrandCountrySettings {
+  country: string;
+  enabled: boolean;
+  timeZone: string;
+  overrides: BrandSettingValues;
+  values: BrandSettingValues;
+  updatedAt: string | null;
+}
+
+export const brandSettingsApi = {
+  all: () =>
+    call<{
+      specs: Record<string, BrandSettingSpec>;
+      defaults: BrandSettingValues;
+      countries: BrandCountrySettings[];
+    }>("/staff/brand-accounts/settings"),
+  save: (country: string, values: BrandSettingValues, reason?: string) =>
+    call<{ country: string; overrides: BrandSettingValues; values: BrandSettingValues }>(
+      `/staff/brand-accounts/settings/${country}`,
+      { method: "PUT", body: JSON.stringify({ values, reason }) },
     ),
 };
 

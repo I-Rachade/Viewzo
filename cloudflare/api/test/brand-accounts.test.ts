@@ -36,7 +36,7 @@ async function setModule(enabled: boolean) {
 async function orderWithAccount(accountStatus = "REQUESTED") {
   const { user } = await makeUser();
   const order = await db().brandAccountOrder.create({
-    data: { advertiserId: user.id, brandName: "Kiosque", network: "TIKTOK", country: "TG", quantity: 1 },
+    data: { advertiserId: user.id, code: `CM-${crypto.randomUUID().slice(0, 8)}`, brandName: "Kiosque", network: "TIKTOK", country: "TG", quantity: 1 },
   });
   const account = await db().brandAccount.create({
     data: {
@@ -211,9 +211,28 @@ describe("Comptes Marque · états (étape 33)", () => {
     expect(await move(env, { machine: "BrandAccount", id: account.id, from: "ACTIVE", to: "PAUSED", actor: null })).toBe(true);
   });
 
+  it("stores lists given with a move as JSON", async () => {
+    const { account } = await orderWithAccount("ACTIVE");
+    const g = await db().guarantee.create({ data: { accountId: account.id, reason: "LOW_VIEWS" } });
+    const admin = await staff("COUNTRY_MANAGER");
+    const ok = await move(env, {
+      machine: "Guarantee",
+      id: g.id,
+      from: "REQUESTED",
+      to: "ACCEPTED",
+      actor: admin.actor,
+      reason: "3 publications sous 100 vues, faute du compte",
+      set: { postIds: ["a", "b"], fault: "ACCOUNT", decidedAt: new Date() },
+    });
+    expect(ok).toBe(true);
+    const row = await db().guarantee.findUnique({ where: { id: g.id } });
+    expect(JSON.parse(row!.postIds)).toEqual(["a", "b"]);
+    expect(row?.decidedAt).toBeInstanceOf(Date);
+  });
+
   it("moves the tables without updatedAt too", async () => {
     const { account } = await orderWithAccount("WARMUP");
-    const s = await db().warmupSession.create({ data: { accountId: account.id, creatorId: account.id, day: 1 } });
+    const s = await db().warmupSession.create({ data: { accountId: account.id, creatorId: account.id, day: 1, localDate: "2027-01-04" } });
     expect(await move(env, { machine: "WarmupSession", id: s.id, from: "STARTED", to: "SUBMITTED", actor: null })).toBe(true);
     expect((await db().warmupSession.findUnique({ where: { id: s.id } }))?.status).toBe("SUBMITTED");
   });
@@ -235,6 +254,7 @@ describe("Comptes Marque · réglages par pays (étape 35)", () => {
   });
 
   it("lets a country manager change their country, keeps only what differs, writes the journal", async () => {
+    await db().allowedCountry.upsert({ where: { code: "TG" }, create: { code: "TG", enabled: true }, update: {} });
     const manager = await staff("COUNTRY_MANAGER", ["TG"]);
     const res = await call("PUT", "/staff/brand-accounts/settings/TG", manager.token, {
       values: { creationPay: 2000, warmupDayPay: BRAND_SETTING_DEFAULTS.warmupDayPay },
@@ -265,6 +285,27 @@ describe("Comptes Marque · e-mails de connexion (étape 36)", () => {
     expect(a).toMatch(/^kiosqueelectro\.lome\.[a-z0-9]{6}@comptes\.viewzo\.app$/);
     expect(loginEmailFor({ BRAND_MAIL_DOMAIN: "m.test" }, "", null)).toMatch(/^marque\.[a-z0-9]{6}@m\.test$/);
     expect(loginEmailFor({}, "A", "B")).not.toBe(loginEmailFor({}, "A", "B"));
+  });
+});
+
+describe("Comptes Marque · compétence (étape 34)", () => {
+  it("keeps « Tenir un compte de marque » only while the module is on", async () => {
+    const { email } = await makeUser({ level: 2 });
+    const token = await tokenFor(email);
+    await db().allowedCountry.upsert({ where: { code: "TG" }, create: { code: "TG" }, update: { enabled: true } });
+    const skills = { taskTypes: ["POST_PROVIDED_VIDEO", "BRAND_ACCOUNT"], showsFace: false, languages: ["Français"], countries: ["TG"], tasksPerWeek: 3 };
+    await setModule(false);
+    const off = await call("PUT", "/me/skills", token, skills);
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(off.body.taskTypes).toEqual(["POST_PROVIDED_VIDEO"]);
+    await setModule(true);
+    const on = await call("PUT", "/me/skills", token, skills);
+    expect(on.body.taskTypes).toContain("BRAND_ACCOUNT");
+    await setModule(false);
+  });
+
+  it("gives brand accounts their own VZ codes", async () => {
+    expect(await brandVerificationCode(db())).toMatch(/^VZ-M\d{6}$/);
   });
 });
 

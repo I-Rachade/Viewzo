@@ -78,16 +78,16 @@ export function loginEmailFor(env: Pick<Env, "BRAND_MAIL_DOMAIN">, brandName: st
   return `${local}@${env.BRAND_MAIL_DOMAIN || DEFAULT_MAIL_DOMAIN}`;
 }
 
-/** Code for the bio, same shape as "Mes comptes" (VZ-123456), unique among brand accounts. */
+/**
+ * Code for the bio, VZ-M123456: the M keeps brand accounts apart from the
+ * creators' own accounts (VZ-123456), so the two can never share a code.
+ */
 export async function brandVerificationCode(db: Db) {
   for (let i = 0; i < 8; i++) {
     const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000;
-    const code = `VZ-${String(n).padStart(6, "0")}`;
-    const [a, b] = await Promise.all([
-      db.brandAccount.findUnique({ where: { verificationCode: code }, select: { id: true } }),
-      db.socialAccount.findUnique({ where: { verificationCode: code }, select: { id: true } }),
-    ]);
-    if (!a && !b) return code;
+    const code = `VZ-M${String(n).padStart(6, "0")}`;
+    const taken = await db.brandAccount.findUnique({ where: { verificationCode: code }, select: { id: true } });
+    if (!taken) return code;
   }
   throw new Error("No free VZ code");
 }
@@ -160,6 +160,10 @@ staffBrand.put("/settings/:country", requireBrandPermission("settings"), async (
   const country = c.req.param("country").toUpperCase();
   if (!/^[A-Z]{2}$/.test(country)) fail(400, "Code pays invalide");
   assertCountry(c.var.staff, country);
+  const db = prismaFor(c.env);
+  if (!(await db.allowedCountry.findUnique({ where: { code: country }, select: { code: true } }))) {
+    fail(404, "Pays inconnu : ouvre-le d’abord dans « Pays »");
+  }
   const sent = (await c.req.json().catch(() => null)) as { values?: unknown; reason?: unknown } | null;
   const values = sent?.values;
   if (!values || typeof values !== "object" || Array.isArray(values)) fail(400, "values doit être un objet");
@@ -172,7 +176,6 @@ staffBrand.put("/settings/:country", requireBrandPermission("settings"), async (
       ([k, v]) => JSON.stringify(v) !== JSON.stringify(BRAND_SETTING_DEFAULTS[k as keyof typeof BRAND_SETTING_DEFAULTS]),
     ),
   );
-  const db = prismaFor(c.env);
   const before = await db.brandAccountSettings.findUnique({ where: { country } });
   const now = dbDate(new Date());
   await c.env.DB.batch([
