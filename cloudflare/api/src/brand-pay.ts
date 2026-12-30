@@ -11,6 +11,8 @@ export type BrandPlan = "TRIAL" | "GROWTH";
 export interface CreatorRates {
   /** Paid for a post made inside its window. */
   post: number;
+  /** Share of the post price paid when it was late. */
+  latePayPercent: number;
   /** For 1 000 verified views. */
   viewBonusPer1000: number;
   /** Most view bonus one post can earn, null for none. */
@@ -23,8 +25,8 @@ export interface CreatorRates {
 // plan includes at 400 per 1 000, more than the creator's 150, so a post that
 // does well never costs Viewzo money (phase 1, "Pourquoi un seuil à 3 000 vues").
 export const DEFAULT_CREATOR_RATES: Record<BrandPlan, CreatorRates> = {
-  TRIAL: { post: 250, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 10 },
-  GROWTH: { post: 400, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 10 },
+  TRIAL: { post: 250, latePayPercent: 50, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 10 },
+  GROWTH: { post: 400, latePayPercent: 50, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 10 },
 };
 
 export interface BrandRates {
@@ -85,12 +87,12 @@ export interface CreatorPostPay {
   total: number;
 }
 
-/** A post's pay: the post price (half when late) plus the capped view bonus. */
+/** A post's pay: the post price (half when late, by default) plus the capped view bonus. */
 export function creatorPostPay(
   input: { views: number; late: boolean },
   rates: CreatorRates,
 ): CreatorPostPay {
-  const base = input.late ? Math.floor(rates.post / 2) : rates.post;
+  const base = input.late ? Math.floor((rates.post * rates.latePayPercent) / 100) : rates.post;
   const views = Math.max(0, Math.floor(input.views));
   const bonus = Math.floor((views * rates.viewBonusPer1000) / 1000);
   const viewBonus = rates.viewBonusCap === null ? bonus : Math.min(rates.viewBonusCap, bonus);
