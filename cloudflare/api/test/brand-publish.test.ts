@@ -47,7 +47,7 @@ let n = 0;
 async function setup(cities: string[] = ["Lomé", "Lomé"]) {
   const brand = await makeUser();
   const order = await db().brandAccountOrder.create({
-    data: { advertiserId: brand.user.id, brandName: "Kiosque", network: "TIKTOK", country: "TG", quantity: cities.length, status: "ACTIVE", language: "fr" },
+    data: { advertiserId: brand.user.id, code: `CM-${crypto.randomUUID().slice(0, 8)}`, brandName: "Kiosque", network: "TIKTOK", country: "TG", quantity: cities.length, status: "ACTIVE", language: "fr" },
   });
   const accounts = [];
   for (const city of cities) {
