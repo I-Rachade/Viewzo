@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
+  brandMeasureApi,
+  EarningSourceLine,
   PaymentView,
   walletApi,
   WalletSummary,
@@ -29,6 +31,11 @@ export function CreatorWallet() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // Earnings by source: only while Comptes marque is open (404 otherwise).
+  const [sources, setSources] = useState<EarningSourceLine[] | null>(null);
+  useEffect(() => {
+    brandMeasureApi.sources().then(setSources, () => setSources(null));
+  }, []);
 
   const load = useCallback(
     () =>
@@ -130,6 +137,28 @@ export function CreatorWallet() {
               {formatFcfa(wallet.frozen)} bloqués : un litige est en cours. Tu
               reçois la décision de l’équipe ici.
             </p>
+          )}
+
+          {sources && (
+            <section className="panel">
+              <h2>Mes gains par source</h2>
+              <table className="lines">
+                <tbody>
+                  {sources.map((s) => (
+                    <tr key={s.source}>
+                      <th scope="row">
+                        {s.source === "BRAND_ACCOUNT" ? (
+                          <Link href="/comptes-marque/gains">{s.label}</Link>
+                        ) : (
+                          s.label
+                        )}
+                      </th>
+                      <td className="end money">{formatFcfa(s.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
           )}
 
           {running.map((p) => (

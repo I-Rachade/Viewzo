@@ -3186,3 +3186,148 @@ export const staffMarketApi = {
       body: JSON.stringify(body),
     }),
 };
+
+// ---- Comptes marque, phase 8: measure, pay, health, guarantee ----------------
+
+export type CheckColor = "GREEN" | "ORANGE" | "RED";
+export interface CheckLine {
+  code: string;
+  status: "OK" | "WARN" | "FAIL" | "SKIP";
+  message: string;
+}
+
+export interface BrandEarningPost {
+  id: string;
+  account: { handle: string | null; network: SocialNetwork; city: string | null };
+  status: string;
+  statusLabel: string;
+  statusReason: string | null;
+  publishedAt: string;
+  late: boolean;
+  views: number;
+  estimated: number | null;
+  estimatedAt: string | null;
+  earned: number;
+  countsUntil: string | null;
+  checkResult: CheckColor | null;
+}
+
+export interface BrandEarnings {
+  credited: number;
+  estimated: number;
+  refreshedAt: string | null;
+  posts: BrandEarningPost[];
+}
+
+export interface BrandReportLine {
+  key: string;
+  posts: number;
+  views: number;
+  messages: number;
+  cost: number;
+  costPer1000: number | null;
+}
+
+export interface BrandReportView {
+  order: { id: string; brandName: string; plan: string; budget: number; spent: number; refunded: number };
+  report: {
+    from: string;
+    to: string;
+    total: BrandReportLine;
+    byAccount: BrandReportLine[];
+    byCity: BrandReportLine[];
+    byNetwork: BrandReportLine[];
+  };
+  accounts: {
+    id: string;
+    handle: string | null;
+    network: SocialNetwork;
+    city: string | null;
+    status: string;
+    statusLabel: string;
+    pauseReason: string | null;
+    health: number | null;
+    healthHistory: { score: number; medianViews: number; latePosts: number; alerts: number; blocked: boolean; at: string }[];
+  }[];
+  guarantees: {
+    id: string;
+    handle: string | null;
+    reason: string;
+    reasonLabel: string;
+    status: string;
+    statusLabel: string;
+    decisionReason: string | null;
+    decidedAt: string | null;
+    refunded: number;
+    createdAt: string;
+  }[];
+}
+
+export interface BrandWatch {
+  posts: {
+    id: string;
+    account: { handle: string | null; network: SocialNetwork; city: string | null; country: string };
+    url: string | null;
+    publishedAt: string | null;
+    lateMinutes: number | null;
+    checkResult: CheckColor | null;
+    check: { checks?: CheckLine[]; risk?: number; reading?: { views: number | null } | null } | null;
+    views: number;
+  }[];
+  paused: {
+    id: string;
+    handle: string | null;
+    network: SocialNetwork;
+    city: string | null;
+    status: string;
+    statusLabel: string;
+    pausedAt: string | null;
+    pauseReason: string | null;
+    health: number | null;
+  }[];
+  guarantees: {
+    id: string;
+    account: { handle: string | null; network: SocialNetwork; city: string | null; orderId: string };
+    reason: string;
+    reasonLabel: string;
+    postIds: string[];
+    createdAt: string;
+  }[];
+}
+
+export interface EarningSourceLine {
+  source: "CAMPAIGN" | "LIVE" | "BRAND_ACCOUNT" | "CLIP" | "REFERRAL" | "OTHER";
+  label: string;
+  amount: number;
+}
+
+const periodQuery = (from?: string, to?: string) => {
+  const q = new URLSearchParams();
+  if (from) q.set("from", from);
+  if (to) q.set("to", to);
+  const s = q.toString();
+  return s ? `?${s}` : "";
+};
+
+export const brandMeasureApi = {
+  earnings: () => call<BrandEarnings>("/me/brand-earnings"),
+  report: (orderId: string, from?: string, to?: string) =>
+    call<BrandReportView>(`/me/brand-reports/${orderId}${periodQuery(from, to)}`),
+  reportCsv: async (orderId: string, from?: string, to?: string) => {
+    const res = await send(`/me/brand-reports/${orderId}/csv${periodQuery(from, to)}`, {});
+    if (!res.ok) await parse(res);
+    return res.blob();
+  },
+  // 404 while the module is off: the wallet then shows no breakdown.
+  sources: () => call<EarningSourceLine[]>("/me/wallet/sources"),
+  watch: () => call<BrandWatch>("/staff/brand-accounts/watch"),
+  recheck: (postId: string) => call<{ color: CheckColor }>(`/staff/brand-accounts/posts/${postId}/check`, { method: "POST" }),
+  verify: (postId: string, body: { approve: boolean; views?: number; reason: string }) =>
+    call<{ ok: boolean; status: string }>(`/staff/brand-accounts/posts/${postId}/verify`, post(body)),
+  resume: (accountId: string, reason: string) =>
+    call<{ resumed: boolean }>(`/staff/brand-accounts/accounts/${accountId}/resume`, post({ reason })),
+  networkBlock: (accountId: string, blocked: boolean) =>
+    call<{ blocked: boolean }>(`/staff/brand-accounts/accounts/${accountId}/network-block`, post({ blocked })),
+  decideGuarantee: (id: string, accept: boolean, reason: string) =>
+    call<{ ok: boolean; status: string; refunded: number }>(`/staff/brand-accounts/guarantees/${id}/decide`, post({ accept, reason })),
+};
