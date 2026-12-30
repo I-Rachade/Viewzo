@@ -43,6 +43,14 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     db.notification.findMany(mine),
     db.staffNote.findMany(mine),
   ]);
+  const [brandOrders, invoices] = await Promise.all([
+    db.brandAccountOrder.findMany({
+      where: { advertiserId: userId },
+      orderBy: { createdAt: "asc" },
+      include: { accounts: { select: { network: true, city: true, displayName: true, bio: true, status: true } } },
+    }),
+    db.invoice.findMany({ where: { advertiserId: userId }, orderBy: { createdAt: "asc" } }),
+  ]);
   const [shop, products, sales, lives, orders, availability, reminders] = await Promise.all([
     db.shop.findUnique({ where: { ownerId: userId } }),
     db.liveProduct.findMany({ where: { sellerId: userId }, orderBy: { createdAt: "asc" } }),
@@ -123,6 +131,9 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     campaigns: campaigns.map((x) =>
       lists(x, ["countries", "cities", "assetUrls", "mandatoryElements", "forbiddenElements", "examples"]),
     ),
+    // Comptes marque: the orders, what was accepted and from where, the invoices.
+    brandOrders: brandOrders.map((o) => ({ ...lists(o, ["cities", "keywords"]), targeting: readJson(o.targeting) })),
+    invoices: invoices.map((i) => ({ ...i, lines: readJson(i.lines) })),
     campaignFiles: files.map((f) => ({ ...fileView(env, f), campaignId: f.campaignId, createdAt: f.createdAt })),
     wallet: {
       transactions: transactions.map((t) => ({
@@ -169,6 +180,14 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
 }
 
 /** A row with its lists, kept as JSON text in D1, as real lists. */
+function readJson(text: string | null): unknown {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return text;
+  }
+}
+
 function lists<T extends object, K extends keyof T>(row: T, keys: K[]) {
   return { ...row, ...(Object.fromEntries(keys.map((k) => [k, jsonList(row[k] as string)])) as Record<K, string[]>) };
 }

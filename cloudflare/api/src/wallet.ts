@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { randomBytes, randomUUID } from "node:crypto";
 import { auditStatement } from "./audit";
+import { brandPayinStatements } from "./brand-orders";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { MONTHLY_CAP_MESSAGE, monthlyBudgetLeft, underMonthlyCap } from "./campaigns";
 import { dbDate, prismaFor, type Db } from "./db";
@@ -189,7 +190,14 @@ const isInsufficient = (err: unknown) => String(err).includes("INSUFFICIENT_BALA
 
 // ---- Pay-ins ----------------------------------------------------------------
 
-async function startPayin(env: Env, userId: string, amount: number, phoneInput: string | undefined, campaign?: Campaign) {
+async function startPayin(
+  env: Env,
+  userId: string,
+  amount: number,
+  phoneInput: string | undefined,
+  campaign?: Campaign,
+  brandOrder?: { id: string; code: string },
+) {
   const db = prismaFor(env);
   const user = await loadUser(db, userId);
   const phone = payPhone(user, phoneInput);
@@ -206,6 +214,7 @@ async function startPayin(env: Env, userId: string, amount: number, phoneInput: 
       currency: CURRENCY,
       phone: phone.e164,
       campaignId: campaign?.id,
+      brandOrderId: brandOrder?.id,
       status: "PROCESSING",
     },
   });
@@ -216,7 +225,11 @@ async function startPayin(env: Env, userId: string, amount: number, phoneInput: 
       currency: CURRENCY,
       phone: phone.e164,
       country: phone.country,
-      description: campaign ? `Campagne ${campaign.code}` : "Recharge Viewzo",
+      description: campaign
+        ? `Campagne ${campaign.code}`
+        : brandOrder
+          ? `Comptes marque ${brandOrder.code}`
+          : "Recharge Viewzo",
       returnUrl: `${webOrigin(env)}/payments/return?reference=${payment.reference}`,
       notifyUrl: notifyUrl(env, provider),
     });
@@ -233,6 +246,15 @@ async function startPayin(env: Env, userId: string, amount: number, phoneInput: 
     throw e;
   }
 }
+
+/** Mobile Money pay-in of a brand account order (Comptes Marque). */
+export const startBrandPayin = (
+  env: Env,
+  userId: string,
+  amount: number,
+  phone: string | undefined,
+  order: { id: string; code: string },
+) => startPayin(env, userId, amount, phone, undefined, order);
 
 async function refresh(env: Env, payment: Payment): Promise<Payment> {
   if (payment.status !== "PROCESSING") return payment;
@@ -303,11 +325,17 @@ async function applyPayin(env: Env, payment: Payment, result: PayinResult): Prom
     status === "SUCCEEDED" && payment.campaignId
       ? await db.campaign.findUnique({ where: { id: payment.campaignId } })
       : null;
+  // A brand account order paid by Mobile Money: into escrow, then to the team.
+  const brand =
+    status === "SUCCEEDED" && payment.brandOrderId
+      ? await brandPayinStatements(env, payment, payment.brandOrderId)
+      : [];
+  const escrow = campaign ? escrowStatements(env, campaign, now, true) : brand;
   try {
     // A campaign refused meanwhile leaves the money in the wallet.
-    await env.DB.batch(campaign ? [...statements, ...escrowStatements(env, campaign, now, true)] : statements);
+    await env.DB.batch(escrow.length ? [...statements, ...escrow] : statements);
   } catch (err) {
-    if (!campaign || !isInsufficient(err)) throw err;
+    if (!escrow.length || !isInsufficient(err)) throw err;
     // Money frozen meanwhile: the deposit stays in the wallet, unescrowed.
     await env.DB.batch(statements);
   }
@@ -522,6 +550,11 @@ wallet.get("/", async (c) => {
     }),
     verifiedNames(db, [userId]),
   ]);
+  const brandOrders = await db.brandAccountOrder.findMany({
+    where: { advertiserId: userId, fundedAt: { not: null }, status: { in: ["PENDING_REVIEW", "ACTIVE"] } },
+    select: { id: true, code: true, brandName: true, status: true, budget: true, spent: true, refunded: true },
+    orderBy: { fundedAt: "asc" },
+  });
   const provider = paymentRouter(c.env).providerFor(user.country);
   return c.json({
     currency: CURRENCY,
@@ -533,9 +566,18 @@ wallet.get("/", async (c) => {
     // Earnings of posts under dispute, until the team decides.
     frozen,
     pendingWithdrawals: -pendingWithdrawals,
-    // Budgets of the user's campaigns still held in escrow.
-    escrow: campaigns.reduce((s, x) => s + x.budget - x.spent, 0),
+    // Budgets of the user's campaigns and brand account orders still held in escrow.
+    escrow:
+      campaigns.reduce((s, x) => s + x.budget - x.spent, 0) +
+      brandOrders.reduce((s, x) => s + x.budget - x.spent - x.refunded, 0),
     escrows: campaigns.map(({ spent, ...x }) => ({ ...x, left: x.budget - spent })),
+    brandEscrows: brandOrders.map((x) => ({
+      id: x.id,
+      code: x.code,
+      brandName: x.brandName,
+      status: x.status,
+      left: x.budget - x.spent - x.refunded,
+    })),
     minWithdrawal: await currentMinWithdrawal(c.env),
     withdrawalsOpen: maxLevel(user) >= 2,
     // The name on the checked ID, which the Mobile Money account must carry.

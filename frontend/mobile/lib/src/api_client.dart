@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'brand_measure_models.dart';
+import 'brand_order_models.dart';
 import 'campaign_models.dart';
 import 'creator_models.dart';
 import 'identity_models.dart';
@@ -780,6 +781,16 @@ class ApiClient {
 
   Future<void> cancelCampaignUpload(String uploadId) =>
       _delete('/me/campaign-uploads/$uploadId');
+
+  // --- Comptes Marque -------------------------------------------------------
+
+  Future<List<BrandOrder>> brandOrders() async => [
+    for (final o in await _getList('/me/brand-orders'))
+      BrandOrder.fromJson(o as Map<String, dynamic>),
+  ];
+
+  Future<BrandOrder> brandOrder(String id) async =>
+      BrandOrder.fromJson(await _get('/me/brand-orders/$id'));
 
   /// Modules the team switched on; screens of the others stay hidden.
   Future<List<String>> enabledModules() async {

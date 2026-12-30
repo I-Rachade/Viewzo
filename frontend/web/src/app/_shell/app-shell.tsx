@@ -58,7 +58,13 @@ const WALLET: Item = {
 // Module VIDEO_STUDIO, for both sides.
 const STUDIO: Item = { href: "/studio", label: "Studio vidéo", short: "Studio", icon: "play" };
 
-function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean): Item[] {
+function itemsFor(
+  mode: Mode,
+  live: boolean,
+  market: boolean,
+  studio: boolean,
+  brandAccounts = false,
+): Item[] {
   return mode === "ADVERTISER"
     ? [
         HOME,
@@ -68,6 +74,18 @@ function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean): 
           icon: "megaphone",
           match: ["/campaigns/"],
         },
+        // Module COMPTES_MARQUE: accounts run for the brand by creators.
+        ...(brandAccounts
+          ? [
+              {
+                href: "/comptes-marque",
+                label: "Comptes marque",
+                short: "Comptes",
+                icon: "at",
+                match: ["/comptes-marque/"],
+              } satisfies Item,
+            ]
+          : []),
         ...(market
           ? [
               {
@@ -318,6 +336,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const liveOn = modules.includes("LIVE_SALES");
   const marketOn = modules.includes("MARKETPLACE");
   const studioOn = modules.includes("VIDEO_STUDIO");
+  const brandOn = modules.includes("COMPTES_MARQUE");
   const waiting = (href: string) =>
     todo.filter((t) => {
       const page = webLink(t.link)?.split("?")[0];
@@ -325,7 +344,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         t.side === mode && (page === href || page?.startsWith(`${href}/`))
       );
     }).length;
-  const main = itemsFor(mode, liveOn, marketOn, studioOn).map((item) => ({
+  const main = itemsFor(mode, liveOn, marketOn, studioOn, brandOn).map((item) => ({
     ...item,
     count: waiting(item.href),
   }));

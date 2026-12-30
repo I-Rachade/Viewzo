@@ -1,4 +1,5 @@
 import 'auth_widgets.dart';
+
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
@@ -10,7 +11,9 @@ import '../ui/links.dart';
 import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import 'posts_screen.dart' show SendState;
 import 'video_studio_screen.dart';
 import 'welcome_widgets.dart' show showNumber;
@@ -134,9 +137,20 @@ class _ProfileTabState extends State<ProfileTab> {
                 ),
               ],
             ),
-          if (store.marketOn || store.studioOn || !creator || !advertiser)
+          if (store.marketOn ||
+              store.studioOn ||
+              (advertiser && store.brandAccountsOn) ||
+              !creator ||
+              !advertiser)
             RowPanel(
               children: [
+                if (advertiser && store.brandAccountsOn)
+                  RowItem(
+                    icon: LucideIcons.users,
+                    title: 'Comptes marque',
+                    subtitle: 'Suivi des commandes et factures',
+                    onTap: () => store.go('/comptes-marque'),
+                  ),
                 if (store.marketOn)
                   RowItem(
                     icon: LucideIcons.shoppingBag,

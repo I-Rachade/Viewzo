@@ -698,6 +698,14 @@ export interface WalletSummary {
     left: number;
     endsAt: string;
   }[];
+  // Brand account orders paid and not finished (module COMPTES_MARQUE).
+  brandEscrows?: {
+    id: string;
+    code: string;
+    brandName: string;
+    status: string;
+    left: number;
+  }[];
   minWithdrawal: number;
   // The next date money opens, and how much.
   nextRelease: { at: string; amount: number } | null;
@@ -3330,4 +3338,186 @@ export const brandMeasureApi = {
     call<{ blocked: boolean }>(`/staff/brand-accounts/accounts/${accountId}/network-block`, post({ blocked })),
   decideGuarantee: (id: string, accept: boolean, reason: string) =>
     call<{ ok: boolean; status: string; refunded: number }>(`/staff/brand-accounts/guarantees/${id}/decide`, post({ accept, reason })),
+};
+
+// ---- Comptes Marque: brand account orders ---------------------------------
+// Answers 404 MODULE_OFF while the COMPTES_MARQUE module is off.
+
+export type BrandPlan = "TRIAL" | "GROWTH" | "SME_PACK";
+// Who opens the account: the creator for the brand, the brand in its own
+// business tools, or a WhatsApp channel of the brand.
+export type BrandAccountFormula = "PARTNER" | "BRAND_OWNED" | "WHATSAPP_RELAY";
+export type BrandPaymentMode =
+  | "PER_POST"
+  | "PER_VIEWS"
+  | "MONTHLY"
+  | "SHARED_POOL";
+export type BrandOrderStatus =
+  | "DRAFT"
+  | "PENDING_PAYMENT"
+  | "PENDING_REVIEW"
+  | "ACTIVE"
+  | "REJECTED"
+  | "CANCELLED"
+  | "COMPLETED";
+export type CreatorGender = "FEMALE" | "MALE";
+export type AgeRange = "18-24" | "25-34" | "35-44" | "45+";
+
+/** What the brand wants for one account: typed, or picked among AI ideas. */
+export interface BrandProfileInput {
+  name: string;
+  bio: string;
+}
+
+export interface BrandTargeting {
+  cities: string[];
+  languages: string[];
+  themes: string[];
+  genders: CreatorGender[];
+  ageRanges: AgeRange[];
+}
+
+export interface BrandOrderInput {
+  brandName: string;
+  network: SocialNetwork;
+  formula: BrandAccountFormula;
+  country: string;
+  cities: string[];
+  quantity: number;
+  niche: string;
+  keywords: string[];
+  language: string;
+  profiles: BrandProfileInput[];
+  targeting: BrandTargeting;
+  plan: BrandPlan;
+  payMode: BrandPaymentMode;
+  months: number;
+  monthlyBudget?: number;
+  salesGoal?: number;
+}
+
+export interface BrandQuoteLine {
+  label: string;
+  amount: number;
+}
+
+export interface BrandQuote {
+  lines: BrandQuoteLine[];
+  total: number;
+}
+
+export interface BrandPricing {
+  maxAccounts: Record<BrandPlan, number>;
+  modes: Record<BrandPlan, BrandPaymentMode[]>;
+  trialMinimumPerMonth: number;
+  trialPerPost: number;
+  trialPer1000Views: number;
+  trialCreationFee: number;
+  growthPricePerMonth: number;
+  growthPostsPerMonth: number;
+  growthViewsPerPost: number;
+  growthPer1000ViewsBeyond: number;
+  smePricePerMonth: number;
+  maxMonths: number;
+}
+
+export interface BrandContract {
+  version: string;
+  title: string;
+  text: string;
+}
+
+export interface BrandInvoice {
+  number: string;
+  amount: number;
+  currency: string;
+  issuedAt: string;
+  orderId: string | null;
+  orderCode: string | null;
+  brandName: string | null;
+  lines: BrandQuoteLine[];
+  method: "WALLET" | "MOBILE_MONEY";
+  paymentReference: string | null;
+  buyer: { name: string | null; phone: string | null; email: string | null; country: string };
+}
+
+export interface BrandOrderView extends Omit<BrandOrderInput, "monthlyBudget" | "salesGoal"> {
+  id: string;
+  code: string;
+  monthlyBudget: number | null;
+  salesGoal: number | null;
+  status: BrandOrderStatus;
+  statusReason: string | null;
+  total: number;
+  spent: number;
+  refunded: number;
+  fundedAt: string | null;
+  contractVersion: string | null;
+  contractAcceptedAt: string | null;
+  places: { ordered: number; assigned: number; remaining: number };
+  invoices: { number: string; amount: number; issuedAt: string }[];
+  startsAt: string | null;
+  endsAt: string | null;
+  createdAt: string;
+}
+
+export interface StaffBrandOrder extends BrandOrderView {
+  brand: { id: string; name: string | null; phone: string | null; email: string | null };
+}
+
+type BrandQuoteInput = Pick<
+  BrandOrderInput,
+  "country" | "plan" | "payMode" | "quantity" | "months" | "monthlyBudget" | "salesGoal"
+>;
+
+export const brandOrdersApi = {
+  pricing: (country: string) =>
+    call<BrandPricing>(`/brand-orders/pricing?country=${encodeURIComponent(country)}`),
+  quote: (input: BrandQuoteInput) => call<BrandQuote>("/brand-orders/quote", post(input)),
+  // How many verified creators fit the targeting, before ordering.
+  match: (input: { network: SocialNetwork; country: string; targeting: BrandTargeting }) =>
+    call<{ creators: number }>("/brand-orders/match", post(input)),
+  profileIdeas: (input: {
+    brandName: string;
+    network: SocialNetwork;
+    niche: string;
+    keywords: string[];
+    language: string;
+    cities: string[];
+  }) => call<BrandProfileInput[]>("/brand-orders/profile-ideas", post(input)),
+  contract: () => call<BrandContract>("/brand-orders/contract"),
+  create: (input: BrandOrderInput) => call<BrandOrderView>("/brand-orders", post(input)),
+  // A draft, or an order to pay (it goes back to draft: the contract again).
+  update: (id: string, input: BrandOrderInput) =>
+    call<BrandOrderView>(`/brand-orders/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  acceptContract: (id: string, version: string, total: number) =>
+    call<BrandOrderView>(`/brand-orders/${id}/contract`, post({ version, total })),
+  pay: (id: string, method: "WALLET" | "MOBILE_MONEY", phone?: string) =>
+    call<{ funded: true } | PaymentView>(
+      `/brand-orders/${id}/pay`,
+      post(phone ? { method, phone } : { method }),
+    ),
+  cancel: (id: string) => call<BrandOrderView>(`/brand-orders/${id}/cancel`, post({})),
+  list: () => call<BrandOrderView[]>("/me/brand-orders"),
+  get: (id: string) => call<BrandOrderView>(`/me/brand-orders/${id}`),
+  invoice: (number: string) =>
+    call<BrandInvoice>(`/me/invoices/${encodeURIComponent(number)}`),
+};
+
+export const staffBrandOrdersApi = {
+  list: (status: BrandOrderStatus = "PENDING_REVIEW") =>
+    call<StaffBrandOrder[]>(`/staff/brand-orders?status=${status}`),
+  approve: (id: string, reason?: string) =>
+    call<{ id: string; status: "ACTIVE" }>(
+      `/staff/brand-orders/${id}/approve`,
+      post(reason ? { reason } : {}),
+    ),
+  reject: (id: string, reason: string) =>
+    call<{ id: string; status: "REJECTED"; refunded: number }>(
+      `/staff/brand-orders/${id}/reject`,
+      post({ reason }),
+    ),
 };

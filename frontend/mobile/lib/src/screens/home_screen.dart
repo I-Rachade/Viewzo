@@ -11,6 +11,7 @@ import '../ui/theme.dart';
 import 'accounts_screen.dart';
 import 'advertiser_home.dart';
 import 'campaign_form_screen.dart';
+import 'brand_orders_screen.dart';
 import 'campaigns_screen.dart';
 import 'connections_screen.dart';
 import 'creator_home.dart';
@@ -234,6 +235,12 @@ class _HomeScreenState extends State<HomeScreen>
         _push((store) => CreatorLivesScreen(store: store));
       case ['lives', final id]:
         _push((store) => CreatorLiveScreen(store: store, sessionId: id));
+      case ['comptes-marque'] when _store!.brandAccountsOn:
+        _push((store) => BrandOrdersScreen(store: store));
+      case ['comptes-marque', 'commander' || 'facture', ...]:
+        openSite(link);
+      case ['comptes-marque', final id] when _store!.brandAccountsOn:
+        _push((store) => BrandOrderScreen(store: store, id: id));
       case ['marche']:
         _push((store) => MarketScreen(store: store));
       case ['marche', 'lives']:
