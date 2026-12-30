@@ -76,6 +76,8 @@ export interface Env {
   // Lives (src/live-*.ts): Claude reads the buyers in the comments.
   ANTHROPIC_API_KEY?: string;
   LIVE_AI_MODEL?: string;
+  // Model for the reply suggestions of Comptes Marque (default: LIVE_AI_MODEL, then claude-opus-5-5).
+  BRAND_AI_MODEL?: string;
   // Pause between two comments of a demo live.
   LIVE_DEMO_INTERVAL_MS?: string;
   // Marché deliveries (src/zedeka.ts).

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { requireAuth, type AuthVars } from "./auth";
-import { insertStatement, prismaFor, type Db } from "./db";
+import { dbDate, insertStatement, prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { MAX_FILE_BYTES, sniffFile } from "./file-types";
@@ -115,10 +115,18 @@ export async function attachStatements(
 /** Removes the files nobody attached within a day (cron). */
 export async function purgeOrphanFiles(env: Env, now = new Date()) {
   const db = prismaFor(env);
-  const old = await db.campaignFile.findMany({
-    where: { campaignId: null, createdAt: { lt: new Date(now.getTime() - ORPHAN_AFTER_MS) } },
-    take: 500,
-  });
+  // A brand's content (Comptes Marque) keeps its files without a campaign:
+  // its fileKeys hold the ids as JSON text.
+  const { results } = await env.DB.prepare(
+    `SELECT f."id" FROM "CampaignFile" f
+     WHERE f."campaignId" IS NULL AND f."createdAt" < ?
+       AND NOT EXISTS (SELECT 1 FROM "BrandContent" b WHERE instr(b."fileKeys", '"' || f."id" || '"') > 0)
+       AND NOT EXISTS (SELECT 1 FROM "ContentVariant" v WHERE instr(v."fileKeys", '"' || f."id" || '"') > 0)
+     LIMIT 500`,
+  )
+    .bind(dbDate(new Date(now.getTime() - ORPHAN_AFTER_MS)))
+    .all<{ id: string }>();
+  const old = results.length ? await db.campaignFile.findMany({ where: { id: { in: results.map((r) => r.id) } } }) : [];
   for (const f of old) {
     await db.campaignFile.delete({ where: { id: f.id } });
     // A campaign made again from another one shows the same file.

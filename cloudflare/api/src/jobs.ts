@@ -1,4 +1,5 @@
 import { nightlyBooks } from "./books";
+import { brandQueueJobs } from "./brand-publish";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
 import { backupDatabase, backupFiles } from "./backup";
 import type { Env } from "./env";
@@ -94,6 +95,8 @@ export const EVERY_MINUTE = "* * * * *";
 async function runMinuteJobs(env: Env, now: Date) {
   return runSteps(env, now, [
     ["liveReminders", () => sendLiveReminders(env, now.getTime())],
+    // Comptes Marque: posts released at the start of their window, late ones followed.
+    ["brandQueue", () => brandQueueJobs(env, now)],
     ["notificationMails", () => sendNotificationMails(env, now)],
   ]);
 }
