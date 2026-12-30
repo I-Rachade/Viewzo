@@ -18,6 +18,13 @@ import { body, isBoolean, isInt, isString, max, maxLength, min, minLength, uuidP
 import { earningsBySource, type EarningSource } from "./wallet-sources";
 
 const DAY = 24 * 3600 * 1000;
+
+/** Public criteria, as the brand reads them. */
+export const GUARANTEE_REASONS: Record<string, string> = {
+  LOW_VIEWS: "3 publications de suite sous 100 vues, sans faute du créateur",
+  BLOCKED: "Compte bloqué par le réseau",
+  OPERATOR_LEFT: "Le créateur a quitté le compte",
+};
 const reasonRule = { rules: [isString, minLength(3), maxLength(500)] };
 
 // ---- Back-office -------------------------------------------------------------
@@ -55,7 +62,7 @@ staffBrandMeasure.get("/watch", requireBrandPermission("read"), async (c) => {
       }))
       .sort((a, b) => (rank[a.checkResult ?? "ORANGE"] ?? 1) - (rank[b.checkResult ?? "ORANGE"] ?? 1)),
     paused: paused.map((a) => ({ id: a.id, handle: a.handle, network: a.network, city: a.city, status: a.status, statusLabel: label("BrandAccount", a.status), pausedAt: a.pausedAt, pauseReason: a.pauseReason, health: a.health })),
-    guarantees: guarantees.map((g) => ({ id: g.id, account: g.account, reason: g.reason, postIds: safeJson(g.postIds) ?? [], createdAt: g.createdAt })),
+    guarantees: guarantees.map((g) => ({ id: g.id, account: g.account, reason: g.reason, reasonLabel: GUARANTEE_REASONS[g.reason], postIds: safeJson(g.postIds) ?? [], createdAt: g.createdAt })),
   });
 });
 
@@ -173,7 +180,7 @@ brandReports.get("/:orderId", async (c) => {
       healthHistory: a.healthReadings.map((h) => ({ score: h.score, medianViews: h.medianViews, latePosts: h.latePosts, alerts: h.alerts, blocked: h.blocked, at: h.computedAt })).reverse(),
     })),
     // Public criteria, and every decision with its reason.
-    guarantees: guarantees.map((g) => ({ id: g.id, handle: g.account.handle, reason: g.reason, status: g.status, statusLabel: label("Guarantee", g.status), decisionReason: g.decisionReason, decidedAt: g.decidedAt, refunded: g.refunded, createdAt: g.createdAt })),
+    guarantees: guarantees.map((g) => ({ id: g.id, handle: g.account.handle, reason: g.reason, reasonLabel: GUARANTEE_REASONS[g.reason], status: g.status, statusLabel: label("Guarantee", g.status), decisionReason: g.decisionReason, decidedAt: g.decidedAt, refunded: g.refunded, createdAt: g.createdAt })),
   });
 });
 

@@ -470,11 +470,13 @@ async function applyVerdict(env: Env, db: Db, accountId: string, now: Date) {
   if (verdict.action === "GUARANTEE") {
     const open = await db.guarantee.findFirst({ where: { accountId, status: "REQUESTED" } });
     if (open) return "GUARANTEE_OPEN";
+    const guaranteeId = randomUUID();
     await env.DB.batch([
       ...moveStatements(env, { machine: "BrandAccount", id: accountId, from, to: from === "ACTIVE" ? "FRAGILE" : "PAUSED", actor: null, reason: verdict.reason, set: { statusReason: verdict.reason, pausedAt: now, pauseReason: verdict.reason } }, now),
       env.DB.prepare(
-        `INSERT INTO "Guarantee" ("id","accountId","reason","status","fault","postIds","refunded","createdAt") VALUES (?,?,?,'REQUESTED','NONE',?,0,?)`,
-      ).bind(randomUUID(), accountId, verdict.reason, JSON.stringify(verdict.postIds), dbDate(now)),
+        `INSERT INTO "Guarantee" ("id","accountId","reason","status","postIds","refunded","createdAt") VALUES (?,?,'LOW_VIEWS','REQUESTED',?,0,?)`,
+      ).bind(guaranteeId, accountId, JSON.stringify(verdict.postIds), dbDate(now)),
+      auditStatement(env, { actor: null, action: "guarantee.requested", entity: "Guarantee", entityId: guaranteeId, after: { postIds: verdict.postIds }, reason: verdict.reason }, {}, now),
     ]);
     await notify(env, account.order.advertiserId, {
       type: "BRAND_UPDATE",
@@ -599,7 +601,7 @@ export async function computeHealth(env: Env, now = new Date()) {
     const late = posts.filter((p) => (p.lateMinutes ?? 0) > 0).length;
     const h = healthScore({
       medianViews: median(judged),
-      targetViews: HEALTH_TARGET_VIEWS,
+      targetViews: (await brandSettingsFor(db, a.country)).healthTargetViews,
       posts: posts.length,
       latePosts: late,
       fraudAlerts: alerts,
