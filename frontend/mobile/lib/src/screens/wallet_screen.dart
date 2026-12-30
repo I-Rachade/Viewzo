@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../brand_measure_models.dart';
 import '../store.dart';
 import '../ui/format.dart';
 import '../ui/links.dart';
@@ -9,6 +10,7 @@ import '../ui/parts.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../wallet_models.dart';
+import 'brand_earnings_screen.dart';
 import 'posts_screen.dart' show SendState;
 import 'welcome_widgets.dart' show showNumber;
 
@@ -29,6 +31,18 @@ class WalletTab extends StatefulWidget {
 
 class _WalletTabState extends State<WalletTab> with WidgetsBindingObserver {
   int _filter = 0;
+  // Earnings by source, only while Comptes marque is open (null otherwise).
+  List<EarningSource>? _sources;
+
+  Future<void> _loadSources() async {
+    if (!creator) return;
+    try {
+      final sources = await store.api.walletSources();
+      if (mounted) setState(() => _sources = sources);
+    } catch (_) {
+      // The breakdown is a bonus: the wallet works without it.
+    }
+  }
 
   AppStore get store => widget.store;
   bool get creator => widget.mode == Mode.creator;
@@ -38,6 +52,7 @@ class _WalletTabState extends State<WalletTab> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     store.money.ensure();
+    _loadSources();
   }
 
   @override
@@ -58,7 +73,9 @@ class _WalletTabState extends State<WalletTab> with WidgetsBindingObserver {
     builder: (context, _) {
       final money = store.money.value;
       return TabPage(
-        onRefresh: store.money.load,
+        onRefresh: () async {
+          await Future.wait([store.money.load(), _loadSources()]);
+        },
         head: TabHead(creator ? 'Mes gains' : 'Portefeuille'),
         children: money == null
             ? [Waiting(error: store.money.error, onRetry: store.money.load)]
@@ -198,6 +215,36 @@ class _WalletTabState extends State<WalletTab> with WidgetsBindingObserver {
                   'Réservés à tes campagnes, pas encore dépensés. Le reste te '
                   'revient à la fin.',
             ),
+          ],
+        ),
+      if (creator && _sources != null)
+        RowPanel(
+          title: 'Mes gains par source',
+          children: [
+            for (final s in _sources!)
+              RowItem(
+                icon: s.source == 'BRAND_ACCOUNT'
+                    ? LucideIcons.play
+                    : s.source == 'LIVE'
+                    ? LucideIcons.radio
+                    : LucideIcons.megaphone,
+                tone: PillTone.paid,
+                title: s.label,
+                trailing: Text(
+                  formatFcfa(s.amount),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: moneyColor(context),
+                  ),
+                ),
+                onTap: s.source == 'BRAND_ACCOUNT'
+                    ? () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => BrandEarningsScreen(store: store),
+                        ),
+                      )
+                    : null,
+              ),
           ],
         ),
       const SectionTitle('Historique'),
