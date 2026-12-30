@@ -7,6 +7,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { AccountStatus, AutoRejection, Prisma, SocialAccount, SocialNetwork } from "./generated/prisma/client";
 import { parseHandle, profileUrl } from "./handle";
+import { isModuleEnabled } from "./modules";
 import { ConfigService } from "./nest-shim";
 import { notify } from "./notifications";
 import { judge, profileCheckers } from "./profile-checks";
@@ -405,6 +406,12 @@ creator.put("/skills", ...guards, async (c) => {
   const profile = await db.userProfile.findUnique({ where: { userId_type: { userId, type: "CREATOR" } } });
   if (!profile) fail(403, "Active d'abord le profil Créateur");
   await assertCountriesAllowed(db, dto.countries);
+  // Holding brand accounts only while the module is open: otherwise the
+  // choice is left out (older apps do not know it either).
+  if (dto.taskTypes.includes("BRAND_ACCOUNT") && !(await isModuleEnabled(db, "COMPTES_MARQUE"))) {
+    dto.taskTypes = dto.taskTypes.filter((t) => t !== "BRAND_ACCOUNT");
+    if (!dto.taskTypes.length) fail(400, "Choisis au moins une chose que tu veux faire");
+  }
 
   const lists = {
     taskTypes: [...new Set(dto.taskTypes)],

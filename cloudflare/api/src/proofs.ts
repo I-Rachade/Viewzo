@@ -102,7 +102,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
   const devices = a.proofs.map((p) => p.deviceId).filter((d): d is string => !!d);
   const ips = a.proofs.map((p) => p.ip).filter((d): d is string => !!d);
   const [duplicateImages, shared, account, reviewed, rejected] = await Promise.all([
-    hashes.length ? db.postProof.count({ where: { sha256: { in: hashes }, assignmentId: { not: a.id } } }) : 0,
+    hashes.length ? db.postProof.count({ where: { sha256: { in: hashes }, OR: [{ assignmentId: { not: a.id } }, { assignmentId: null }] } }) : 0,
     devices.length || ips.length
       ? db.postProof.findMany({
           where: {
