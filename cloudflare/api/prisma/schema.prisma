@@ -347,6 +347,8 @@ enum CreatorTaskType {
   CREATE_ORIGINAL_VIDEO
   // Sells an advertiser's products in their own TikTok lives.
   LIVE_SELLING
+  // Holds a brand's account (module COMPTES_MARQUE): « Tenir un compte de marque ».
+  BRAND_ACCOUNT
 }
 
 enum CreatorSpecialty {
@@ -1488,6 +1490,11 @@ enum BrandPayMode {
 // and the money held in escrow for it.
 model BrandAccountOrder {
   id                 String           @id @default(uuid())
+  // Readable code for invoices and the team, as Campaign.code.
+  code               String           @unique
+  // Months ordered, and the monthly budget chosen in Essai.
+  months             Int              @default(1)
+  monthlyBudget      Int?
   advertiserId       String
   // Name shown in the bios ("Partenaire de …") and to the creators.
   brandName          String
@@ -1530,6 +1537,8 @@ model BrandAccountOrder {
   startsAt           DateTime?
   endsAt             DateTime?
   completedAt        DateTime?
+  // Last Monday report sent on WhatsApp.
+  reportSentAt       DateTime?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
   advertiser         User             @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
@@ -1595,6 +1604,11 @@ model BrandAccount {
   // Paused automatically (weak views) or by the team, and why.
   pausedAt         DateTime?
   pauseReason      String?
+  // Posts count for pause and guarantee from then on; reset when the
+  // account leaves pause or changes creator.
+  countFrom        DateTime?
+  // INVITE: the Business Center or Meta invitation link.
+  inviteUrl        String?
   // When the account was replaced, the one that took over.
   replacedById     String?
   warmupStartedAt  DateTime?
@@ -1659,8 +1673,10 @@ model WarmupSession {
   id         String       @id @default(uuid())
   accountId  String
   creatorId  String
-  // Day 1 to 7 of the warm-up.
+  // Day 1 to 7 of the warm-up, and its date in the country's time zone
+  // (YYYY-MM-DD): a missed day makes the warm-up longer.
   day        Int
+  localDate  String
   startedAt  DateTime     @default(now())
   endedAt    DateTime?
   minutes    Int?
@@ -1781,6 +1797,11 @@ model BrandPost {
   countsUntil      DateTime?
   estimatedEarning Int?
   estimatedAt      DateTime?
+  // Judged once at 48 h (pause and guarantee rules), and the views then.
+  judgedAt         DateTime?
+  judgedViews      Int?
+  // Breakout alert already sent (well above the account's median).
+  breakoutAt       DateTime?
   views            Int             @default(0)
   // Creator's pay and what it cost the escrow, once paid.
   earned           Int             @default(0)
@@ -1880,6 +1901,8 @@ model Guarantee {
   decidedAt      DateTime?
   refunded       Int             @default(0)
   replacementId  String?
+  // Posts the guarantee pays back, as a JSON list of ids.
+  postIds        String          @default("[]")
   createdAt      DateTime        @default(now())
   account        BrandAccount    @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
@@ -1909,6 +1932,10 @@ model Invoice {
   transactionId String?            @unique
   amount        Int
   currency      String             @default("XOF")
+  // The billed lines as JSON, so the invoice stays as it was when prices change.
+  lines         String             @default("[]")
+  // WALLET or MOBILE_MONEY.
+  method        String
   createdAt     DateTime           @default(now())
   brandOrder    BrandAccountOrder? @relation(fields: [brandOrderId], references: [id], onDelete: SetNull)
 

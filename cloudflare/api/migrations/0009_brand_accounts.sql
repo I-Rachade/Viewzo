@@ -14,6 +14,9 @@ ALTER TABLE "Transaction" ADD COLUMN "payKey" TEXT;
 -- CreateTable
 CREATE TABLE "BrandAccountOrder" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "code" TEXT NOT NULL,
+    "months" INTEGER NOT NULL DEFAULT 1,
+    "monthlyBudget" INTEGER,
     "advertiserId" TEXT NOT NULL,
     "brandName" TEXT NOT NULL,
     "network" TEXT NOT NULL,
@@ -44,6 +47,7 @@ CREATE TABLE "BrandAccountOrder" (
     "startsAt" DATETIME,
     "endsAt" DATETIME,
     "completedAt" DATETIME,
+    "reportSentAt" DATETIME,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL,
     CONSTRAINT "BrandAccountOrder_advertiserId_fkey" FOREIGN KEY ("advertiserId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
@@ -73,6 +77,8 @@ CREATE TABLE "BrandAccount" (
     "health" INTEGER,
     "pausedAt" DATETIME,
     "pauseReason" TEXT,
+    "countFrom" DATETIME,
+    "inviteUrl" TEXT,
     "replacedById" TEXT,
     "warmupStartedAt" DATETIME,
     "activatedAt" DATETIME,
@@ -104,6 +110,7 @@ CREATE TABLE "WarmupSession" (
     "accountId" TEXT NOT NULL,
     "creatorId" TEXT NOT NULL,
     "day" INTEGER NOT NULL,
+    "localDate" TEXT NOT NULL,
     "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "endedAt" DATETIME,
     "minutes" INTEGER,
@@ -178,6 +185,9 @@ CREATE TABLE "BrandPost" (
     "countsUntil" DATETIME,
     "estimatedEarning" INTEGER,
     "estimatedAt" DATETIME,
+    "judgedAt" DATETIME,
+    "judgedViews" INTEGER,
+    "breakoutAt" DATETIME,
     "views" INTEGER NOT NULL DEFAULT 0,
     "earned" INTEGER NOT NULL DEFAULT 0,
     "cost" INTEGER NOT NULL DEFAULT 0,
@@ -228,6 +238,7 @@ CREATE TABLE "Guarantee" (
     "decidedAt" DATETIME,
     "refunded" INTEGER NOT NULL DEFAULT 0,
     "replacementId" TEXT,
+    "postIds" TEXT NOT NULL DEFAULT '[]',
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "Guarantee_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "BrandAccount" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -251,6 +262,8 @@ CREATE TABLE "Invoice" (
     "transactionId" TEXT,
     "amount" INTEGER NOT NULL,
     "currency" TEXT NOT NULL DEFAULT 'XOF',
+    "lines" TEXT NOT NULL DEFAULT '[]',
+    "method" TEXT NOT NULL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "Invoice_brandOrderId_fkey" FOREIGN KEY ("brandOrderId") REFERENCES "BrandAccountOrder" ("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
@@ -303,6 +316,9 @@ CREATE INDEX "ViewSnapshot_assignmentId_takenAt_idx" ON "ViewSnapshot"("assignme
 CREATE INDEX "ViewSnapshot_brandPostId_takenAt_idx" ON "ViewSnapshot"("brandPostId", "takenAt");
 PRAGMA foreign_keys=ON;
 PRAGMA defer_foreign_keys=OFF;
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BrandAccountOrder_code_key" ON "BrandAccountOrder"("code");
 
 -- CreateIndex
 CREATE INDEX "BrandAccountOrder_advertiserId_createdAt_idx" ON "BrandAccountOrder"("advertiserId", "createdAt");
