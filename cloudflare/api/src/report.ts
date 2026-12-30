@@ -18,7 +18,7 @@ const DAY = 24 * 3600 * 1000;
  * count of every post at the end of that day.
  */
 export function dailyValidated(
-  readings: { assignmentId: string; views: number; takenAt: Date }[],
+  readings: { assignmentId: string | null; views: number; takenAt: Date }[],
   from: Date,
   to: Date,
 ) {
@@ -36,7 +36,7 @@ export function dailyValidated(
   for (let t = start; t <= to.getTime() && days.length < 120; t += DAY) {
     const end = t + DAY;
     while (i < sorted.length && sorted[i].takenAt.getTime() < end) {
-      last.set(sorted[i].assignmentId, sorted[i].views);
+      last.set(sorted[i].assignmentId ?? "", sorted[i].views);
       i++;
     }
     let total = 0;

@@ -23,6 +23,8 @@ export interface Env {
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_EMAIL_TOKEN?: string;
   MAIL_FROM?: string;
+  // Domain of the sign-in addresses of brand accounts (Comptes Marque), default comptes.viewzo.app.
+  BRAND_MAIL_DOMAIN?: string;
   // Comma-separated origins of the web app (CORS with credentials).
   WEB_ORIGIN?: string;
   // Comma-separated origins of the video studio (module VIDEO_STUDIO). It

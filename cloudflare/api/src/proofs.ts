@@ -123,7 +123,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
     }),
     db.taskAssignment.count({ where: { creatorId: a.creatorId, id: { not: a.id }, reviewStatus: "REJECTED" } }),
   ]);
-  const sharedCreators = new Set(shared.map((s) => s.assignment.creatorId));
+  const sharedCreators = new Set(shared.flatMap((s) => (s.assignment ? [s.assignment.creatorId] : [])));
   const result = assessRisk({
     network: a.task.network,
     acceptedAt: a.acceptedAt,
@@ -259,7 +259,7 @@ proofs.post("/me/assignments/:id/proofs", requireAuth, requirePhone, async (c) =
     distinct: ["assignmentId"],
     take: 20,
   });
-  for (const o of others) await refreshRisk(env, o.assignmentId);
+  for (const o of others) if (o.assignmentId) await refreshRisk(env, o.assignmentId);
   return c.json({ ok: true }, 201);
 });
 

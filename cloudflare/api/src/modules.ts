@@ -10,6 +10,7 @@ import { staffCancel } from "./live-offers";
 import { requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { body, isBoolean } from "./validate";
 import { dbDate } from "./db";
+import { brandActivity } from "./brand-accounts";
 
 // Optional parts of Viewzo, switched on by a super admin in the back-office.
 // Same list as backend/src/modules/modules.ts.
@@ -33,6 +34,11 @@ export const PLATFORM_MODULES = {
     name: "Studio vidéo",
     description:
       "Un éditeur vidéo (OpenReel sur le web, pro_video_editor dans l’appli) pour couper, titrer et exporter ses vidéos. Le montage se fait sur l’appareil de chacun.",
+  },
+  COMPTES_MARQUE: {
+    name: "Comptes Marque",
+    description:
+      "Les marques commandent des comptes à leur image, tenus à la main par des créateurs Viewzo qui les échauffent, publient les vidéos validées et sont payés à la publication et aux vues vérifiées.",
   },
 } as const;
 
@@ -132,6 +138,7 @@ staffModules.get("/activity", requireStaff(["SUPER_ADMIN"]), async (c) => {
     ZEDEKA: { deliveries },
     // Editing runs on each device: nothing is held on Viewzo's side.
     VIDEO_STUDIO: {},
+    COMPTES_MARQUE: await brandActivity(db),
   });
 });
 

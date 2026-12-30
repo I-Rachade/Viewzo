@@ -87,6 +87,7 @@ describe("modules", () => {
       ["MARKETPLACE", false],
       ["ZEDEKA", false],
       ["VIDEO_STUDIO", false],
+      ["COMPTES_MARQUE", false],
     ]);
 
     expect((await call("PATCH", "/staff/modules/MARKETPLACE", moderator.token, { enabled: true })).status).toBe(403);
