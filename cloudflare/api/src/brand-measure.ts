@@ -583,11 +583,11 @@ export async function computeHealth(env: Env, now = new Date()) {
   const since = new Date(now.getTime() - 14 * DAY);
   const accounts = await db.brandAccount.findMany({
     where: { status: { in: ["ACTIVE", "PAUSED", "FRAGILE"] } },
-    include: { healths: { orderBy: { computedAt: "desc" }, take: 1 } },
+    include: { healthReadings: { orderBy: { computedAt: "desc" }, take: 1 } },
   });
   let computed = 0;
   for (const a of accounts) {
-    const last = a.healths[0];
+    const last = a.healthReadings[0];
     if (last && now.getTime() - last.computedAt.getTime() < 20 * HOUR) continue;
     const posts = await db.brandPost.findMany({
       where: { accountId: a.id, publishedAt: { gte: since } },

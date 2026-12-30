@@ -75,6 +75,10 @@ export interface Env {
   EULER_API_KEY?: string;
   // Lives (src/live-*.ts): Claude reads the buyers in the comments.
   ANTHROPIC_API_KEY?: string;
+  // Model reading brand post captures (Comptes marque), default claude-haiku-5-5.
+  BRAND_CAPTURE_MODEL?: string;
+  // Withdrawal minimum once Comptes marque is open (default 500 FCFA).
+  BRAND_MIN_WITHDRAWAL?: string;
   LIVE_AI_MODEL?: string;
   // Pause between two comments of a demo live.
   LIVE_DEMO_INTERVAL_MS?: string;

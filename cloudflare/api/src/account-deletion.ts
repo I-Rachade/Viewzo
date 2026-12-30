@@ -3,7 +3,7 @@ import { dbDate, prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sendMail } from "./mail";
-import { balance, minWithdrawal } from "./wallet";
+import { balance, currentMinWithdrawal } from "./wallet";
 import { fcfa } from "./french";
 
 // "Supprimer mon compte". The User row stays, emptied of everything that
@@ -84,12 +84,13 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
     }),
   ]);
 
+  const minimum = await currentMinWithdrawal(env);
   const blockers: DeletionState["blockers"] = [];
   const add = (when: unknown, message: string, link: string | null = null) => {
     if (when) blockers.push({ message, link });
   };
   add(user.role === "STAFF", "Tu fais partie de l’équipe : un super admin doit d’abord te retirer de l’équipe");
-  add(available >= minWithdrawal(env), `Retire d’abord ton argent : ${fcfa(available)} disponibles`, "/wallet");
+  add(available >= minimum, `Retire d’abord ton argent : ${fcfa(available)} disponibles`, "/wallet");
   add(
     held._sum.amount,
     `${fcfa(held._sum.amount ?? 0)} de gains arrivent encore, le ${DATE.format(held._max.availableAt ?? now)} au plus tard`,
@@ -115,7 +116,7 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
   add(lives, "Une de tes ventes en live n’est pas terminée", "/live");
   add(liveSessions, "Un live que tu as accepté n’est pas terminé");
   add(deliveries, "Une livraison de ta boutique n’est pas terminée", "/boutique");
-  return { blockers, forfeited: Math.max(0, available < minWithdrawal(env) ? available : 0) };
+  return { blockers, forfeited: Math.max(0, available < minimum ? available : 0) };
 }
 
 /** Deletes the account for good. The caller has checked the password. */

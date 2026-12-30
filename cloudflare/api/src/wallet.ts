@@ -66,6 +66,15 @@ export async function balance(db: Db, userId: string, now = new Date()) {
 }
 
 export const minWithdrawal = (env: Env) => Number(env.MIN_WITHDRAWAL || DEFAULT_MIN_WITHDRAWAL);
+/**
+ * The minimum that applies now: 500 FCFA (BRAND_MIN_WITHDRAWAL) for everyone
+ * once the Comptes marque module is open, the usual one before.
+ */
+export async function currentMinWithdrawal(env: Env) {
+  const usual = minWithdrawal(env);
+  const row = await prismaFor(env).platformModule.findUnique({ where: { key: "COMPTES_MARQUE" }, select: { enabled: true } });
+  return row?.enabled ? Math.min(usual, Number(env.BRAND_MIN_WITHDRAWAL || 500)) : usual;
+}
 const secondApprovalFrom = (env: Env) => Number(env.PAYOUT_SECOND_APPROVAL_FROM || DEFAULT_SECOND_APPROVAL_FROM);
 const webOrigin = (env: Env) => (env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();
 const notifyUrl = (env: Env, provider: string) =>
@@ -527,7 +536,7 @@ wallet.get("/", async (c) => {
     // Budgets of the user's campaigns still held in escrow.
     escrow: campaigns.reduce((s, x) => s + x.budget - x.spent, 0),
     escrows: campaigns.map(({ spent, ...x }) => ({ ...x, left: x.budget - spent })),
-    minWithdrawal: minWithdrawal(c.env),
+    minWithdrawal: await currentMinWithdrawal(c.env),
     withdrawalsOpen: maxLevel(user) >= 2,
     // The name on the checked ID, which the Mobile Money account must carry.
     verifiedName: names.get(userId) ?? null,
@@ -611,7 +620,8 @@ wallet.post("/withdrawals", requirePhone, async (c) => {
   const userId = c.var.userId;
   const user = await loadUser(db, userId);
   if (maxLevel(user) < 2) fail(403, "Les retraits s’ouvrent au niveau 2, après vérification de ton identité");
-  if (dto.amount < minWithdrawal(env)) fail(400, `Retrait minimum : ${minWithdrawal(env)} FCFA`);
+  const minimum = await currentMinWithdrawal(env);
+  if (dto.amount < minimum) fail(400, `Retrait minimum : ${minimum} FCFA`);
   const phone = payPhone(user, dto.phone);
   const provider = paymentRouter(env).providerFor(phone.country);
   if (provider === "flutterwave") {

@@ -71,8 +71,9 @@ export function isEarningClosed(publishedAt: Date, now = new Date()) {
 export function countedViews(
   readings: { views: number; takenAt: Date }[],
   publishedAt: Date,
+  until: Date = earningWindowEnd(publishedAt),
 ) {
-  const end = earningWindowEnd(publishedAt).getTime();
+  const end = until.getTime();
   let best = 0;
   for (const r of readings) {
     const t = r.takenAt.getTime();

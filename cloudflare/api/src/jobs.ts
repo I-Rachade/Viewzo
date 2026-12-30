@@ -1,4 +1,8 @@
 import { nightlyBooks } from "./books";
+import { runBrandJobs } from "./brand-measure";
+import { sendMondayReports } from "./brand-measure-routes";
+import { isModuleEnabled } from "./modules";
+import { prismaFor } from "./db";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
 import { backupDatabase, backupFiles } from "./backup";
 import type { Env } from "./env";
@@ -60,6 +64,8 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["captureReminders", () => sendCaptureReminders(env, now)],
     ["views", () => fetchViews(env, now)],
     ["closedCampaigns", () => closeDueCampaigns(env, now)],
+    ["brandAccounts", () => runBrandJobs(env, now)],
+    ["brandReports", async () => ((await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? sendMondayReports(env, now) : "module off")],
     ["closedLives", () => closeDueLives(env, now, stopOverrun(env, liveRunner(env), now))],
     ["deliveries", () => syncOpenDeliveries(env)],
     ["orphanFiles", () => purgeOrphanFiles(env, now)],

@@ -66,8 +66,8 @@ export function healthScore(h: HealthInput) {
 
 // ---- Step 78 · Pauses and guarantees ---------------------------------------
 
-export const PAUSE_RULE = { posts: 2, below: 50 };
-export const GUARANTEE_RULE = { posts: 3, below: 100 };
+export const PAUSE_RULE: { posts: number; below: number } = { posts: 2, below: 50 };
+export const GUARANTEE_RULE: { posts: number; below: number } = { posts: 3, below: 100 };
 
 export interface JudgedPost {
   id: string;
@@ -94,32 +94,37 @@ export type AccountVerdict =
  * Pass only the posts judged since the account last resumed or changed
  * hands, so that posts already acted on never count twice.
  */
-export function accountVerdict(posts: JudgedPost[]): AccountVerdict {
+export function accountVerdict(
+  posts: JudgedPost[],
+  rules: { pause: typeof PAUSE_RULE; guarantee: typeof GUARANTEE_RULE } = { pause: PAUSE_RULE, guarantee: GUARANTEE_RULE },
+): AccountVerdict {
+  const PAUSE = rules.pause;
+  const GUARANTEE = rules.guarantee;
   const last = (n: number) => (posts.length >= n ? posts.slice(-n) : null);
-  const g = last(GUARANTEE_RULE.posts);
-  if (g && g.every((p) => p.views < GUARANTEE_RULE.below)) {
+  const g = last(GUARANTEE.posts);
+  if (g && g.every((p) => p.views < GUARANTEE.below)) {
     const ids = g.map((p) => p.id);
     const views = g.map((p) => fr(p.views)).join(", ");
     if (g.some((p) => p.creatorFault)) {
       return {
         action: "REPLACE_CREATOR",
         postIds: ids,
-        reason: `${GUARANTEE_RULE.posts} publications de suite sous ${GUARANTEE_RULE.below} vues (${views}) avec une faute du créateur : le créateur est remplacé, pas de garantie`,
+        reason: `${GUARANTEE.posts} publications de suite sous ${GUARANTEE.below} vues (${views}) avec une faute du créateur : le créateur est remplacé, pas de garantie`,
       };
     }
     return {
       action: "GUARANTEE",
       postIds: ids,
       refund: g.reduce((s, p) => s + p.charge, 0),
-      reason: `${GUARANTEE_RULE.posts} publications de suite sous ${GUARANTEE_RULE.below} vues (${views}) sans faute du créateur : compte remplacé, crédits rendus`,
+      reason: `${GUARANTEE.posts} publications de suite sous ${GUARANTEE.below} vues (${views}) sans faute du créateur : compte remplacé, crédits rendus`,
     };
   }
-  const p = last(PAUSE_RULE.posts);
-  if (p && p.every((x) => x.views < PAUSE_RULE.below)) {
+  const p = last(PAUSE.posts);
+  if (p && p.every((x) => x.views < PAUSE.below)) {
     return {
       action: "PAUSE",
       postIds: p.map((x) => x.id),
-      reason: `${PAUSE_RULE.posts} publications de suite sous ${PAUSE_RULE.below} vues (${p.map((x) => fr(x.views)).join(", ")}) : pause, contrôle de l'équipe sous 24 h`,
+      reason: `${PAUSE.posts} publications de suite sous ${PAUSE.below} vues (${p.map((x) => fr(x.views)).join(", ")}) : pause, contrôle de l'équipe sous 24 h`,
     };
   }
   return { action: "NONE" };
