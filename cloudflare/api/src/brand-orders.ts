@@ -384,9 +384,10 @@ export function brandEscrowStatements(
       at,
     ),
     env.DB.prepare(
-      `INSERT INTO "Invoice" ("id","number","year","seq","advertiserId","brandOrderId","paymentId","transactionId","amount","currency","lines","method","createdAt")
-       SELECT ?, printf('VZF-%d-%06d', ?, n), ?, n, ?, ?, ?, ?, ?, ?, ?, ?, ?
-       FROM (SELECT COALESCE(MAX("seq"), 0) + 1 AS n FROM "Invoice" WHERE "year" = ?)
+      // The buyer is copied as they are now: the invoice never changes afterwards.
+      `INSERT INTO "Invoice" ("id","number","year","seq","advertiserId","brandOrderId","paymentId","transactionId","amount","currency","lines","method","createdAt","buyerName","buyerEmail","buyerCountry")
+       SELECT ?, printf('VZF-%d-%06d', ?, n), ?, n, ?, ?, ?, ?, ?, ?, ?, ?, ?, u."firstName", u."email", u."country"
+       FROM (SELECT COALESCE(MAX("seq"), 0) + 1 AS n FROM "Invoice" WHERE "year" = ?) JOIN "User" u ON u."id" = ?
        WHERE changes() = 1`,
     ).bind(
       randomUUID(),
@@ -402,6 +403,7 @@ export function brandEscrowStatements(
       payment.method,
       at,
       year,
+      order.advertiserId,
     ),
   ];
 }
@@ -847,10 +849,11 @@ myBrandOrders.get("/invoices/:number", async (c) => {
     paymentReference: payment?.reference ?? null,
     beforeTax: true,
     buyer: {
-      name: buyer.firstName,
-      email: buyer.email,
+      // As invoiced; older invoices read the account.
+      name: invoice.buyerName ?? buyer.firstName,
+      email: invoice.buyerEmail ?? buyer.email,
       phone: buyer.phone,
-      country: buyer.country,
+      country: invoice.buyerCountry ?? buyer.country,
     },
   });
 });

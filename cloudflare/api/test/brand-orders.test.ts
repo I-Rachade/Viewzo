@@ -434,6 +434,6 @@ describe("Comptes Marque · données de la marque", () => {
     expect(await db().brandAccountOrder.findUnique({ where: { id: draft.body.id } })).toBeNull();
     const kept = await db().brandAccountOrder.findUniqueOrThrow({ where: { id: paid.id } });
     expect(kept).toMatchObject({ budget: 56_000, whatsapp: null, contractIp: null });
-    expect(await db().invoice.count({ where: { brandOrderId: paid.id } })).toBe(1);
+    expect(await db().invoice.findFirstOrThrow({ where: { brandOrderId: paid.id } })).toMatchObject({ buyerEmail: user.email, buyerCountry: "TG" });
   });
 });
