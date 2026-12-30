@@ -15,6 +15,9 @@ const SECURITY_HEADERS = [
       }`,
       "style-src 'self' 'unsafe-inline'",
       `img-src 'self' data: blob: ${API_URL} https:`,
+      // Videos read with the member's token play from blob: links (warm-up
+      // proofs, the live wall); campaign files come from the API.
+      `media-src 'self' blob: ${API_URL}`,
       `connect-src 'self' ${API_URL}`,
       "font-src 'self' data:",
       "frame-ancestors 'none'",

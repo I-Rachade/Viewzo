@@ -23,6 +23,7 @@ import { brandEarnings, brandReports, staffBrandMeasure, walletSources } from ".
 import { brandOrders, myBrandOrders, staffBrandOrders } from "./brand-orders";
 import { creatorBrand, staffBrandReview } from "./brand-missions";
 import { probe } from "./probe";
+import { liveWall, staffLiveWall } from "./live-wall";
 import { limit } from "./ratelimit";
 import { books } from "./books";
 import { people } from "./people";
@@ -128,6 +129,8 @@ app.route("/connections", connectionCallbacks);
 app.route("/me/live", sellerLive);
 app.route("/me/live-tasks", creatorLive);
 app.route("/staff/live", staffLive);
+app.route("/staff/live-wall", staffLiveWall);
+app.route("/live-wall", liveWall);
 app.route("/market/lives", marketLives);
 app.route("/market", market);
 app.route("/files/shop", shopImages);

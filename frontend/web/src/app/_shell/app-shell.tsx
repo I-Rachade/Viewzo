@@ -251,6 +251,12 @@ function staffMenu(
       title: "Suivre",
       items: [
         {
+          href: "/staff/mur",
+          label: "Mur en direct",
+          short: "Mur",
+          icon: "live",
+        },
+        {
           href: "/staff/utilisateurs",
           label: "Utilisateurs",
           short: "Personnes",
