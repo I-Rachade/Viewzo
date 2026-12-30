@@ -93,7 +93,9 @@ describe("campaigns", () => {
     const opened = await SELF.fetch(`https://api.test${link.pathname}${link.search}`);
     expect(opened.status).toBe(200);
     expect(opened.headers.get("content-type")).toBe("image/png");
-    const forged = await SELF.fetch(`https://api.test${link.pathname}${link.search.replace(/sig=./, "sig=A")}`);
+    // Change the first character of the signature, to one it surely is not.
+    const forgedSearch = link.search.replace(/sig=(.)/, (_, ch: string) => `sig=${ch === "A" ? "B" : "A"}`);
+    const forged = await SELF.fetch(`https://api.test${link.pathname}${forgedSearch}`);
     expect(forged.status).toBe(404);
 
     const other = await advertiser();
