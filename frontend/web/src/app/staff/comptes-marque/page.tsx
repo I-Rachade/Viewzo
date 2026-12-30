@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   BRAND_NETWORK_LABELS,
+  PausedWarmup,
   ProfileToCheck,
   staffBrandReviewApi,
   WarmupToCheck,
@@ -34,10 +35,13 @@ const REJECT_IDEAS = [
 // warm-up days with proofs (days 3 and 7), step 57.
 export default function BrandReviewPage() {
   const me = useMember();
-  const [view, setView] = useState<"profiles" | "warmups">("profiles");
+  const [view, setView] = useState<"profiles" | "warmups" | "paused">(
+    "profiles",
+  );
   const [data, setData] = useState<{
     profiles: ProfileToCheck[];
     warmups: WarmupToCheck[];
+    paused: PausedWarmup[];
   } | null>(null);
   const loadProfiles = useCallback(
     () => staffBrandReviewApi.queue().then((d) => (setData(d), d.profiles)),
@@ -47,10 +51,16 @@ export default function BrandReviewPage() {
     () => staffBrandReviewApi.queue().then((d) => (setData(d), d.warmups)),
     [],
   );
+  const loadPaused = useCallback(
+    () => staffBrandReviewApi.queue().then((d) => (setData(d), d.paused)),
+    [],
+  );
   const profiles = useQueue(loadProfiles, me?.refresh);
   const warmups = useQueue(loadWarmups, me?.refresh);
+  const paused = useQueue(loadPaused, me?.refresh);
   if (!me) return <LoadingCard />;
-  const queue = view === "profiles" ? profiles : warmups;
+  const queue =
+    view === "profiles" ? profiles : view === "warmups" ? warmups : paused;
   return (
     <div className="page">
       <PageHead
@@ -73,6 +83,7 @@ export default function BrandReviewPage() {
         options={[
           { key: "profiles", label: "Profils créés" },
           { key: "warmups", label: "Échauffement avec preuves" },
+          { key: "paused", label: "En pause" },
         ]}
       />
       {view === "profiles" ? (
@@ -100,6 +111,34 @@ export default function BrandReviewPage() {
                 profiles.act(() =>
                   staffBrandReviewApi.decideProfile(p.id, decision, reason),
                 )
+              }
+            />
+          )}
+        </Desk>
+      ) : view === "paused" ? (
+        <Desk
+          label="En pause"
+          items={paused.items}
+          line={(a) => ({
+            id: a.id,
+            title: `${a.brandName} · ${BRAND_NETWORK_LABELS[a.network]} @${a.handle ?? "?"}`,
+            detail: [a.creator?.firstName, a.pauseReason]
+              .filter(Boolean)
+              .join(" · "),
+          })}
+          empty={{
+            icon: "clock",
+            title: "Aucun échauffement en pause",
+            text: "Un échauffement s’arrête ici après deux jours manqués de suite.",
+          }}
+        >
+          {(a) => (
+            <PausedFile
+              a={a}
+              busy={paused.busy}
+              canDecide={me.moderates}
+              resume={(reason) =>
+                paused.act(() => staffBrandReviewApi.resume(a.id, reason))
               }
             />
           )}
@@ -376,6 +415,77 @@ function WarmupFile({
             onClick={reject}
           >
             Refuser
+          </button>
+        </div>
+      ) : (
+        <p className="muted">Lecture seule pour ton rôle.</p>
+      )}
+    </section>
+  );
+}
+
+function PausedFile({
+  a,
+  busy,
+  canDecide,
+  resume,
+}: {
+  a: PausedWarmup;
+  busy: boolean;
+  canDecide: boolean;
+  resume: (reason: string) => void;
+}) {
+  const { ask, dialog } = useAsk();
+  async function takeBack() {
+    const reason = await ask({
+      title: "Reprendre l’échauffement ?",
+      text: "Il reprend là où il s’était arrêté ; les jours manqués avant aujourd’hui ne comptent plus pour la pause.",
+      action: "Reprendre",
+      reason: {
+        label: "Ce que le créateur t’a dit",
+        ideas: ["Joint au téléphone, il reprend aujourd’hui"],
+      },
+    });
+    if (reason) resume(reason);
+  }
+  return (
+    <section className="panel file">
+      {dialog}
+      <div className="panel-head">
+        <div>
+          <h2>
+            {a.brandName} · {BRAND_NETWORK_LABELS[a.network]} @{a.handle}
+          </h2>
+          <p className="muted">
+            {[a.city, a.pauseReason].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        {a.profileUrl && (
+          <a
+            className="button small secondary"
+            href={a.profileUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Ouvrir le profil
+          </a>
+        )}
+      </div>
+      <Facts
+        lines={[
+          ["Créateur", a.creator?.firstName ?? "—"],
+          ["Téléphone", a.creator?.phone ?? "—"],
+        ]}
+      />
+      {canDecide ? (
+        <div className="file-actions">
+          <button
+            type="button"
+            className="small"
+            disabled={busy}
+            onClick={takeBack}
+          >
+            Reprendre l’échauffement
           </button>
         </div>
       ) : (

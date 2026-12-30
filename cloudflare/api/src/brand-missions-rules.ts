@@ -282,7 +282,9 @@ export function sessionMinutes(startedAt: Date, endedAt: Date) {
  * days in a row send the account to the team.
  */
 export function warmupProgress(
-  input: { startDate: string; today: string; sessions: SessionFact[] },
+  // resumedOn: the day the team took the warm-up back after a pause; the
+  // days missed before it are already dealt with.
+  input: { startDate: string; today: string; sessions: SessionFact[]; resumedOn?: string | null },
   r: Pick<MissionRules, "warmupDays" | "sessionsPerDay" | "sessionMinutes" | "proofDays" | "missedDaysForReview">,
 ): WarmupProgress {
   const byDate = new Map<string, SessionFact[]>();
@@ -322,7 +324,7 @@ export function warmupProgress(
       videoSent = video;
       days.push({ date, status: "IN_PROGRESS", sessions: full.length });
     } else {
-      run += 1;
+      if (!input.resumedOn || date >= input.resumedOn) run += 1;
       days.push({ date, status: "MISSED", sessions: full.length });
     }
     if (date === input.today && enough) sessionsToday = full.length;

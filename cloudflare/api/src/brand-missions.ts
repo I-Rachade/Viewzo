@@ -67,6 +67,7 @@ const ACCOUNT_SELECT = {
   status: true,
   statusReason: true,
   warmupStartedAt: true,
+  warmupResumedAt: true,
   order: { select: { brandName: true, advertiserId: true, status: true } },
 } as const;
 
@@ -216,6 +217,7 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
       {
         startDate: localDate(a.warmupStartedAt, timeZone),
         today: localDate(now, timeZone),
+        resumedOn: a.warmupResumedAt ? localDate(a.warmupResumedAt, timeZone) : null,
         sessions: sessions.map((s) => ({
           date: s.localDate,
           minutes: s.minutes,
@@ -720,6 +722,7 @@ async function progressOf(db: Db, a: NonNullable<AccountRow>, rules: MissionRule
     {
       startDate: localDate(a.warmupStartedAt!, timeZone),
       today: localDate(now, timeZone),
+      resumedOn: a.warmupResumedAt ? localDate(a.warmupResumedAt, timeZone) : null,
       sessions: sessions.map((s) => ({
         date: s.localDate,
         minutes: s.minutes,
@@ -960,7 +963,7 @@ staffBrandReview.get("/", requireBrandPermission("read"), async (c) => {
   const db = prismaFor(c.env);
   const countries = countryScope(c.var.staff);
   const inScope = countries ? { country: { in: countries } } : {};
-  const [profiles, warmups] = await Promise.all([
+  const [profiles, warmups, paused] = await Promise.all([
     db.brandAccount.findMany({
       where: { status: "PROFILE_REVIEW", ...inScope },
       select: { ...ACCOUNT_SELECT, updatedAt: true },
@@ -992,11 +995,18 @@ staffBrandReview.get("/", requireBrandPermission("read"), async (c) => {
       orderBy: { startedAt: "asc" },
       take: 200,
     }),
+    // Warm-ups paused after missed days, to take back once the creator is reached.
+    db.brandAccount.findMany({
+      where: { status: "PAUSED", activatedAt: null, warmupStartedAt: { not: null }, ...inScope },
+      select: { ...ACCOUNT_SELECT, pausedAt: true, pauseReason: true },
+      orderBy: { pausedAt: "asc" },
+      take: 100,
+    }),
   ]);
   const people = await db.user.findMany({
     where: {
       id: {
-        in: profiles.map((a) => a.creatorId).filter((x): x is string => !!x),
+        in: [...profiles, ...paused].map((a) => a.creatorId).filter((x): x is string => !!x),
       },
     },
     select: { id: true, firstName: true, phone: true },
@@ -1033,6 +1043,17 @@ staffBrandReview.get("/", requireBrandPermission("read"), async (c) => {
         city: s.account.city,
         profileUrl: s.account.handle ? safeProfileUrl(s.account.network, s.account.handle) : null,
       },
+    })),
+    paused: paused.map((a) => ({
+      id: a.id,
+      brandName: a.order.brandName,
+      network: a.network,
+      city: a.city,
+      handle: a.handle,
+      profileUrl: a.handle ? (a.link ?? safeProfileUrl(a.network, a.handle)) : null,
+      pausedAt: a.pausedAt,
+      pauseReason: a.pauseReason,
+      creator: people.find((p) => p.id === a.creatorId) ?? null,
     })),
   });
 });
@@ -1168,6 +1189,46 @@ staffBrandReview.post("/warmups/:id", requireBrandPermission("validateWarmup"), 
     });
   }
   await afterWarmupChange(env, s.accountId, now);
+  return c.json({ ok: true });
+});
+
+/** Take back a warm-up paused after missed days: it goes on where it stopped. */
+staffBrandReview.post("/accounts/:id/resume", requireBrandPermission("validateWarmup"), async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const dto = await body<{ reason: string }>(c, { reason: { rules: [isString, maxLength(500)] } });
+  const env = c.env;
+  const db = prismaFor(env);
+  const a = await loadAccount(db, id);
+  if (!a || a.status !== "PAUSED" || !a.warmupStartedAt || !a.creatorId) fail(404, "Aucun échauffement en pause ici");
+  const activated = await db.brandAccount.findUnique({ where: { id }, select: { activatedAt: true } });
+  if (activated?.activatedAt) fail(409, "Ce compte a fini son échauffement : la reprise se fait ailleurs");
+  assertCountry(c.var.staff, a.country);
+  assertNotSelf(c.var.staff, a.creatorId);
+  if (a.order.advertiserId) assertNotSelf(c.var.staff, a.order.advertiserId);
+  const now = new Date();
+  const [moved] = await env.DB.batch(
+    moveStatements(
+      env,
+      {
+        machine: "BrandAccount",
+        id,
+        from: "PAUSED",
+        to: "WARMUP",
+        actor: c.var.staff,
+        reason: dto.reason,
+        set: { warmupResumedAt: now, pausedAt: null, pauseReason: null, statusReason: null },
+        action: "brandaccount.warmup_resumed",
+      },
+      now,
+    ),
+  );
+  if (moved.meta.changes !== 1) fail(409, "Quelqu’un a décidé avant toi, recharge la file");
+  await notify(env, a.creatorId, {
+    type: "BRAND_UPDATE",
+    title: `${a.order.brandName} : échauffement repris`,
+    body: "Tu reprends là où tu t’étais arrêté. Fais tes sessions dès aujourd’hui.",
+    link: `/comptes-marque/${id}`,
+  });
   return c.json({ ok: true });
 });
 

@@ -393,6 +393,15 @@ describe("Comptes Marque · missions des créateurs (phase 6)", () => {
     expect(paused.status).toBe("PAUSED");
     expect(paused.pauseReason).toContain("2 jours");
 
+    // The team takes it back: the old missed days no longer pause it.
+    const mod = await staff("MODERATOR");
+    expect((await call("GET", "/staff/brand-review", mod.token)).body.paused.some((p: any) => p.id === id)).toBe(true);
+    expect((await call("POST", `/staff/brand-review/accounts/${id}/resume`, mod.token, { reason: "" })).status).toBe(400);
+    expect((await call("POST", `/staff/brand-review/accounts/${id}/resume`, mod.token, { reason: "Joint au téléphone, elle reprend" })).status).toBe(200);
+    await db().brandAccount.update({ where: { id }, data: { warmupResumedAt: new Date("2027-01-06T10:00:00Z") } });
+    await warmupJobs(env, new Date("2027-01-06T11:00:00Z"));
+    expect((await db().brandAccount.findUniqueOrThrow({ where: { id } })).status).toBe("WARMUP");
+
     const other = await creator();
     const told = await announceMissions(env, order.id);
     expect(told).toBeGreaterThanOrEqual(1);

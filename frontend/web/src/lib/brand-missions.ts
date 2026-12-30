@@ -129,6 +129,22 @@ export interface WarmupToCheck {
   };
 }
 
+export interface PausedWarmup {
+  id: string;
+  brandName: string;
+  network: BrandNetwork;
+  city: string | null;
+  handle: string | null;
+  profileUrl: string | null;
+  pausedAt: string | null;
+  pauseReason: string | null;
+  creator: {
+    id: string;
+    firstName: string | null;
+    phone: string | null;
+  } | null;
+}
+
 async function blob(path: string) {
   const res = await send(path, {});
   if (!res.ok) await parse(res);
@@ -167,8 +183,15 @@ export const brandMissionsApi = {
 
 export const staffBrandReviewApi = {
   queue: () =>
-    call<{ profiles: ProfileToCheck[]; warmups: WarmupToCheck[] }>(
-      "/staff/brand-review",
+    call<{
+      profiles: ProfileToCheck[];
+      warmups: WarmupToCheck[];
+      paused: PausedWarmup[];
+    }>("/staff/brand-review"),
+  resume: (id: string, reason: string) =>
+    call<{ ok: true }>(
+      `/staff/brand-review/accounts/${id}/resume`,
+      post({ reason }),
     ),
   decideProfile: (id: string, decision: "VALIDATE" | "FIX", reason?: string) =>
     call<{ ok: true }>(
