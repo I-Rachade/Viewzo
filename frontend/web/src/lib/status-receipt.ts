@@ -177,8 +177,16 @@ export async function drawStatusReceipt(r: StatusReceipt): Promise<Blob> {
     g.font = `800 120px ${display}`;
     g.fillText("Payé.", 90, y);
   } else {
-    g.font = `800 150px ${display}`;
     const figure = count(r.amount);
+    // Smaller for large sums, so "FCFA" still fits on the line.
+    let size = 150;
+    g.font = `800 64px ${display}`;
+    const unit = g.measureText("FCFA").width + 18;
+    do {
+      g.font = `800 ${size}px ${display}`;
+      size -= 6;
+    } while (size > 70 && g.measureText(figure).width + unit > W - 180);
+    g.fillStyle = t.text;
     g.fillText(figure, 90, y);
     const w = g.measureText(figure).width;
     g.fillStyle = "#1FA971";
@@ -192,19 +200,21 @@ export async function drawStatusReceipt(r: StatusReceipt): Promise<Blob> {
   g.fillStyle = t.accent;
   g.fillText("mes vues.", 90, y + 68);
 
+  // With the amount hidden, no receipt number: the public check answers
+  // yes or no on an amount, which would let anyone guess the hidden one.
+  const rows: [string, string][] = [
+    ["Retiré sur", r.operator],
+    ["Le", day(r.paidAt)],
+    ...(r.hideAmount ? [] : [["Reçu n°", r.reference] as [string, string]]),
+  ];
   // The card: where and when, and the receipt number.
   const top = 1040;
   g.fillStyle = t.card;
-  roundRect(g, 90, top, W - 180, 300, 40);
+  roundRect(g, 90, top, W - 180, 40 + rows.length * 86 + 4, 40);
   g.fill();
   g.strokeStyle = t.line;
   g.lineWidth = 2;
   g.stroke();
-  const rows: [string, string][] = [
-    ["Retiré sur", r.operator],
-    ["Le", day(r.paidAt)],
-    ["Reçu n°", r.reference],
-  ];
   rows.forEach(([name, value], i) => {
     const ry = top + 70 + i * 86;
     g.font = `500 34px ${body}`;
@@ -235,10 +245,12 @@ export async function drawStatusReceipt(r: StatusReceipt): Promise<Blob> {
   g.font = `500 32px ${body}`;
   g.fillText("viewzo.app", 140, cta + 236);
 
-  g.fillStyle = t.muted;
-  g.font = `500 26px ${body}`;
-  g.textAlign = "center";
-  g.fillText(`Vérifier ce reçu : viewzo.app/verifier · ${r.reference}`, W / 2, 1830);
+  if (!r.hideAmount) {
+    g.fillStyle = t.muted;
+    g.font = `500 26px ${body}`;
+    g.textAlign = "center";
+    g.fillText(`Vérifier ce reçu : viewzo.app/verifier · ${r.reference}`, W / 2, 1830);
+  }
 
   return new Promise((done, fail) =>
     c.toBlob((b) => (b ? done(b) : fail(new Error("Image impossible"))), "image/png"),

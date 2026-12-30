@@ -55,11 +55,14 @@ void main() {
     expect(find.textContaining('Mensah'), findsNothing);
     expect(find.textContaining('90123456'), findsNothing);
     expect(find.text('Wave'), findsOneWidget);
+    expect(find.text('VZR0123456789ABCDEF'), findsOneWidget);
     expect(find.text('gagnés avec'), findsOneWidget);
     expect(find.textContaining('12'), findsWidgets);
 
     await tapOn(tester, find.text('Cacher le montant'));
     expect(find.text('Payé.'), findsOneWidget);
+    // No receipt number either: the public check would give the amount away.
+    expect(find.textContaining('VZR0123'), findsNothing);
     expect(find.text('gagnés avec'), findsNothing);
     expect(find.textContaining('12\u00a0500'), findsNothing);
 

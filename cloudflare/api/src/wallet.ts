@@ -860,9 +860,11 @@ payments.get("/minimum", async (c) => c.json({ minWithdrawal: await currentMinWi
 /**
  * Public check of a shared pay receipt. The answer never gives the amount,
  * the number or the full name: only whether the amount read on the image is
- * the one sent, when, and the creator's first name.
+ * the one sent, when, and the creator's first name (its first word). The
+ * image with the amount hidden carries no receipt number, so the yes/no on
+ * the amount cannot be used to guess it.
  */
-payments.get("/receipts/:reference", limit("CHECK_LIMIT"), async (c) => {
+payments.get("/receipts/:reference", limit("RECEIPT_LIMIT"), async (c) => {
   const payment = await prismaFor(c.env).payment.findUnique({
     where: { reference: c.req.param("reference").trim().toUpperCase() },
     include: { user: { select: { firstName: true } } },
@@ -874,7 +876,7 @@ payments.get("/receipts/:reference", limit("CHECK_LIMIT"), async (c) => {
   return c.json({
     valid: true,
     paidAt: payment.completedAt,
-    firstName: payment.user.firstName,
+    firstName: payment.user.firstName?.trim().split(/\s+/)[0] || null,
     amountMatches: Number.isInteger(typed) && typed > 0 ? typed === payment.amount : null,
   });
 });

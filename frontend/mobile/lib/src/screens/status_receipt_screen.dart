@@ -67,6 +67,8 @@ class _StatusReceiptScreenState extends State<StatusReceiptScreen> {
         data!.buffer.asUint8List(),
         'viewzo-recu-${widget.payment.reference}.png',
       );
+    } catch (_) {
+      if (mounted) showVzToast(context, 'L’image n’a pas pu être créée.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -126,8 +128,9 @@ class _StatusReceiptScreenState extends State<StatusReceiptScreen> {
           ),
           const SizedBox(height: 14),
           const Hint(
-            'Ni ton numéro ni ton nom de famille n’apparaissent. Le numéro du '
-            'reçu permet à chacun de vérifier qu’il est vrai.',
+            'Ni ton numéro ni ton nom de famille n’apparaissent. Avec le '
+            'montant affiché, le numéro du reçu permet à chacun de vérifier '
+            'qu’il est vrai.',
           ),
           const SizedBox(height: 14),
           VzButton(
@@ -182,7 +185,9 @@ class StatusReceiptCard extends StatelessWidget {
     final rows = [
       ('Retiré sur', operatorLabel(payment.operator)),
       ('Le', day(payment.completedAt ?? payment.createdAt)),
-      ('Reçu n°', payment.reference),
+      // With the amount hidden, no receipt number: the public check answers
+      // yes or no on an amount, which would let anyone guess the hidden one.
+      if (!hideAmount) ('Reçu n°', payment.reference),
     ];
     return MediaQuery(
       // Its own sizes, whatever the phone's text setting.
@@ -329,12 +334,13 @@ class StatusReceiptCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 26),
-                Center(
-                  child: Text(
-                    'Vérifier ce reçu : viewzo.app/verifier · ${payment.reference}',
-                    style: dm(26, muted),
+                if (!hideAmount)
+                  Center(
+                    child: Text(
+                      'Vérifier ce reçu : viewzo.app/verifier · ${payment.reference}',
+                      style: dm(26, muted),
+                    ),
                   ),
-                ),
               ],
             ),
           ],

@@ -40,7 +40,12 @@ function Check() {
       setResult(await receiptApi.check(reference, Number(amount) || undefined));
     } catch (err) {
       setResult(null);
-      setError((err as Error).message);
+      const status = (err as { status?: number }).status;
+      setError(
+        status === 429
+          ? "Trop d’essais. Réessaie dans une minute."
+          : (err as Error).message,
+      );
     } finally {
       setBusy(false);
     }

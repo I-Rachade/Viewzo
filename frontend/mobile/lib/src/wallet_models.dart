@@ -222,6 +222,7 @@ const _operatorLabels = {
   'AIRTEL': 'Airtel Money',
   'AIRTELTIGO': 'AirtelTigo Money',
   'VODAFONE': 'Telecel Cash',
+  'MPS': 'M-Pesa',
 };
 
 /// "ORANGEMONEY" → "Orange Money"; unknown codes as they are.

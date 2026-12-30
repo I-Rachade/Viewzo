@@ -25,8 +25,13 @@ export function StatusShare({
   const [image, setImage] = useState<{ blob: Blob; url: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
+  // The last preview's address, freed when a new one replaces it or on leaving.
+  useEffect(() => () => setImage((last) => {
+    if (last) URL.revokeObjectURL(last.url);
+    return null;
+  }), []);
+
   useEffect(() => {
-    let url: string | null = null;
     let gone = false;
     drawStatusReceipt({
       amount: payment.amount,
@@ -40,14 +45,17 @@ export function StatusShare({
     }).then(
       (blob) => {
         if (gone) return;
-        url = URL.createObjectURL(blob);
-        setImage({ blob, url });
+        const url = URL.createObjectURL(blob);
+        setImage((last) => {
+          if (last) URL.revokeObjectURL(last.url);
+          return { blob, url };
+        });
+        setNote(null);
       },
       () => setNote("L’image n’a pas pu être créée sur cet appareil."),
     );
     return () => {
       gone = true;
-      if (url) URL.revokeObjectURL(url);
     };
   }, [payment, firstName, theme, hideAmount]);
 
@@ -67,8 +75,8 @@ export function StatusShare({
         <h2>Partager sur mon statut</h2>
       </div>
       <p className="hint">
-        Ni ton numéro ni ton nom de famille n’apparaissent. Le numéro du reçu
-        permet à chacun de vérifier qu’il est vrai.
+        Ni ton numéro ni ton nom de famille n’apparaissent. Avec le montant
+        affiché, le numéro du reçu permet à chacun de vérifier qu’il est vrai.
       </p>
       <div className="status-share-body">
         {image ? (

@@ -102,6 +102,7 @@ const OPERATOR_LABELS: Record<string, string> = {
   AIRTEL: "Airtel Money",
   AIRTELTIGO: "AirtelTigo Money",
   VODAFONE: "Telecel Cash",
+  MPS: "M-Pesa",
 };
 
 /** "ORANGEMONEY" → "Orange Money"; unknown codes as they are. */
