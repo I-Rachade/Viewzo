@@ -140,7 +140,7 @@ describe("Comptes Marque · missions des créateurs (phase 6)", () => {
     expect(first.status).toBe(201);
     expect(first.body).toMatchObject({ id: accounts[0].id, status: "ASSIGNED", pay: { total: 3600 } });
     expect(first.body.steps.map((s: any) => s.key)).toEqual(["EMAIL", "CREATE", "BIO", "PHOTO", "LINK"]);
-    expect(first.body.steps[2].copy).toMatch(/Partenaire de Kiosque · VZ-\d{6}$/);
+    expect(first.body.steps[2].copy).toMatch(/Partenaire de Kiosque · VZ-M\d{6}$/);
 
     // The country raises the pay afterwards: what a accepted stays.
     await db().brandAccountSettings.update({

@@ -354,7 +354,7 @@ export async function payOwed(env: Env, accountId: string, now = new Date()) {
   if (paidNow.length) {
     const total = paidNow.reduce((t, e) => t + e.amount, 0);
     await notify(env, a.creatorId, {
-      type: "POST_VALIDATED",
+      type: "BRAND_UPDATE",
       title: `+${total.toLocaleString("fr-FR")} FCFA crédités`,
       body: paidNow.map((e) => e.note).join(" · "),
       link: `/comptes-marque/${a.id}`,
@@ -679,7 +679,7 @@ export async function afterWarmupChange(env: Env, accountId: string, now = new D
       moveStatements(env, { machine: "BrandAccount", id: accountId, from: "WARMUP", to: "ACTIVE", actor: null, set: { activatedAt: now }, action: "brandaccount.warmup_done" }, now),
     );
     await notify(env, a.creatorId, {
-      type: "ACCOUNT_REVIEWED",
+      type: "BRAND_UPDATE",
       title: `${a.order.brandName} : compte actif`,
       body: "L’échauffement est validé. Les premières publications arrivent bientôt.",
       link: `/comptes-marque/${accountId}`,
@@ -786,7 +786,7 @@ staffBrandReview.post("/profiles/:id", requireBrandPermission("verifyProfile"), 
   if (a.creatorId) {
     if (dto.decision === "VALIDATE") await payOwed(env, id, now);
     await notify(env, a.creatorId, {
-      type: "ACCOUNT_REVIEWED",
+      type: "BRAND_UPDATE",
       title: dto.decision === "VALIDATE" ? `${a.order.brandName} : compte validé` : `${a.order.brandName} : à corriger`,
       body: dto.decision === "VALIDATE" ? "L’échauffement commence aujourd’hui : 2 sessions de 15 minutes par jour." : reason,
       link: `/comptes-marque/${id}`,
@@ -830,7 +830,7 @@ staffBrandReview.post("/warmups/:id", requireBrandPermission("validateWarmup"), 
   if (res.meta.changes !== 1) fail(409, "Quelqu’un a décidé avant toi, recharge la file");
   if (dto.decision === "REJECT") {
     await notify(env, s.creatorId, {
-      type: "ACCOUNT_REVIEWED",
+      type: "BRAND_UPDATE",
       title: `${s.account.order.brandName} : jour ${s.day} à refaire`,
       body: reason,
       link: `/comptes-marque/${s.accountId}`,
@@ -916,7 +916,7 @@ export async function warmupJobs(env: Env, now = new Date()) {
       await env.DB.batch(
         moveStatements(env, { machine: "BrandAccount", id: a.id, from: "WARMUP", to: "PAUSED", actor: null, reason, set: { pausedAt: now, pauseReason: reason, statusReason: reason }, action: "brandaccount.warmup_missed" }, now),
       );
-      await notify(env, a.creatorId!, { type: "ACCOUNT_REVIEWED", title: `${a.order.brandName} : échauffement en pause`, body: `${reason}. L’équipe va te contacter.`, link: `/comptes-marque/${a.id}` });
+      await notify(env, a.creatorId!, { type: "BRAND_UPDATE", title: `${a.order.brandName} : échauffement en pause`, body: `${reason}. L’équipe va te contacter.`, link: `/comptes-marque/${a.id}` });
       continue;
     }
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
