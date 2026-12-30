@@ -119,7 +119,7 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
   add(lives, "Une de tes ventes en live n’est pas terminée", "/live");
   add(liveSessions, "Un live que tu as accepté n’est pas terminé");
   add(deliveries, "Une livraison de ta boutique n’est pas terminée", "/boutique");
-  add(brandOrders, "Une de tes commandes de comptes marque n’est pas terminée", "/comptes-marque");
+  add(brandOrders, "Une de tes commandes de comptes marque n’est pas terminée", "/comptes-marque/commandes");
   return { blockers, forfeited: Math.max(0, available < minimum ? available : 0) };
 }
 

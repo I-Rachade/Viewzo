@@ -58,13 +58,15 @@ const WALLET: Item = {
 // Module VIDEO_STUDIO, for both sides.
 const STUDIO: Item = { href: "/studio", label: "Studio vidéo", short: "Studio", icon: "play" };
 
-function itemsFor(
-  mode: Mode,
-  live: boolean,
-  market: boolean,
-  studio: boolean,
-  brandAccounts = false,
-): Item[] {
+const BRAND_MISSIONS: Item = {
+  href: "/comptes-marque",
+  label: "Comptes marque",
+  short: "Marques",
+  icon: "shield",
+  match: ["/comptes-marque/"],
+};
+
+function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean, brand = false): Item[] {
   return mode === "ADVERTISER"
     ? [
         HOME,
@@ -75,14 +77,14 @@ function itemsFor(
           match: ["/campaigns/"],
         },
         // Module COMPTES_MARQUE: accounts run for the brand by creators.
-        ...(brandAccounts
+        ...(brand
           ? [
               {
-                href: "/comptes-marque",
+                href: "/comptes-marque/commandes",
                 label: "Comptes marque",
                 short: "Comptes",
                 icon: "at",
-                match: ["/comptes-marque/"],
+                match: ["/comptes-marque/commandes/", "/comptes-marque/commander", "/comptes-marque/facture/"],
               } satisfies Item,
             ]
           : []),
@@ -129,6 +131,7 @@ function itemsFor(
           match: ["/competences"],
         },
         ...(OAUTH_CONNECTIONS ? [CONNECTIONS] : []),
+        ...(brand ? [BRAND_MISSIONS] : []),
         ...(live
           ? [
               {
@@ -171,6 +174,7 @@ function staffMenu(
   staff: StaffOverview | null,
   live: boolean,
   market: boolean,
+  brand = false,
 ): { title?: string; items: Item[] }[] {
   const role = staff?.me.staffRole;
   const pays = !!role && CAN_PAY.includes(role);
@@ -204,6 +208,19 @@ function staffMenu(
           icon: "at",
           count: staff?.accounts,
         },
+        ...when(brand, {
+          href: "/staff/comptes-marque",
+          label: "Comptes marque",
+          short: "Marques",
+          icon: "shield",
+        }),
+        // Orders paid by brands, to check before creators see them.
+        ...when(brand, {
+          href: "/staff/comptes-marque/commandes",
+          label: "Commandes de comptes",
+          short: "Commandes",
+          icon: "card",
+        }),
         {
           href: "/staff/identites",
           label: "Identités",
@@ -336,7 +353,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const liveOn = modules.includes("LIVE_SALES");
   const marketOn = modules.includes("MARKETPLACE");
   const studioOn = modules.includes("VIDEO_STUDIO");
-  const brandOn = modules.includes("COMPTES_MARQUE");
   const waiting = (href: string) =>
     todo.filter((t) => {
       const page = webLink(t.link)?.split("?")[0];
@@ -344,6 +360,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         t.side === mode && (page === href || page?.startsWith(`${href}/`))
       );
     }).length;
+  const brandOn = modules.includes("COMPTES_MARQUE");
   const main = itemsFor(mode, liveOn, marketOn, studioOn, brandOn).map((item) => ({
     ...item,
     count: waiting(item.href),
@@ -378,7 +395,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     pathname === item.href ||
     !!item.match?.some((m) => pathname.startsWith(m));
 
-  const groups = atWork ? staffMenu(staff, liveOn, marketOn) : [];
+  const groups = atWork ? staffMenu(staff, liveOn, marketOn, brandOn) : [];
   const tabs = atWork
     ? groups.flatMap((g) => g.items).filter((i) => STAFF_TABS.includes(i.href))
     : [...main.filter((item) => TABS[mode].includes(item.href)), profile];

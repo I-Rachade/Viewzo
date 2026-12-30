@@ -235,11 +235,11 @@ class _HomeScreenState extends State<HomeScreen>
         _push((store) => CreatorLivesScreen(store: store));
       case ['lives', final id]:
         _push((store) => CreatorLiveScreen(store: store, sessionId: id));
-      case ['comptes-marque'] when _store!.brandAccountsOn:
+      // The brand's orders; the creators' side of /comptes-marque stays below.
+      case ['comptes-marque', 'commandes'] when _store!.brandAccountsOn:
         _push((store) => BrandOrdersScreen(store: store));
-      case ['comptes-marque', 'commander' || 'facture', ...]:
-        openSite(link);
-      case ['comptes-marque', final id] when _store!.brandAccountsOn:
+      case ['comptes-marque', 'commandes', final id]
+          when _store!.brandAccountsOn:
         _push((store) => BrandOrderScreen(store: store, id: id));
       case ['marche']:
         _push((store) => MarketScreen(store: store));

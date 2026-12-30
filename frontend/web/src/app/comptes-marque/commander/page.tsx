@@ -206,7 +206,7 @@ function Order() {
         <PageHead title={`Commande ${order.code}`} />
         <section className="panel">
           <Empty icon="check" title="Cette commande ne se modifie plus">
-            <Link className="button" href={`/comptes-marque/${order.id}`}>
+            <Link className="button" href={`/comptes-marque/commandes/${order.id}`}>
               Voir la commande
             </Link>
           </Empty>
@@ -275,7 +275,7 @@ function Order() {
         window.location.assign(result.checkoutUrl);
         return;
       }
-      router.push(`/comptes-marque/${order!.id}?paye=1`);
+      router.push(`/comptes-marque/commandes/${order!.id}?paye=1`);
     } catch (e) {
       fail(e);
       setBusy(false);
@@ -322,7 +322,7 @@ function Order() {
           </span>
         }
       >
-        <Link className="button secondary small" href="/comptes-marque">
+        <Link className="button secondary small" href="/comptes-marque/commandes">
           Quitter
         </Link>
       </PageHead>

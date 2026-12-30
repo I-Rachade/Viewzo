@@ -262,6 +262,23 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     const { user, token } = await brand(60_000);
     const ready = await toPay(token);
     await call("POST", `/brand-orders/${ready.id}/pay`, token, { method: "WALLET" });
+    // A creator of Lomé who runs brand accounts: told of the new mission.
+    await db().brandAccountSettings.upsert({
+      where: { country: "TG" },
+      create: { country: "TG", values: JSON.stringify({ minJudgedPosts: 0, minValidationPct: 0 }) },
+      update: { values: JSON.stringify({ minJudgedPosts: 0, minValidationPct: 0 }) },
+    });
+    const near = await makeUser({ level: 2 });
+    await db().creatorSkills.create({
+      data: {
+        userId: near.user.id,
+        taskTypes: JSON.stringify(["BRAND_ACCOUNT"]),
+        showsFace: true,
+        cities: JSON.stringify(["Lomé"]),
+        countries: JSON.stringify(["TG"]),
+        tasksPerWeek: 3,
+      },
+    });
 
     const support = await staff("SUPPORT");
     expect((await call("POST", `/staff/brand-orders/${ready.id}/approve`, support.token, {})).status).toBe(403);
@@ -277,6 +294,7 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     const log = await db().auditLog.findFirstOrThrow({ where: { entityId: ready.id, action: "brandaccountorder.active" } });
     expect(log.reason).toBeTruthy();
     expect(await db().notification.count({ where: { userId: user.id } })).toBe(1);
+    expect(await db().notification.count({ where: { userId: near.user.id, type: "NEW_TASK" } })).toBe(1);
   });
 
   it("the team refuses with a reason: escrow back to the wallet, places closed", async () => {
@@ -427,7 +445,7 @@ describe("Comptes Marque · données de la marque", () => {
     expect(exported.body.invoices[0].lines).toHaveLength(2);
 
     const state = await call("GET", "/me/deletion", token);
-    expect(state.body.blockers.map((b: { link: string }) => b.link)).toContain("/comptes-marque");
+    expect(state.body.blockers.map((b: { link: string }) => b.link)).toContain("/comptes-marque/commandes");
 
     await db().brandAccountOrder.update({ where: { id: paid.id }, data: { status: "COMPLETED" } });
     await deleteAccount(env, user.id);

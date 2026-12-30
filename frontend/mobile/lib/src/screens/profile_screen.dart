@@ -149,7 +149,7 @@ class _ProfileTabState extends State<ProfileTab> {
                     icon: LucideIcons.users,
                     title: 'Comptes marque',
                     subtitle: 'Suivi des commandes et factures',
-                    onTap: () => store.go('/comptes-marque'),
+                    onTap: () => store.go('/comptes-marque/commandes'),
                   ),
                 if (store.marketOn)
                   RowItem(

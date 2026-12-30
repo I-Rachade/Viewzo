@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'brand_account_models.dart';
 import 'brand_measure_models.dart';
 import 'brand_order_models.dart';
 import 'campaign_models.dart';
@@ -824,6 +825,66 @@ class ApiClient {
   Future<void> startLive(String id) => _post('/me/live/sales/$id/start', {});
 
   Future<void> stopLive(String id) => _post('/me/live/sales/$id/stop', {});
+
+  // --- Comptes Marque (module COMPTES_MARQUE) ---
+
+  Future<BrandMissionsHome> brandMissions() async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/brand-missions'),
+      headers: _headers,
+    );
+    return BrandMissionsHome.fromJson(_decode(res));
+  }
+
+  Future<BrandAccount> brandAccount(String id) async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/brand-accounts/$id'),
+      headers: _headers,
+    );
+    return BrandAccount.fromJson(_decode(res));
+  }
+
+  /// The profile photo the brand gave, as bytes.
+  Future<List<int>> brandPhoto(String id) async {
+    final res = await _client.get(
+      Uri.parse('$baseUrl/me/brand-accounts/$id/photo'),
+      headers: _headers,
+    );
+    if (res.statusCode >= 400) _decode(res);
+    return res.bodyBytes;
+  }
+
+  /// Takes the mission in one tap; the pay shown is fixed from now on.
+  Future<BrandAccount> acceptBrandMission(String missionId) async =>
+      BrandAccount.fromJson(
+        await _post('/me/brand-missions/$missionId/accept', {}),
+      );
+
+  /// The link of the created profile, sent to the team for checking.
+  Future<BrandAccount> sendBrandProfile(String id, String url) async =>
+      BrandAccount.fromJson(
+        await _post('/me/brand-accounts/$id/profile', {'url': url}),
+      );
+
+  Future<BrandAccount> startWarmupSession(String id) async =>
+      BrandAccount.fromJson(await _post('/me/brand-accounts/$id/sessions', {}));
+
+  Future<BrandAccount> stopWarmupSession(String id, String sessionId) async =>
+      BrandAccount.fromJson(
+        await _post('/me/brand-accounts/$id/sessions/$sessionId/stop', {}),
+      );
+
+  /// A screenshot of the "Pour toi" feed or a short screen video.
+  Future<BrandAccount> sendWarmupProof(
+    String id, {
+    required bool video,
+    required List<int> bytes,
+    required String filename,
+  }) async => BrandAccount.fromJson(
+    await _upload('/me/brand-accounts/$id/warmup-proofs', bytes, filename, {
+      'kind': video ? 'VIDEO' : 'SCREENSHOT',
+    }),
+  );
 
   Future<CreatorLiveHome> creatorLives() async {
     final res = await _client.get(

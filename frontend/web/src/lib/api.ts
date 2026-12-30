@@ -121,7 +121,7 @@ function refresh() {
 }
 
 // Sends a request with the access token, renewing it once when it expired.
-async function send(path: string, init: RequestInit): Promise<Response> {
+export async function send(path: string, init: RequestInit): Promise<Response> {
   const auth = path.startsWith("/auth/");
   if (!accessToken && hasSession() && !auth) await refresh();
   const attempt = () =>
@@ -211,7 +211,7 @@ export async function putBytes(
   return (await refresh().catch(() => false)) ? attempt() : result;
 }
 
-async function parse<T>(res: Response): Promise<T> {
+export async function parse<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     // Safety net: the menu already sends these creators to /telephone.
@@ -243,7 +243,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return parse<T>(
     await send(path, {
       ...init,
@@ -1177,7 +1177,7 @@ export interface MemberRights {
   countries?: string[];
 }
 
-const post = (body: object) => ({
+export const post = (body: object) => ({
   method: "POST",
   body: JSON.stringify(body),
 });

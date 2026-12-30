@@ -1,151 +1,336 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import { BrandOrderView, brandOrdersApi, formatFcfa, NETWORK_LABELS } from "@/lib/api";
-import { PLANS, MODES, STATUS_LABELS } from "@/lib/brand-orders";
-import { day, plural, stop } from "@/lib/format";
-import { countryName } from "../../country-select";
+import { useParams } from "next/navigation";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  BRAND_ACCOUNT_LABELS,
+  BrandAccount,
+  brandMissionsApi,
+  Warmup,
+} from "@/lib/brand-missions";
+import { formatFcfa } from "@/lib/format";
 import { LoadingCard } from "../../loading-card";
+import { Icon } from "../../_shell/icons";
 import { useRequireUser } from "../../_shell/session";
+import { CopyButton } from "../../_ui/copy";
+import { FileInput } from "../../_ui/file-input";
 import { PageHead } from "../../_ui/page-head";
-import { Empty, Kpi, Row } from "../../_ui/parts";
-import { isUnavailable, UNAVAILABLE } from "../unavailable";
+import { Timeline } from "../../_ui/parts";
+import { isOff, OFF, where } from "../parts";
 
-export default function BrandOrderPage() {
-  return (
-    <Suspense fallback={<LoadingCard />}>
-      <BrandOrder />
-    </Suspense>
-  );
-}
+const clock = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+};
 
-// One order: places, money in escrow, the team's decision and invoices.
-function BrandOrder() {
-  const user = useRequireUser();
+// One brand account: guided creation, then the warm-up with its timer and
+// its proofs, then what it earned (steps 55, 56 and 59).
+export default function BrandAccountPage() {
   const { id } = useParams<{ id: string }>();
-  const paid = useSearchParams().get("paye") === "1";
-  const [order, setOrder] = useState<BrandOrderView | null>(null);
+  const user = useRequireUser();
+  const [a, setA] = useState<BrandAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
+  const load = useCallback(
+    () =>
+      brandMissionsApi
+        .account(id)
+        .then(setA, (e) => setError(isOff(e) ? OFF : (e as Error).message)),
+    [id],
+  );
   useEffect(() => {
-    if (!user) return;
-    brandOrdersApi.get(id).then(setOrder, (e) =>
-      setError(isUnavailable(e) ? UNAVAILABLE : (e as Error).message),
-    );
-  }, [user, id]);
+    if (user) load();
+  }, [user, load]);
+  const running = a?.warmup?.running;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [running]);
 
-  if (error) {
+  async function act(action: () => Promise<BrandAccount>) {
+    setBusy(true);
+    setError(null);
+    try {
+      setA(await action());
+      setNow(Date.now());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePhoto() {
+    try {
+      const url = URL.createObjectURL(await brandMissionsApi.photo(id));
+      const el = document.createElement("a");
+      el.href = url;
+      el.download = `photo-${a?.brandName ?? "marque"}.jpg`;
+      el.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  function sendLink(e: FormEvent) {
+    e.preventDefault();
+    if (link.trim()) act(() => brandMissionsApi.sendProfile(id, link.trim()));
+  }
+
+  if (!user || (!a && !error)) return <LoadingCard />;
+  if (!a) {
     return (
       <div className="page">
-        <PageHead title="Commande" />
-        <section className="panel">
-          <Empty icon="at" title={error}>
-            <Link className="button secondary" href="/comptes-marque">
-              Mes commandes
-            </Link>
-          </Empty>
-        </section>
+        <p className="note refused" role="alert">
+          {error}
+        </p>
       </div>
     );
   }
-  if (!order) return <LoadingCard />;
-
-  const held = order.fundedAt ? order.total - order.spent - order.refunded : 0;
-
+  const toCreate = a.status === "ASSIGNED" || a.status === "CREATING";
+  const fix = a.status === "CREATING" && a.statusReason;
   return (
     <div className="page">
       <PageHead
-        title={`Commande ${order.code}`}
-        hint={`${plural(order.quantity, "compte")} ${NETWORK_LABELS[order.network]} · ${countryName(order.country)} · ${STATUS_LABELS[order.status]}`}
+        title={a.brandName}
+        hint={`${where(a.network, a.city)} · ${BRAND_ACCOUNT_LABELS[a.status] ?? a.status}`}
       >
-        {["DRAFT", "PENDING_PAYMENT"].includes(order.status) && (
-          <Link className="button coral" href={`/comptes-marque/commander?id=${order.id}`}>
-            Terminer et payer
-          </Link>
-        )}
+        <Link className="button small secondary" href="/comptes-marque">
+          <Icon name="back" size={17} /> Tous mes comptes
+        </Link>
       </PageHead>
-
-      {paid && order.status === "PENDING_REVIEW" && (
-        <p className="note">
-          Paiement reçu. L’argent est en garantie ; l’équipe vérifie ta commande, puis les créateurs voient la
-          mission.
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
         </p>
       )}
-      {order.status === "REJECTED" && order.statusReason && (
-        <p className="note refused">
-          <strong>Refusée par l’équipe :</strong> {stop(order.statusReason)}{" "}
-          {order.refunded > 0 && `${formatFcfa(order.refunded)} sont revenus sur ton solde.`}
+      <section className="panel">
+        <p>
+          Gagné : <strong>{formatFcfa(a.earned)}</strong> sur{" "}
+          {formatFcfa(a.pay.total)} ({formatFcfa(a.pay.creation)} à la création,{" "}
+          {formatFcfa(a.pay.warmupDay)} par jour d’échauffement validé).
+        </p>
+        {a.profileUrl && (
+          <a
+            className="button small secondary"
+            href={a.profileUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Ouvrir le compte
+          </a>
+        )}
+      </section>
+      {fix && (
+        <p className="note pending">
+          <b>À corriger :</b> {a.statusReason}
         </p>
       )}
+      {(a.status === "PAUSED" || a.status === "FRAGILE") && a.statusReason && (
+        <p className="note pending">{a.statusReason}</p>
+      )}
 
-      <div className="kpis">
-        <Kpi label="Comptes attribués" value={`${order.places.assigned} sur ${order.places.ordered}`} />
-        <Kpi label="Places à pourvoir" value={order.places.remaining} />
-        <Kpi label="En garantie" value={formatFcfa(held)} hint="dans ton portefeuille" />
-        <Kpi label="Déjà payé aux créateurs" value={formatFcfa(order.spent)} />
-      </div>
-
-      <div className="split">
+      {toCreate && (
         <section className="panel">
-          <h2>Ce que tu as commandé</h2>
-          <dl className="check-list">
-            <div>
-              <dt>Villes</dt>
-              <dd>{order.cities.join(", ")}</dd>
-            </div>
-            <div>
-              <dt>Niche</dt>
-              <dd>
-                {order.niche}
-                {order.keywords.length ? ` · ${order.keywords.join(", ")}` : ""}
-              </dd>
-            </div>
-            <div>
-              <dt>Langue</dt>
-              <dd>{order.language}</dd>
-            </div>
-            <div>
-              <dt>Formule</dt>
-              <dd>
-                {PLANS[order.plan].title}, {MODES[order.payMode].title.toLowerCase()},{" "}
-                {plural(order.months, "mois", "mois")}
-                {order.salesGoal ? ` · objectif ${plural(order.salesGoal, "vente")} par mois` : ""}
-              </dd>
-            </div>
-            <div>
-              <dt>Profils</dt>
-              <dd>{order.profiles.map((p) => p.name).join(", ")}</dd>
-            </div>
-            {order.contractAcceptedAt && (
-              <div>
-                <dt>Contrat</dt>
-                <dd>
-                  Version {order.contractVersion}, acceptée le {day(order.contractAcceptedAt)}
-                </dd>
-              </div>
-            )}
-          </dl>
-        </section>
-        <section className="panel">
-          <h2>Factures</h2>
-          {order.invoices.length ? (
-            <ul className="list">
-              {order.invoices.map((inv) => (
-                <Row
-                  key={inv.number}
-                  icon="file"
-                  title={<Link href={`/comptes-marque/facture/${inv.number}`}>{inv.number}</Link>}
-                  detail={`${day(inv.issuedAt)} · ${formatFcfa(inv.amount)}`}
-                />
-              ))}
-            </ul>
+          <h2>{a.inviteUrl ? "Accepter l’invitation" : "Créer le compte"}</h2>
+          {a.inviteUrl ? (
+            <p>
+              {a.brandName} possède déjà ce compte.{" "}
+              <a href={a.inviteUrl} target="_blank" rel="noreferrer">
+                Ouvre l’invitation
+              </a>
+              , accepte-la, puis colle ici le lien du compte.
+            </p>
           ) : (
-            <p className="hint">La facture arrive ici dès le paiement.</p>
+            <ol className="track">
+              {a.steps.map((s, i) => (
+                <li key={s.key} className="now">
+                  <i aria-hidden="true">{i + 1}</i>
+                  <div>
+                    <strong>{s.title}</strong>
+                    <span>{s.body}</span>
+                    {s.copy && (
+                      <span className="copy-box" style={{ marginTop: 6 }}>
+                        <strong>{s.copy}</strong>
+                        <CopyButton text={s.copy} className="link">
+                          Copier
+                        </CopyButton>
+                      </span>
+                    )}
+                    {s.key === "PHOTO" && a.photoUrl && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={savePhoto}
+                      >
+                        Enregistrer la photo
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
           )}
+          <form onSubmit={sendLink} className="stack">
+            <label>
+              Lien du compte créé
+              <input
+                type="url"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+                placeholder="https://www.tiktok.com/@kiosque.lome"
+                required
+              />
+            </label>
+            <button type="submit" disabled={busy}>
+              Envoyer pour vérification
+            </button>
+          </form>
         </section>
-      </div>
+      )}
+      {a.status === "PROFILE_REVIEW" && (
+        <p className="note">
+          L’équipe vérifie le nom, la bio et ton code VZ, en général sous 48
+          heures. L’échauffement commence ensuite.
+        </p>
+      )}
+      {a.warmup && (
+        <WarmupPanel a={a} w={a.warmup} busy={busy} act={act} now={now} />
+      )}
     </div>
+  );
+}
+
+function WarmupPanel({
+  a,
+  w,
+  busy,
+  act,
+  now,
+}: {
+  a: BrandAccount;
+  w: Warmup;
+  busy: boolean;
+  act: (f: () => Promise<BrandAccount>) => void;
+  now: number;
+}) {
+  const elapsed = w.running
+    ? Math.max(0, now - new Date(w.running.startedAt).getTime())
+    : 0;
+  const minutes = Math.floor(elapsed / 60_000);
+  const done = w.days.filter((d) => d.status === "DONE").length;
+  return (
+    <>
+      <section className="panel">
+        <h2>
+          Échauffement ·{" "}
+          {w.finished ? "terminé" : `jour ${w.currentDay} sur ${w.totalDays}`}
+        </h2>
+        <Timeline
+          steps={Array.from({ length: w.totalDays }, (_, i) => ({
+            label: `Jour ${i + 1}`,
+            state: i < done ? "done" : i === done ? "now" : "next",
+          }))}
+        />
+        {w.days.some((d) => d.status === "MISSED") && (
+          <p className="note pending">
+            Jours manqués : {w.days.filter((d) => d.status === "MISSED").length}
+            . Chaque jour manqué allonge l’échauffement d’un jour ; deux de
+            suite le mettent en pause.
+          </p>
+        )}
+        {w.lastRefusal && (
+          <p className="note pending">
+            <b>À refaire :</b> {w.lastRefusal}
+          </p>
+        )}
+        {!w.finished && (
+          <>
+            <p className="muted">
+              {w.sessionsPerDay} sessions de {w.sessionMinutes} minutes par
+              jour, sur le téléphone : fais défiler, regarde et suis des comptes
+              de la niche, à la main. Aujourd’hui : {w.sessionsToday} sur{" "}
+              {w.sessionsPerDay}.
+            </p>
+            {w.running ? (
+              <div className="stack">
+                <strong style={{ fontSize: 40 }} aria-live="off">
+                  {clock(elapsed)}
+                </strong>
+                {minutes < w.sessionMinutes && (
+                  <span className="muted">
+                    Encore {w.sessionMinutes - minutes} min pour que la session
+                    compte.
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    act(() => brandMissionsApi.stopSession(a.id, w.running!.id))
+                  }
+                >
+                  Terminer la session
+                </button>
+              </div>
+            ) : (
+              w.sessionsToday < w.sessionsPerDay && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => act(() => brandMissionsApi.startSession(a.id))}
+                >
+                  Commencer une session
+                </button>
+              )
+            )}
+          </>
+        )}
+        {w.finished && (
+          <p className="note paid">
+            Échauffement terminé. L’équipe le valide, puis les premières
+            publications arrivent.
+          </p>
+        )}
+      </section>
+      {w.proofNeededToday && (
+        <section className="panel">
+          <h2>Preuves du jour {w.currentDay}</h2>
+          <p className="muted">
+            Une capture de ton fil « Pour toi » et une vidéo d’écran de{" "}
+            {w.videoMaxSeconds} secondes au plus. Seule l’équipe les voit ; la
+            vidéo est effacée après 90 jours.
+          </p>
+          <FileInput
+            label={
+              w.screenshotSent
+                ? "Capture envoyée (la remplacer)"
+                : "Capture du fil"
+            }
+            accept="image/png,image/jpeg,image/webp"
+            disabled={busy}
+            onFiles={([f]) =>
+              f && act(() => brandMissionsApi.sendProof(a.id, "SCREENSHOT", f))
+            }
+          />
+          <FileInput
+            label={
+              w.videoSent ? "Vidéo envoyée (la remplacer)" : "Vidéo d’écran"
+            }
+            accept="video/mp4,video/quicktime,video/webm"
+            disabled={busy}
+            onFiles={([f]) =>
+              f && act(() => brandMissionsApi.sendProof(a.id, "VIDEO", f))
+            }
+          />
+        </section>
+      )}
+    </>
   );
 }

@@ -130,7 +130,7 @@ export function AdvertiserWallet() {
               </Link>
             ))}
             {wallet.brandEscrows?.map((e) => (
-              <Link key={e.id} className="part" href={`/comptes-marque/${e.id}`}>
+              <Link key={e.id} className="part" href={`/comptes-marque/commandes/${e.id}`}>
                 <strong>
                   Comptes marque {e.brandName} · {e.code}
                 </strong>

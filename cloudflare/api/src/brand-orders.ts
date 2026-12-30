@@ -17,6 +17,7 @@ import {
   type OrderPlan,
   type Quote,
 } from "./brand-pricing";
+import { announceMissions } from "./brand-missions";
 import { brandSettingsFor } from "./brand-settings";
 import { moveStatements, type Move } from "./brand-states";
 import { dbDate, prismaFor, type Db } from "./db";
@@ -932,8 +933,10 @@ staffBrandOrders.post("/:id/approve", requireBrandPermission("reviewOrder"), req
     type: "CAMPAIGN_REVIEWED",
     title: "Commande de comptes validée",
     body: `Ta commande ${order.code} est validée : les créateurs peuvent prendre les comptes.`,
-    link: `/comptes-marque/${id}`,
+    link: `/comptes-marque/commandes/${id}`,
   });
+  // "Nouvelle mission" to the creators who can take a place (phase 6).
+  await announceMissions(c.env, id);
   return c.json({ id, status: "ACTIVE" });
 });
 
@@ -953,7 +956,7 @@ staffBrandOrders.post("/:id/reject", requireBrandPermission("reviewOrder"), requ
     type: "CAMPAIGN_REVIEWED",
     title: "Commande de comptes refusée",
     body: `${reason}${back ? ` Les ${back.toLocaleString("fr-FR")} FCFA en garantie sont revenus sur ton solde.` : ""}`,
-    link: `/comptes-marque/${id}`,
+    link: `/comptes-marque/commandes/${id}`,
   });
   return c.json({ id, status: "REJECTED", refunded: back });
 });
