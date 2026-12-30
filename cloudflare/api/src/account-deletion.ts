@@ -41,6 +41,7 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
     lives,
     liveSessions,
     deliveries,
+    brandOrders,
   ] = await Promise.all([
     balance(db, userId, now),
     db.transaction.aggregate({
@@ -82,6 +83,8 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
         OR: [{ status: { in: ["PENDING", "ACCEPTED", "PICKED_UP"] } }, { status: "DELIVERED", creditedAt: null }],
       },
     }),
+    // Paid and not over: creators are working on it, the money is held.
+    db.brandAccountOrder.count({ where: { advertiserId: userId, status: { in: ["PENDING_REVIEW", "ACTIVE"] } } }),
   ]);
 
   const minimum = await currentMinWithdrawal(env);
@@ -116,6 +119,7 @@ export async function deletionState(env: Env, db: Db, userId: string, now = new 
   add(lives, "Une de tes ventes en live n’est pas terminée", "/live");
   add(liveSessions, "Un live que tu as accepté n’est pas terminé");
   add(deliveries, "Une livraison de ta boutique n’est pas terminée", "/boutique");
+  add(brandOrders, "Une de tes commandes de comptes marque n’est pas terminée", "/comptes-marque/commandes");
   return { blockers, forfeited: Math.max(0, available < minimum ? available : 0) };
 }
 
@@ -175,6 +179,15 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
     run(
       `UPDATE "Campaign" SET "assetUrls" = '[]', "examples" = '[]', "productPickup" = NULL, "productDetails" = NULL,
          "updatedAt" = ? WHERE "advertiserId" = ?`,
+      at,
+      userId,
+    ),
+
+    // Comptes marque: orders never paid go; the others keep their figures and
+    // invoices, without the WhatsApp number and the address they were accepted from.
+    run(`DELETE FROM "BrandAccountOrder" WHERE "advertiserId" = ? AND "fundedAt" IS NULL`, userId),
+    run(
+      `UPDATE "BrandAccountOrder" SET "whatsapp" = NULL, "contractIp" = NULL, "updatedAt" = ? WHERE "advertiserId" = ?`,
       at,
       userId,
     ),

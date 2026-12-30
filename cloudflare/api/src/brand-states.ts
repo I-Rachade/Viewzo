@@ -201,6 +201,13 @@ export interface Move<M extends Machine> {
   set?: Record<string, unknown>;
   // Journal action; default "<machine>.<to>" in lower case, e.g. "brandpost.late".
   action?: string;
+  // Other columns that must still hold their value (the price a brand pays,
+  // the contract it accepted): the move fails otherwise, as on a wrong status.
+  unchanged?: Record<string, unknown>;
+  // In a batch, moves only if the statement just before changed a row.
+  afterChange?: boolean;
+  // Columns written but left out of the journal (an IP address).
+  private?: string[];
 }
 
 /**
@@ -218,9 +225,19 @@ export function moveStatements<M extends Machine>(env: Pick<Env, "DB">, m: Move<
   if (m.machine === "WarmupSession" || m.machine === "ProfileChange" || m.machine === "Guarantee") delete set.updatedAt;
   const cols = Object.keys(set);
   for (const c of cols) if (!COLUMN.test(c)) throw new Error(`bad column ${c}`);
+  const kept = Object.keys(m.unchanged ?? {});
+  for (const c of kept) if (!COLUMN.test(c)) throw new Error(`bad column ${c}`);
+  const where = [
+    `"id" = ?`,
+    `"status" = ?`,
+    // IS: a column that must stay null.
+    ...kept.map((c) => `"${c}" IS ?`),
+    ...(m.afterChange ? ["changes() = 1"] : []),
+  ];
   const update = env.DB.prepare(
-    `UPDATE "${m.machine}" SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE "id" = ? AND "status" = ?`,
-  ).bind(...cols.map((c) => sqlValue(set[c]) ?? null), m.id, m.from);
+    `UPDATE "${m.machine}" SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE ${where.join(" AND ")}`,
+  ).bind(...cols.map((c) => sqlValue(set[c]) ?? null), m.id, m.from, ...kept.map((c) => sqlValue(m.unchanged![c]) ?? null));
+  const shown = Object.fromEntries(Object.entries(m.set ?? {}).filter(([c]) => !m.private?.includes(c)));
   const journal = auditStatement(
     env,
     {
@@ -229,7 +246,7 @@ export function moveStatements<M extends Machine>(env: Pick<Env, "DB">, m: Move<
       entity: m.machine,
       entityId: m.id,
       before: { status: m.from },
-      after: { ...(m.set ?? {}), status: m.to },
+      after: { ...shown, status: m.to },
       reason: m.reason?.trim() || null,
     },
     { onlyIfChanged: true },

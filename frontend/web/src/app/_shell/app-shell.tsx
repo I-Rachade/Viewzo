@@ -76,6 +76,18 @@ function itemsFor(mode: Mode, live: boolean, market: boolean, studio: boolean, b
           icon: "megaphone",
           match: ["/campaigns/"],
         },
+        // Module COMPTES_MARQUE: accounts run for the brand by creators.
+        ...(brand
+          ? [
+              {
+                href: "/comptes-marque/commandes",
+                label: "Comptes marque",
+                short: "Comptes",
+                icon: "at",
+                match: ["/comptes-marque/commandes/", "/comptes-marque/commander", "/comptes-marque/facture/"],
+              } satisfies Item,
+            ]
+          : []),
         ...(market
           ? [
               {
@@ -201,6 +213,13 @@ function staffMenu(
           label: "Comptes marque",
           short: "Marques",
           icon: "shield",
+        }),
+        // Orders paid by brands, to check before creators see them.
+        ...when(brand, {
+          href: "/staff/comptes-marque/commandes",
+          label: "Commandes de comptes",
+          short: "Commandes",
+          icon: "card",
         }),
         {
           href: "/staff/identites",

@@ -129,7 +129,16 @@ export function AdvertiserWallet() {
                 <small>Le reste te revient après la fin, le {day(e.endsAt)}</small>
               </Link>
             ))}
-            {wallet.escrows.length === 0 && (
+            {wallet.brandEscrows?.map((e) => (
+              <Link key={e.id} className="part" href={`/comptes-marque/commandes/${e.id}`}>
+                <strong>
+                  Comptes marque {e.brandName} · {e.code}
+                </strong>
+                <span>{formatFcfa(e.left)}</span>
+                <small>En garantie pour les créateurs ; le reste te revient à la fin.</small>
+              </Link>
+            ))}
+            {wallet.escrows.length === 0 && !wallet.brandEscrows?.length && (
               <p className="hint">
                 Quand tu paies une campagne, son budget attend ici. Il ne part
                 que pour des vues vérifiées.
