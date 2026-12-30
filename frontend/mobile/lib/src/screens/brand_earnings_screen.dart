@@ -30,11 +30,11 @@ class _BrandEarningsScreenState extends State<BrandEarningsScreen> {
   Future<void> _load() async {
     try {
       final data = await widget.store.api.brandEarnings();
-      if (mounted)
-        setState(() {
-          _data = data;
-          _error = null;
-        });
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _error = null;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = messageOf(e));
     }
