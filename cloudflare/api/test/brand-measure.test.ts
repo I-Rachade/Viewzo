@@ -252,3 +252,57 @@ describe("point de contrôle 8 · 200 publications, paie au franc près", () => 
     expect(brandTotal).toBe(expectedBrand);
   });
 });
+
+import { brandReport, mondaySummary, nextMondayEight, reportCsv, type ReportPost } from "../src/brand-report";
+import { earningsBySource } from "../src/wallet-sources";
+
+describe("79 · rapport de la marque", () => {
+  const at = (d: string) => new Date(`2027-01-0${d}T10:00:00Z`);
+  const posts: ReportPost[] = [
+    { accountHandle: "kara", network: "TIKTOK", city: "Kara", publishedAt: at("4"), views: 2_000, messages: 3, cost: 1_333 },
+    { accountHandle: "kara", network: "TIKTOK", city: "Kara", publishedAt: at("5"), views: 6_000, messages: 1, cost: 2_533 },
+    { accountHandle: "lome", network: "INSTAGRAM", city: "Lomé", publishedAt: at("6"), views: 0, messages: 0, cost: 1_333 },
+    { accountHandle: "=cmd", network: "X", city: "Lomé", publishedAt: at("9"), views: 9, messages: 0, cost: 1 },
+  ];
+  it("additionne, calcule le coût pour 1 000 vues et trie par vues", () => {
+    const r = brandReport(posts, at("4"), at("8"));
+    expect(r.total).toMatchObject({ posts: 3, views: 8_000, messages: 4, cost: 5_199, costPer1000: 650 });
+    expect(r.byAccount[0]).toMatchObject({ key: "@kara · TIKTOK", views: 8_000 });
+    expect(r.byCity.map((l) => l.key)).toEqual(["Kara", "Lomé"]);
+    expect(r.byCity[1].costPer1000).toBeNull();
+  });
+  it("exporte en CSV sans formule exécutable", () => {
+    const csv = reportCsv(posts);
+    expect(csv.split("\r\n")[1]).toBe("2027-01-04 10:00;kara;TIKTOK;Kara;2000;3;1333");
+    expect(csv).toContain(";'=cmd;");
+  });
+  it("résume la semaine et vise lundi 8 h à Lomé", () => {
+    const text = mondaySummary("Savane", brandReport(posts, at("4"), at("8")), ["@lome"]);
+    expect(text).toContain("3 publications, 8 000 vues vérifiées, 4 messages.");
+    expect(text).toContain("Coût pour 1 000 vues : 650 FCFA.");
+    expect(nextMondayEight("Africa/Lome", new Date("2027-01-06T12:00:00Z")).toISOString()).toBe("2027-01-11T08:00:00.000Z");
+    expect(nextMondayEight("Africa/Lagos", new Date("2027-01-11T06:59:00Z")).toISOString()).toBe("2027-01-11T07:00:00.000Z");
+    expect(nextMondayEight("Africa/Lome", new Date("2027-01-11T08:00:00Z")).toISOString()).toBe("2027-01-18T08:00:00.000Z");
+  });
+});
+
+describe("80 · wallet par source", () => {
+  it("range les gains par source et garde les sources demandées même à zéro", () => {
+    const r = earningsBySource(
+      [
+        { type: "EARNING", status: "COMPLETED", amount: 1_000, campaignId: "c" },
+        { type: "EARNING", status: "COMPLETED", amount: -200, campaignId: "c" },
+        { type: "EARNING", status: "COMPLETED", amount: 3_000, liveId: "l" },
+        { type: "EARNING", status: "COMPLETED", amount: 625, brandPostId: "b", campaignId: null },
+        { type: "EARNING", status: "PENDING", amount: 9_999, campaignId: "c" },
+        { type: "WITHDRAWAL", status: "COMPLETED", amount: -500 },
+      ],
+      ["CAMPAIGN", "LIVE", "BRAND_ACCOUNT"],
+    );
+    expect(r).toEqual([
+      { source: "CAMPAIGN", label: "Campagnes", amount: 800 },
+      { source: "LIVE", label: "Lives", amount: 3_000 },
+      { source: "BRAND_ACCOUNT", label: "Comptes marque", amount: 625 },
+    ]);
+  });
+});
