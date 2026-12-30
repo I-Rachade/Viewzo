@@ -304,7 +304,9 @@ const read = (text: string, spec: BrandSettingSpec) =>
         .split(/[,; ]+/)
         .filter(Boolean)
         .map((x) => Number(x))
-    : Number(text.trim());
+    : text.trim() === ""
+      ? NaN
+      : Number(text.trim());
 
 /** Rules and pay of the Comptes Marque module per country (étape 35). */
 function BrandSettings() {
