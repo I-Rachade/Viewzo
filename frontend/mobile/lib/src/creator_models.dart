@@ -129,7 +129,8 @@ enum CreatorTaskType {
   postVisual('POST_PROVIDED_VISUAL', 'Publier des visuels fournis'),
   postVideo('POST_PROVIDED_VIDEO', 'Publier des vidéos fournies'),
   createVideo('CREATE_ORIGINAL_VIDEO', 'Créer des vidéos originales'),
-  liveSelling('LIVE_SELLING', 'Faire des lives de vente');
+  liveSelling('LIVE_SELLING', 'Faire des lives de vente'),
+  brandAccount('BRAND_ACCOUNT', 'Tenir un compte de marque');
 
   const CreatorTaskType(this.code, this.label);
   final String code;
@@ -190,12 +191,15 @@ class CreatorSkills {
     ];
     return CreatorSkills(
       taskTypes: {
+        // A newer kind of task this version does not know is left out.
         for (final c in strings('taskTypes'))
-          CreatorTaskType.values.firstWhere((t) => t.code == c),
+          for (final t in CreatorTaskType.values)
+            if (t.code == c) t,
       },
       specialties: {
         for (final c in strings('specialties'))
-          CreatorSpecialty.values.firstWhere((s) => s.code == c),
+          for (final s in CreatorSpecialty.values)
+            if (s.code == c) s,
       },
       showsFace: json['showsFace'] as bool,
       phoneModel: json['phoneModel'] as String?,

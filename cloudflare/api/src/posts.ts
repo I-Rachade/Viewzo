@@ -649,7 +649,7 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
     db,
     [...accountReviews, ...reviews].map((r) => r.reviewerId).filter((x): x is string => !!x),
   );
-  const sharedById = new Map(sharedWith.map((s) => [s.assignment.creator.id, s.assignment.creator]));
+  const sharedById = new Map(sharedWith.flatMap((s) => (s.assignment ? [[s.assignment.creator.id, s.assignment.creator] as const] : [])));
   const skills = user.skills
     ? { ...user.skills, ...Object.fromEntries(SKILL_LISTS.map((k) => [k, jsonList(user.skills![k])])) }
     : null;

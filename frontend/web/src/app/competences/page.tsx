@@ -33,6 +33,7 @@ const MAX_LINKS = 5;
 interface Form {
   provided: boolean;
   live: boolean;
+  brand: boolean;
   face: boolean;
   specialties: CreatorSpecialty[];
   links: string[];
@@ -44,6 +45,7 @@ function toForm(s: CreatorSkills | null): Form {
   return {
     provided: s ? s.taskTypes.some((t) => PROVIDED.includes(t)) : true,
     live: s?.taskTypes.includes("LIVE_SELLING") ?? false,
+    brand: s?.taskTypes.includes("BRAND_ACCOUNT") ?? false,
     face: s?.showsFace ?? false,
     specialties: s?.specialties ?? [],
     links: s?.exampleLinks.length ? s.exampleLinks : [""],
@@ -136,6 +138,7 @@ export default function SkillsPage() {
       ...(form.provided ? PROVIDED : []),
       ...(form.specialties.length ? ["CREATE_ORIGINAL_VIDEO" as const] : []),
       ...(form.live ? ["LIVE_SELLING" as const] : []),
+      ...(form.brand ? ["BRAND_ACCOUNT" as const] : []),
     ];
     try {
       if (!taskTypes.length) {
@@ -231,6 +234,14 @@ export default function SkillsPage() {
               hint="Sur TikTok, dès 1 000 abonnés"
               on={form.live}
               onChange={(live) => set({ live })}
+            />
+          )}
+          {modules.includes("COMPTES_MARQUE") && (
+            <SwitchLine
+              title="Je tiens un compte de marque"
+              hint="Tu publies pour une marque sur un compte à son nom, dès le niveau 2"
+              on={form.brand}
+              onChange={(brand) => set({ brand })}
             />
           )}
           <div className="row">
