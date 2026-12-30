@@ -29,7 +29,8 @@ export const ACCOUNT_MOVES: Moves<BrandAccountStatus> = {
   PROFILE_REVIEW: ["WARMUP", "CREATING", "CLOSED"],
   WARMUP: ["ACTIVE", "PAUSED", "REPLACED", "CLOSED"],
   ACTIVE: ["PAUSED", "FRAGILE", "REPLACED", "CLOSED", "RETURNED"],
-  PAUSED: ["ACTIVE", "FRAGILE", "REPLACED", "CLOSED", "RETURNED"],
+  // Back to WARMUP: a warm-up paused after missed days goes on where it stopped.
+  PAUSED: ["ACTIVE", "WARMUP", "FRAGILE", "REPLACED", "CLOSED", "RETURNED"],
   FRAGILE: ["ACTIVE", "PAUSED", "REPLACED", "CLOSED", "RETURNED"],
   REPLACED: [],
   CLOSED: [],
