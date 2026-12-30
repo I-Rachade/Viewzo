@@ -132,6 +132,7 @@ describe("Comptes Marque · états (étape 33)", () => {
     expect(canMove("BrandAccount", "ACTIVE", "PAUSED")).toBe(true);
     expect(canMove("BrandAccount", "PAUSED", "ACTIVE")).toBe(true);
     expect(canMove("BrandAccount", "PAUSED", "FRAGILE")).toBe(true);
+    expect(canMove("BrandAccount", "PAUSED", "WARMUP")).toBe(true);
     expect(canMove("BrandAccount", "FRAGILE", "REPLACED")).toBe(true);
     const post = ["DRAFT", "TO_VALIDATE", "QUEUED", "RELEASED", "PUBLISHED", "VERIFIED", "FROZEN", "PAID"] as const;
     for (let i = 1; i < post.length; i++) expect(canMove("BrandPost", post[i - 1], post[i])).toBe(true);

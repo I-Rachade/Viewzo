@@ -1614,6 +1614,8 @@ model BrandAccount {
   // When the account was replaced, the one that took over.
   replacedById     String?
   warmupStartedAt  DateTime?
+  // Warm-up taken back after a pause: days missed before it no longer count.
+  warmupResumedAt  DateTime?
   activatedAt      DateTime?
   closedAt         DateTime?
   createdAt        DateTime               @default(now())
