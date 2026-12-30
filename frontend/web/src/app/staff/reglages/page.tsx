@@ -309,58 +309,20 @@ const read = (text: string, spec: BrandSettingSpec) =>
 /** Rules and pay of the Comptes Marque module per country (étape 35). */
 function BrandSettings() {
   const [data, setData] = useState<Awaited<ReturnType<typeof brandSettingsApi.all>> | null>(null);
-  const [country, setCountry] = useState("");
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const load = useCallback(
-    () =>
-      brandSettingsApi.all().then(
-        (d) => {
-          setData(d);
-          setCountry((c) => c || d.countries[0]?.country || "");
-        },
-        (e: Error) => setError(e.message),
-      ),
+    () => brandSettingsApi.all().then(setData, (e: Error) => setError(e.message)),
     [],
   );
   useEffect(() => {
     void load();
   }, [load]);
 
-  const current: BrandCountrySettings | undefined = data?.countries.find((c) => c.country === country);
-  useEffect(() => {
-    if (!current) return;
-    setDraft(Object.fromEntries(Object.entries(current.values).map(([k, v]) => [k, shown(v)])));
-    setReason("");
-  }, [current]);
-
-  async function save(values: BrandSettingValues, message: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await brandSettingsApi.save(country, values, reason.trim() || undefined);
-      await load();
-      setToast(message);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!data) return;
-    const values: BrandSettingValues = {};
-    for (const [k, spec] of Object.entries(data.specs)) {
-      if (draft[k] !== undefined) values[k] = read(draft[k], spec);
-    }
-    void save(values, `Comptes marque · ${countryName(country)} : réglages enregistrés`);
-  }
+  const country = picked || data?.countries[0]?.country || "";
+  const current = data?.countries.find((c) => c.country === country);
 
   return (
     <section className="panel">
@@ -378,77 +340,128 @@ function BrandSettings() {
       )}
       {!data && !error && <div className="skeleton" />}
       {data && (
-        <form onSubmit={submit}>
+        <>
           <label>
             Pays
             <CountrySelect
               value={country}
-              onChange={setCountry}
+              onChange={setPicked}
               options={data.countries.map((c) => c.country)}
               emptyLabel="Choisir un pays"
               required
             />
           </label>
           {current && (
-            <p className="muted">
-              Heure locale : {current.timeZone}.{" "}
-              {Object.keys(current.overrides).length
-                ? plural(Object.keys(current.overrides).length, "réglage propre", "réglages propres")
-                : "Valeurs du plan"}
-            </p>
+            // A new form for each country and each save: it starts from the saved values.
+            <BrandCountryForm
+              key={`${current.country}:${current.updatedAt ?? ""}`}
+              specs={data.specs}
+              defaults={data.defaults}
+              current={current}
+              onSaved={async (message) => {
+                await load();
+                setToast(message);
+              }}
+            />
           )}
-          {current &&
-            BRAND_GROUPS.map(([group, title]) => (
-              <fieldset key={group}>
-                <legend>{title}</legend>
-                <div className="row">
-                  {Object.entries(data.specs)
-                    .filter(([, spec]) => spec.group === group)
-                    .map(([key, spec]) => {
-                      const own = key in current.overrides;
-                      return (
-                        <label key={key}>
-                          {spec.label}
-                          {spec.unit ? ` (${spec.unit})` : ""}
-                          {own && " · propre au pays"}
-                          <input
-                            inputMode={spec.list ? "text" : "numeric"}
-                            value={draft[key] ?? ""}
-                            onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-                            aria-describedby={`plan-${key}`}
-                          />
-                          <small id={`plan-${key}`} className="muted">
-                            Plan : {shown(data.defaults[key])}
-                          </small>
-                        </label>
-                      );
-                    })}
-                </div>
-              </fieldset>
-            ))}
-          {current && (
-            <>
-              <label>
-                Raison du changement (inscrite au journal)
-                <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-              </label>
-              <div className="modal-actions">
-                <button disabled={busy}>Enregistrer</button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy || !Object.keys(current.overrides).length}
-                  onClick={() =>
-                    void save({}, `Comptes marque · ${countryName(country)} : valeurs du plan remises`)
-                  }
-                >
-                  Revenir aux valeurs du plan
-                </button>
-              </div>
-            </>
-          )}
-        </form>
+        </>
       )}
     </section>
+  );
+}
+
+function BrandCountryForm({
+  specs,
+  defaults,
+  current,
+  onSaved,
+}: {
+  specs: Record<string, BrandSettingSpec>;
+  defaults: BrandSettingValues;
+  current: BrandCountrySettings;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(current.values).map(([k, v]) => [k, shown(v)])),
+  );
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = countryName(current.country);
+  const own = Object.keys(current.overrides);
+
+  async function save(values: BrandSettingValues, message: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await brandSettingsApi.save(current.country, values, reason.trim() || undefined);
+      await onSaved(message);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const values: BrandSettingValues = {};
+    for (const [k, spec] of Object.entries(specs)) {
+      if (draft[k] !== undefined) values[k] = read(draft[k], spec);
+    }
+    void save(values, `Comptes marque · ${name} : réglages enregistrés`);
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <p className="muted">
+        Heure locale : {current.timeZone}.{" "}
+        {own.length ? plural(own.length, "réglage propre", "réglages propres") : "Valeurs du plan"}
+      </p>
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      {BRAND_GROUPS.map(([group, title]) => (
+        <fieldset key={group}>
+          <legend>{title}</legend>
+          <div className="row">
+            {Object.entries(specs)
+              .filter(([, spec]) => spec.group === group)
+              .map(([key, spec]) => (
+                <label key={key}>
+                  {spec.label}
+                  {spec.unit ? ` (${spec.unit})` : ""}
+                  {key in current.overrides && " · propre au pays"}
+                  <input
+                    inputMode={spec.list ? "text" : "numeric"}
+                    value={draft[key] ?? ""}
+                    onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                    aria-describedby={`plan-${key}`}
+                  />
+                  <small id={`plan-${key}`} className="muted">
+                    Plan : {shown(defaults[key])}
+                  </small>
+                </label>
+              ))}
+          </div>
+        </fieldset>
+      ))}
+      <label>
+        Raison du changement (inscrite au journal)
+        <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <div className="modal-actions">
+        <button disabled={busy}>Enregistrer</button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy || !own.length}
+          onClick={() => void save({}, `Comptes marque · ${name} : valeurs du plan remises`)}
+        >
+          Revenir aux valeurs du plan
+        </button>
+      </div>
+    </form>
   );
 }

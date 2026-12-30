@@ -68,6 +68,7 @@ export const BRAND_SETTING_SPECS = {
   pauseReviewHours: { label: "Contrôle de l’équipe après une pause, sous", group: "HEALTH", min: 1, max: 168, unit: "h" },
   guaranteeAfterLowPosts: { label: "Garantie après … publications de suite", group: "HEALTH", min: 1, max: 20, unit: "" },
   guaranteeBelowViews: { label: "… sous ce nombre de vues", group: "HEALTH", min: 0, max: 1_000_000, unit: "" },
+  healthTargetViews: { label: "Vues attendues d’un compte sain (score de santé)", group: "HEALTH", min: 1, max: 10_000_000, unit: "" },
   earningDays: { label: "Une publication rapporte des vues pendant", group: "HEALTH", min: 1, max: 365, unit: "j" },
 
   profileChangesPer30Days: { label: "Changements de profil par 30 jours", group: "PROFILE", min: 0, max: 10, unit: "" },
@@ -127,6 +128,7 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   pauseReviewHours: 24,
   guaranteeAfterLowPosts: 3,
   guaranteeBelowViews: 100,
+  healthTargetViews: 1500,
   earningDays: 30,
   profileChangesPer30Days: 2,
   profileChangeFrom: 8,

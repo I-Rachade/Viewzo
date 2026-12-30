@@ -894,6 +894,8 @@ enum NotificationType {
   LIVE_UPDATED
   LIVE_REMINDER
   MARKET_DELIVERY
+  // Comptes Marque: breakout, pause, guarantee, Monday report.
+  BRAND_UPDATE
   // Written by the team to one person, from their file.
   TEAM_MESSAGE
   // The team wants to know something about a product or the shop.
