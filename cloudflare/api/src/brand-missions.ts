@@ -19,6 +19,7 @@ import {
   type CreatorFacts,
   type MissionRules,
 } from "./brand-missions-rules";
+import { auditStatement } from "./audit";
 import { brandSettingsFor } from "./brand-settings";
 import { moveStatements } from "./brand-states";
 import { dbDate, insertStatement, prismaFor, type Db } from "./db";
@@ -29,7 +30,7 @@ import { sniffFile } from "./file-types";
 import { parseHandle, profileUrl } from "./handle";
 import { requireModule } from "./modules";
 import { notify, notifyMany } from "./notifications";
-import { assertCountry, type StaffVars } from "./staff";
+import { assertCountry, assertNotSelf, countryScope, type StaffVars } from "./staff";
 import { body, isString, maxLength, oneOf, uuidParam } from "./validate";
 
 // Comptes Marque, creator side (phase 6, steps 51 to 60): the missions, the
@@ -69,6 +70,18 @@ const ACCOUNT_SELECT = {
   order: { select: { brandName: true, advertiserId: true, status: true } },
 } as const;
 
+/** From this local hour: evening reminders, and a validated profile starts tomorrow. */
+const EVENING_HOUR = 18;
+
+const localHour = (at: Date, timeZone: string) =>
+  Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(at),
+  );
+
 async function rulesFor(db: Db, country: string) {
   const settings = await brandSettingsFor(db, country);
   return { rules: missionRules(settings), timeZone: settings.timeZone };
@@ -80,14 +93,25 @@ export async function creatorFacts(db: Db, userId: string): Promise<CreatorFacts
   const [user, judged, skills, held, whatsapp] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { country: true, phoneVerifiedAt: true, profiles: { select: { type: true, level: true } } },
+      select: {
+        country: true,
+        phoneVerifiedAt: true,
+        profiles: { select: { type: true, level: true } },
+      },
     }),
     db.taskAssignment.groupBy({
       by: ["reviewStatus"],
-      where: { creatorId: userId, status: "SUBMITTED", reviewStatus: { in: ["VALIDATED", "REJECTED"] } },
+      where: {
+        creatorId: userId,
+        status: "SUBMITTED",
+        reviewStatus: { in: ["VALIDATED", "REJECTED"] },
+      },
       _count: true,
     }),
-    db.creatorSkills.findUnique({ where: { userId }, select: { taskTypes: true, cities: true } }),
+    db.creatorSkills.findUnique({
+      where: { userId },
+      select: { taskTypes: true, cities: true },
+    }),
     db.brandAccount.findMany({
       where: { creatorId: userId, status: { in: [...HELD] } },
       select: { network: true, orderId: true },
@@ -135,7 +159,12 @@ async function loadAccount(db: Db, id: string) {
 async function operatorOf(db: Db, accountId: string, creatorId: string) {
   return db.brandAccountOperator.findFirst({
     where: { accountId, creatorId, endedAt: null },
-    select: { id: true, creationPay: true, warmupDayPay: true, startedAt: true },
+    select: {
+      id: true,
+      creationPay: true,
+      warmupDayPay: true,
+      startedAt: true,
+    },
   });
 }
 
@@ -149,14 +178,32 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
   });
   const [earned, sessions] = await Promise.all([
     db.transaction.aggregate({
-      where: { userId: creatorId, brandAccountId: a.id, type: "EARNING", status: "COMPLETED" },
+      where: {
+        userId: creatorId,
+        brandAccountId: a.id,
+        type: "EARNING",
+        status: "COMPLETED",
+      },
       _sum: { amount: true },
     }),
     a.warmupStartedAt
       ? db.warmupSession.findMany({
           where: { accountId: a.id, creatorId },
           orderBy: { startedAt: "asc" },
-          select: { id: true, day: true, localDate: true, startedAt: true, endedAt: true, minutes: true, status: true, feedKey: true, videoKey: true, reason: true, reviewerId: true, decidedAt: true },
+          select: {
+            id: true,
+            day: true,
+            localDate: true,
+            startedAt: true,
+            endedAt: true,
+            minutes: true,
+            status: true,
+            feedKey: true,
+            videoKey: true,
+            reason: true,
+            reviewerId: true,
+            decidedAt: true,
+          },
         })
       : Promise.resolve([]),
   ]);
@@ -262,7 +309,13 @@ async function missionsFor(db: Db, facts: CreatorFacts) {
     const a = places[0];
     const reasons = ineligibleReasons(
       facts,
-      { orderId: a.orderId, advertiserId: a.order.advertiserId, network: a.network, country: facts.country, city: a.city },
+      {
+        orderId: a.orderId,
+        advertiserId: a.order.advertiserId,
+        network: a.network,
+        country: facts.country,
+        city: a.city,
+      },
       rules,
     );
     return {
@@ -291,16 +344,32 @@ export async function payOwed(env: Env, accountId: string, now = new Date()) {
   const db = prismaFor(env);
   const a = await db.brandAccount.findUnique({
     where: { id: accountId },
-    select: { id: true, orderId: true, creatorId: true, status: true, country: true, order: { select: { brandName: true } } },
+    select: {
+      id: true,
+      orderId: true,
+      creatorId: true,
+      status: true,
+      country: true,
+      order: { select: { brandName: true } },
+    },
   });
   if (!a?.creatorId) return [];
   const operator = await operatorOf(db, a.id, a.creatorId);
   if (!operator) return [];
   const { rules } = await rulesFor(db, a.country);
   const [sessions, paid, profile] = await Promise.all([
-    db.warmupSession.findMany({ where: { accountId: a.id, creatorId: a.creatorId }, select: { day: true, status: true, minutes: true } }),
-    db.transaction.findMany({ where: { brandAccountId: a.id, payKey: { not: null } }, select: { payKey: true } }),
-    db.userProfile.findUnique({ where: { userId_type: { userId: a.creatorId, type: "CREATOR" } }, select: { level: true } }),
+    db.warmupSession.findMany({
+      where: { accountId: a.id, creatorId: a.creatorId },
+      select: { day: true, status: true, minutes: true },
+    }),
+    db.transaction.findMany({
+      where: { brandAccountId: a.id, payKey: { not: null } },
+      select: { payKey: true },
+    }),
+    db.userProfile.findUnique({
+      where: { userId_type: { userId: a.creatorId, type: "CREATOR" } },
+      select: { level: true },
+    }),
   ]);
   const owed = owedEarnings(
     {
@@ -310,7 +379,11 @@ export async function payOwed(env: Env, accountId: string, now = new Date()) {
       validatedDays: validatedDays(sessions, rules),
       paidKeys: paid.map((p) => p.payKey!),
     },
-    { creationPay: operator.creationPay, warmupDayPay: operator.warmupDayPay, warmupDays: rules.warmupDays },
+    {
+      creationPay: operator.creationPay,
+      warmupDayPay: operator.warmupDayPay,
+      warmupDays: rules.warmupDays,
+    },
   );
   const stamp = dbDate(now);
   const paidNow: typeof owed = [];
@@ -346,7 +419,10 @@ export async function payOwed(env: Env, accountId: string, now = new Date()) {
     ]);
     if (debit.meta.changes === 1 && credit.meta.changes === 1) paidNow.push(e);
     else if (debit.meta.changes === 0) {
-      const dup = await db.transaction.findUnique({ where: { payKey: e.key }, select: { id: true } });
+      const dup = await db.transaction.findUnique({
+        where: { payKey: e.key },
+        select: { id: true },
+      });
       // Not a duplicate: the escrow is short. The team sees it in the journal.
       if (!dup) console.error(`Brand escrow short for ${e.key}`);
     }
@@ -385,7 +461,10 @@ creatorBrand.get("/brand-missions", async (c) => {
       take: 50,
     }),
   ]);
-  return c.json({ missions, mine: await Promise.all(mine.map((a) => accountView(c.env, db, a, userId))) });
+  return c.json({
+    missions,
+    mine: await Promise.all(mine.map((a) => accountView(c.env, db, a, userId))),
+  });
 });
 
 /**
@@ -400,38 +479,70 @@ creatorBrand.post("/brand-missions/:id/accept", requirePhone, async (c) => {
   const userId = c.var.userId;
   const first = await db.brandAccount.findUnique({
     where: { id },
-    select: { orderId: true, city: true, mode: true, network: true, country: true, order: { select: { advertiserId: true, status: true, fundedAt: true } } },
+    select: {
+      orderId: true,
+      city: true,
+      mode: true,
+      network: true,
+      country: true,
+      order: { select: { advertiserId: true, status: true, fundedAt: true } },
+    },
   });
   if (!first || first.order.status !== "ACTIVE" || !first.order.fundedAt) fail(404, "Mission introuvable");
   const facts = await creatorFacts(db, userId);
   const { rules } = await rulesFor(db, first.country);
   const reasons = ineligibleReasons(
     facts,
-    { orderId: first.orderId, advertiserId: first.order.advertiserId, network: first.network, country: first.country, city: first.city },
+    {
+      orderId: first.orderId,
+      advertiserId: first.order.advertiserId,
+      network: first.network,
+      country: first.country,
+      city: first.city,
+    },
     rules,
   );
-  if (reasons.length) fail(403, ineligibleText(reasons[0], rules), { code: "NOT_ELIGIBLE", reasons });
+  if (reasons.length)
+    fail(403, ineligibleText(reasons[0], rules), {
+      code: "NOT_ELIGIBLE",
+      reasons,
+    });
   const candidates = await db.brandAccount.findMany({
-    where: { orderId: first.orderId, city: first.city, mode: first.mode, creatorId: null, status: "REQUESTED" },
+    where: {
+      orderId: first.orderId,
+      city: first.city,
+      mode: first.mode,
+      creatorId: null,
+      status: "REQUESTED",
+    },
     select: { id: true },
     orderBy: { createdAt: "asc" },
     take: 5,
   });
   const ids = [id, ...candidates.map((x) => x.id).filter((x) => x !== id)];
   const now = new Date();
+  const held = HELD.map(() => "?").join(",");
   for (const accountId of ids) {
+    // The checks of the same-brand and per-network rules run again inside the
+    // write, so two taps at once can't give one creator two places.
     const [update] = await env.DB.batch([
-      ...moveStatements(
+      env.DB.prepare(
+        `UPDATE "BrandAccount" SET "status" = 'ASSIGNED', "creatorId" = ?, "statusReason" = NULL, "updatedAt" = ?
+         WHERE "id" = ? AND "status" = 'REQUESTED' AND "creatorId" IS NULL
+           AND NOT EXISTS (SELECT 1 FROM "BrandAccount" WHERE "creatorId" = ? AND "orderId" = ? AND "status" IN (${held}))
+           AND (SELECT COUNT(*) FROM "BrandAccount" WHERE "creatorId" = ? AND "network" = ? AND "status" IN (${held})) < ?`,
+      ).bind(userId, dbDate(now), accountId, userId, first.orderId, ...HELD, userId, first.network, ...HELD, rules.maxAccountsPerNetwork),
+      auditStatement(
         env,
         {
-          machine: "BrandAccount",
-          id: accountId,
-          from: "REQUESTED",
-          to: "ASSIGNED",
           actor: { userId },
-          set: { creatorId: userId, statusReason: null },
           action: "brandaccount.accepted",
+          entity: "BrandAccount",
+          entityId: accountId,
+          before: { status: "REQUESTED" },
+          after: { status: "ASSIGNED", creatorId: userId },
         },
+        { onlyIfChanged: true },
         now,
       ),
       insertStatement(
@@ -456,7 +567,9 @@ creatorBrand.post("/brand-missions/:id/accept", requirePhone, async (c) => {
       return c.json(await accountView(env, db, a!, userId, now), 201);
     }
   }
-  fail(409, "Toutes les places de cette mission viennent d’être prises", { code: "MISSION_FULL" });
+  fail(409, "Toutes les places de cette mission viennent d’être prises", {
+    code: "MISSION_FULL",
+  });
 });
 
 async function ownAccount(db: Db, id: string, userId: string) {
@@ -479,7 +592,10 @@ creatorBrand.get("/brand-accounts/:id/photo", async (c) => {
   const obj = await c.env.FILES.get(a.photoKey);
   if (!obj) fail(404, "Pas de photo");
   return new Response(obj.body, {
-    headers: { "content-type": obj.httpMetadata?.contentType ?? "image/jpeg", "cache-control": "private, max-age=300" },
+    headers: {
+      "content-type": obj.httpMetadata?.contentType ?? "image/jpeg",
+      "cache-control": "private, max-age=300",
+    },
   });
 });
 
@@ -487,7 +603,13 @@ creatorBrand.get("/brand-accounts/:id/photo", async (c) => {
 function handleFrom(network: string, raw: string) {
   if (network === "WHATSAPP_STATUS") {
     const m = /whatsapp\.com\/channel\/([A-Za-z0-9]{10,64})/.exec(raw);
-    return m ? { name: m[1], key: m[1].toLowerCase(), link: `https://whatsapp.com/channel/${m[1]}` } : null;
+    return m
+      ? {
+          name: m[1],
+          key: m[1].toLowerCase(),
+          link: `https://whatsapp.com/channel/${m[1]}`,
+        }
+      : null;
   }
   const h = parseHandle(network as never, raw);
   return h ? { ...h, link: null } : null;
@@ -496,7 +618,9 @@ function handleFrom(network: string, raw: string) {
 /** "Envoyer pour vérification": the created (or joined) account goes to the team (step 57). */
 creatorBrand.post("/brand-accounts/:id/profile", requirePhone, async (c) => {
   const id = uuidParam(c.req.param("id"));
-  const dto = await body<{ url: string }>(c, { url: { rules: [isString, maxLength(500)] } });
+  const dto = await body<{ url: string }>(c, {
+    url: { rules: [isString, maxLength(500)] },
+  });
   const env = c.env;
   const db = prismaFor(env);
   const userId = c.var.userId;
@@ -508,18 +632,64 @@ creatorBrand.post("/brand-accounts/:id/profile", requirePhone, async (c) => {
     where: { network: a.network, handleKey: h.key, id: { not: id } },
     select: { id: true },
   });
-  const mine = await db.socialAccount.findFirst({ where: { network: a.network, handleKey: h.key }, select: { id: true } });
+  const mine = await db.socialAccount.findFirst({
+    where: { network: a.network, handleKey: h.key },
+    select: { id: true },
+  });
   if (taken || mine) fail(409, "Ce compte est déjà enregistré sur Viewzo : crée un compte neuf pour la marque");
   const now = new Date();
-  const set = { handle: h.name, handleKey: h.key, link: h.link, statusReason: null };
+  const set = {
+    handle: h.name,
+    handleKey: h.key,
+    link: h.link,
+    statusReason: null,
+  };
   const steps =
     a.status === "ASSIGNED"
       ? [
-          ...moveStatements(env, { machine: "BrandAccount", id, from: "ASSIGNED", to: "CREATING", actor: { userId } }, now),
-          ...moveStatements(env, { machine: "BrandAccount", id, from: "CREATING", to: "PROFILE_REVIEW", actor: { userId }, set }, now),
+          ...moveStatements(
+            env,
+            {
+              machine: "BrandAccount",
+              id,
+              from: "ASSIGNED",
+              to: "CREATING",
+              actor: { userId },
+            },
+            now,
+          ),
+          ...moveStatements(
+            env,
+            {
+              machine: "BrandAccount",
+              id,
+              from: "CREATING",
+              to: "PROFILE_REVIEW",
+              actor: { userId },
+              set,
+            },
+            now,
+          ),
         ]
-      : moveStatements(env, { machine: "BrandAccount", id, from: "CREATING", to: "PROFILE_REVIEW", actor: { userId }, set }, now);
-  await env.DB.batch(steps);
+      : moveStatements(
+          env,
+          {
+            machine: "BrandAccount",
+            id,
+            from: "CREATING",
+            to: "PROFILE_REVIEW",
+            actor: { userId },
+            set,
+          },
+          now,
+        );
+  try {
+    await env.DB.batch(steps);
+  } catch (e) {
+    // The same profile sent for another account at the same moment.
+    if (String(e).includes("UNIQUE")) fail(409, "Ce compte est déjà enregistré sur Viewzo : crée un compte neuf pour la marque");
+    throw e;
+  }
   const fresh = await loadAccount(db, id);
   if (fresh?.status !== "PROFILE_REVIEW") fail(409, "Le compte a changé entre-temps, recharge la page");
   return c.json(await accountView(env, db, fresh, userId, now));
@@ -534,18 +704,44 @@ async function warmingAccount(db: Db, id: string, userId: string) {
 async function progressOf(db: Db, a: NonNullable<AccountRow>, rules: MissionRules, timeZone: string, now: Date) {
   const sessions = await db.warmupSession.findMany({
     where: { accountId: a.id, creatorId: a.creatorId! },
-    select: { id: true, day: true, localDate: true, minutes: true, status: true, feedKey: true, videoKey: true, startedAt: true },
+    select: {
+      id: true,
+      day: true,
+      localDate: true,
+      minutes: true,
+      status: true,
+      feedKey: true,
+      videoKey: true,
+      startedAt: true,
+    },
     orderBy: { startedAt: "asc" },
   });
   const p = warmupProgress(
     {
       startDate: localDate(a.warmupStartedAt!, timeZone),
       today: localDate(now, timeZone),
-      sessions: sessions.map((s) => ({ date: s.localDate, minutes: s.minutes, status: s.status, day: s.day, hasFeed: !!s.feedKey, hasVideo: !!s.videoKey })),
+      sessions: sessions.map((s) => ({
+        date: s.localDate,
+        minutes: s.minutes,
+        status: s.status,
+        day: s.day,
+        hasFeed: !!s.feedKey,
+        hasVideo: !!s.videoKey,
+      })),
     },
     rules,
   );
   return { sessions, p };
+}
+
+/** A timer left running this long was forgotten: the session can't be trusted. */
+const MAX_SESSION_FACTOR = 3;
+const LEFT_OPEN = "Le minuteur est resté ouvert trop longtemps : relance une session et arrête-la à la fin.";
+
+function refusalOf(minutes: number, rules: MissionRules) {
+  if (minutes < rules.sessionMinutes) return `Session de ${minutes} min : il faut ${rules.sessionMinutes} min pour qu’elle compte.`;
+  if (minutes > rules.sessionMinutes * MAX_SESSION_FACTOR) return LEFT_OPEN;
+  return null;
 }
 
 /** Starts the timer of a session (step 56). One at a time. */
@@ -558,8 +754,14 @@ creatorBrand.post("/brand-accounts/:id/sessions", requirePhone, async (c) => {
   const { rules, timeZone } = await rulesFor(db, a.country);
   const now = new Date();
   const { sessions, p } = await progressOf(db, a, rules, timeZone, now);
+  const today = localDate(now, timeZone);
+  if (today < localDate(a.warmupStartedAt!, timeZone)) fail(409, "L’échauffement commence demain");
   if (p.finished) fail(409, "L’échauffement est terminé");
   if (sessions.some((s) => s.status === "STARTED")) fail(409, "Une session est déjà en cours");
+  // A proof day still with the team keeps the next days in order.
+  const waiting = sessions.find((s) => s.status === "SUBMITTED" && s.localDate !== today);
+  if (waiting)
+    fail(409, `L’équipe vérifie encore tes preuves du jour ${waiting.day} : tu pourras continuer dès sa réponse`, { code: "WAITING_REVIEW" });
   if (p.sessionsToday >= rules.sessionsPerDay) fail(409, "Les sessions du jour sont faites : reviens demain");
   const sessionId = randomUUID();
   const [inserted] = await env.DB.batch([
@@ -571,7 +773,7 @@ creatorBrand.post("/brand-accounts/:id/sessions", requirePhone, async (c) => {
         accountId: id,
         creatorId: userId,
         day: p.currentDay,
-        localDate: localDate(now, timeZone),
+        localDate: today,
         startedAt: dbDate(now),
         status: "STARTED",
       },
@@ -587,37 +789,73 @@ creatorBrand.post("/brand-accounts/:id/sessions", requirePhone, async (c) => {
  * Stops the timer. A full session on a day without proofs is validated by
  * the system; on a proof day it waits for the team; a short one is refused.
  */
-creatorBrand.post("/brand-accounts/:id/sessions/:sessionId/stop", async (c) => {
+creatorBrand.post("/brand-accounts/:id/sessions/:sessionId/stop", requirePhone, async (c) => {
   const id = uuidParam(c.req.param("id"));
   const sessionId = uuidParam(c.req.param("sessionId"));
   const env = c.env;
   const db = prismaFor(env);
   const userId = c.var.userId;
   const a = await warmingAccount(db, id, userId);
-  const s = await db.warmupSession.findUnique({ where: { id: sessionId }, select: { accountId: true, creatorId: true, status: true, startedAt: true, day: true } });
+  const s = await db.warmupSession.findUnique({
+    where: { id: sessionId },
+    select: {
+      accountId: true,
+      creatorId: true,
+      status: true,
+      startedAt: true,
+      day: true,
+    },
+  });
   if (!s || s.accountId !== id || s.creatorId !== userId) fail(404, "Session introuvable");
   if (s.status !== "STARTED") fail(409, "Cette session est déjà terminée");
   const { rules } = await rulesFor(db, a.country);
   const now = new Date();
   const minutes = sessionMinutes(s.startedAt, now);
   const set = { endedAt: now, minutes };
-  const statements =
-    minutes < rules.sessionMinutes
-      ? moveStatements(env, {
+  const refusal = refusalOf(minutes, rules);
+  const statements = refusal
+    ? moveStatements(
+        env,
+        {
           machine: "WarmupSession",
           id: sessionId,
           from: "STARTED",
           to: "REJECTED",
           actor: null,
-          set: { ...set, reason: `Session de ${minutes} min : il faut ${rules.sessionMinutes} min pour qu’elle compte.`, decidedAt: now },
-          action: "warmupsession.too_short",
-        }, now)
-      : [
-          ...moveStatements(env, { machine: "WarmupSession", id: sessionId, from: "STARTED", to: "SUBMITTED", actor: { userId }, set }, now),
-          ...(autoValidates(s.day, minutes, rules)
-            ? moveStatements(env, { machine: "WarmupSession", id: sessionId, from: "SUBMITTED", to: "VALIDATED", actor: null, set: { decidedAt: now }, action: "warmupsession.auto_validated" }, now)
-            : []),
-        ];
+          set: { ...set, reason: refusal, decidedAt: now },
+          action: minutes < rules.sessionMinutes ? "warmupsession.too_short" : "warmupsession.left_open",
+        },
+        now,
+      )
+    : [
+        ...moveStatements(
+          env,
+          {
+            machine: "WarmupSession",
+            id: sessionId,
+            from: "STARTED",
+            to: "SUBMITTED",
+            actor: { userId },
+            set,
+          },
+          now,
+        ),
+        ...(autoValidates(s.day, minutes, rules)
+          ? moveStatements(
+              env,
+              {
+                machine: "WarmupSession",
+                id: sessionId,
+                from: "SUBMITTED",
+                to: "VALIDATED",
+                actor: null,
+                set: { decidedAt: now },
+                action: "warmupsession.auto_validated",
+              },
+              now,
+            )
+          : []),
+      ];
   await env.DB.batch(statements);
   await afterWarmupChange(env, id, now);
   return c.json(await accountView(env, db, (await loadAccount(db, id))!, userId, now));
@@ -643,8 +881,8 @@ creatorBrand.post("/brand-accounts/:id/warmup-proofs", requirePhone, async (c) =
   const { sessions, p } = await progressOf(db, a, rules, timeZone, now);
   if (!p.proofNeededToday) fail(409, "Aucune preuve n’est demandée aujourd’hui");
   const today = localDate(now, timeZone);
-  // The proof goes on today's last session not refused.
-  const target = [...sessions].reverse().find((s) => s.localDate === today && s.status !== "REJECTED");
+  // The proof goes on today's last session still open to the team.
+  const target = [...sessions].reverse().find((s) => s.localDate === today && (s.status === "STARTED" || s.status === "SUBMITTED"));
   if (!target) fail(409, "Commence d’abord une session");
   const bytes = Buffer.from(await file.arrayBuffer());
   const type = sniffFile(bytes);
@@ -652,12 +890,18 @@ creatorBrand.post("/brand-accounts/:id/warmup-proofs", requirePhone, async (c) =
     fail(400, kind === "VIDEO" ? "Envoie une vidéo MP4, MOV ou WebM" : "Envoie une image JPEG, PNG ou WebP");
   }
   const key = `brand-warmups/${randomUUID()}.${type.ext}`;
-  await env.FILES.put(key, bytes, { httpMetadata: { contentType: type.mime } });
+  await env.FILES.put(key, bytes, {
+    httpMetadata: { contentType: type.mime },
+  });
   const column = kind === "VIDEO" ? "videoKey" : "feedKey";
   const old = kind === "VIDEO" ? target.videoKey : target.feedKey;
-  await env.DB.prepare(`UPDATE "WarmupSession" SET "${column}" = ? WHERE "id" = ? AND "status" IN ('STARTED','SUBMITTED')`)
+  const saved = await env.DB.prepare(`UPDATE "WarmupSession" SET "${column}" = ? WHERE "id" = ? AND "status" IN ('STARTED','SUBMITTED')`)
     .bind(key, target.id)
     .run();
+  if (saved.meta.changes !== 1) {
+    await env.FILES.delete(key).catch(() => undefined);
+    fail(409, "La session vient d’être décidée, recharge la page");
+  }
   if (old) await env.FILES.delete(old).catch(() => undefined);
   return c.json(await accountView(env, db, a, userId, now), 201);
 });
@@ -672,12 +916,28 @@ export async function afterWarmupChange(env: Env, accountId: string, now = new D
   const a = await loadAccount(db, accountId);
   if (!a?.creatorId || a.status !== "WARMUP" || !a.warmupStartedAt) return;
   const { rules } = await rulesFor(db, a.country);
-  const sessions = await db.warmupSession.findMany({ where: { accountId, creatorId: a.creatorId }, select: { day: true, status: true, minutes: true } });
+  const sessions = await db.warmupSession.findMany({
+    where: { accountId, creatorId: a.creatorId },
+    select: { day: true, status: true, minutes: true },
+  });
   const done = validatedDays(sessions, rules).filter((d) => d <= rules.warmupDays);
   if (done.length >= rules.warmupDays) {
-    await env.DB.batch(
-      moveStatements(env, { machine: "BrandAccount", id: accountId, from: "WARMUP", to: "ACTIVE", actor: null, set: { activatedAt: now }, action: "brandaccount.warmup_done" }, now),
+    const [moved] = await env.DB.batch(
+      moveStatements(
+        env,
+        {
+          machine: "BrandAccount",
+          id: accountId,
+          from: "WARMUP",
+          to: "ACTIVE",
+          actor: null,
+          set: { activatedAt: now },
+          action: "brandaccount.warmup_done",
+        },
+        now,
+      ),
     );
+    if (moved.meta.changes !== 1) return;
     await notify(env, a.creatorId, {
       type: "BRAND_UPDATE",
       title: `${a.order.brandName} : compte actif`,
@@ -689,14 +949,17 @@ export async function afterWarmupChange(env: Env, accountId: string, now = new D
 
 // --- Team routes (step 57) -----------------------------------------------
 
-export const staffBrandReview = new Hono<{ Bindings: Env; Variables: StaffVars }>();
+export const staffBrandReview = new Hono<{
+  Bindings: Env;
+  Variables: StaffVars;
+}>();
 staffBrandReview.use("*", requireAuth, requireModule(MODULE));
 
 /** Profiles to check and proof days to validate, in the member's countries, oldest first. */
 staffBrandReview.get("/", requireBrandPermission("read"), async (c) => {
   const db = prismaFor(c.env);
-  const countries = c.var.staff.countries;
-  const inScope = countries.length ? { country: { in: countries } } : {};
+  const countries = countryScope(c.var.staff);
+  const inScope = countries ? { country: { in: countries } } : {};
   const [profiles, warmups] = await Promise.all([
     db.brandAccount.findMany({
       where: { status: "PROFILE_REVIEW", ...inScope },
@@ -714,14 +977,28 @@ staffBrandReview.get("/", requireBrandPermission("read"), async (c) => {
         startedAt: true,
         feedKey: true,
         videoKey: true,
-        account: { select: { id: true, handle: true, network: true, city: true, country: true, verificationCode: true, order: { select: { brandName: true } } } },
+        account: {
+          select: {
+            id: true,
+            handle: true,
+            network: true,
+            city: true,
+            country: true,
+            verificationCode: true,
+            order: { select: { brandName: true } },
+          },
+        },
       },
       orderBy: { startedAt: "asc" },
       take: 200,
     }),
   ]);
   const people = await db.user.findMany({
-    where: { id: { in: profiles.map((a) => a.creatorId).filter((x): x is string => !!x) } },
+    where: {
+      id: {
+        in: profiles.map((a) => a.creatorId).filter((x): x is string => !!x),
+      },
+    },
     select: { id: true, firstName: true, phone: true },
   });
   return c.json({
@@ -772,23 +1049,61 @@ staffBrandReview.post("/profiles/:id", requireBrandPermission("verifyProfile"), 
   const a = await loadAccount(db, id);
   if (!a || a.status !== "PROFILE_REVIEW") fail(404, "Aucun profil à vérifier ici");
   assertCountry(c.var.staff, a.country);
+  if (a.creatorId) assertNotSelf(c.var.staff, a.creatorId);
+  if (a.order.advertiserId) assertNotSelf(c.var.staff, a.order.advertiserId);
   const reason = dto.reason?.trim() || (dto.decision === "VALIDATE" ? "Nom, bio, mention partenaire et code VZ conformes" : "");
   const now = new Date();
+  // Validated in the evening: day 1 is tomorrow, so it can still be done in full.
+  const { rules, timeZone } = await rulesFor(db, a.country);
+  const evening = localHour(now, timeZone) >= EVENING_HOUR;
+  const warmupStartedAt = evening ? new Date(now.getTime() + 12 * 3_600_000) : now;
   const ok =
     dto.decision === "VALIDATE"
-      ? (await env.DB.batch(
-          moveStatements(env, { machine: "BrandAccount", id, from: "PROFILE_REVIEW", to: "WARMUP", actor: c.var.staff, reason, set: { warmupStartedAt: now, statusReason: null } }, now),
-        ))[0].meta.changes === 1
-      : (await env.DB.batch(
-          moveStatements(env, { machine: "BrandAccount", id, from: "PROFILE_REVIEW", to: "CREATING", actor: c.var.staff, reason, set: { statusReason: reason }, action: "brandaccount.needs_fix" }, now),
-        ))[0].meta.changes === 1;
+      ? (
+          await env.DB.batch(
+            moveStatements(
+              env,
+              {
+                machine: "BrandAccount",
+                id,
+                from: "PROFILE_REVIEW",
+                to: "WARMUP",
+                actor: c.var.staff,
+                reason,
+                set: { warmupStartedAt, statusReason: null },
+              },
+              now,
+            ),
+          )
+        )[0].meta.changes === 1
+      : (
+          await env.DB.batch(
+            moveStatements(
+              env,
+              {
+                machine: "BrandAccount",
+                id,
+                from: "PROFILE_REVIEW",
+                to: "CREATING",
+                actor: c.var.staff,
+                reason,
+                set: { statusReason: reason },
+                action: "brandaccount.needs_fix",
+              },
+              now,
+            ),
+          )
+        )[0].meta.changes === 1;
   if (!ok) fail(409, "Quelqu’un a décidé avant toi, recharge la file");
   if (a.creatorId) {
     if (dto.decision === "VALIDATE") await payOwed(env, id, now);
     await notify(env, a.creatorId, {
       type: "BRAND_UPDATE",
       title: dto.decision === "VALIDATE" ? `${a.order.brandName} : compte validé` : `${a.order.brandName} : à corriger`,
-      body: dto.decision === "VALIDATE" ? "L’échauffement commence aujourd’hui : 2 sessions de 15 minutes par jour." : reason,
+      body:
+        dto.decision === "VALIDATE"
+          ? `L’échauffement commence ${evening ? "demain" : "aujourd’hui"} : ${rules.sessionsPerDay} sessions de ${rules.sessionMinutes} minutes par jour.`
+          : reason,
       link: `/comptes-marque/${id}`,
     });
   }
@@ -798,7 +1113,10 @@ staffBrandReview.post("/profiles/:id", requireBrandPermission("verifyProfile"), 
 /** Validate or refuse a session of a proof day, after looking at its proofs. */
 staffBrandReview.post("/warmups/:id", requireBrandPermission("validateWarmup"), async (c) => {
   const id = uuidParam(c.req.param("id"));
-  const dto = await body<{ decision: "VALIDATE" | "REJECT"; reason?: string }>(c, {
+  const dto = await body<{
+    decision: "VALIDATE" | "REJECT";
+    reason?: string;
+  }>(c, {
     decision: { rules: [oneOf(["VALIDATE", "REJECT"])] },
     reason: { optional: true, rules: [isString, maxLength(500)] },
   });
@@ -806,10 +1124,23 @@ staffBrandReview.post("/warmups/:id", requireBrandPermission("validateWarmup"), 
   const db = prismaFor(env);
   const s = await db.warmupSession.findUnique({
     where: { id },
-    select: { status: true, accountId: true, creatorId: true, day: true, account: { select: { country: true, order: { select: { brandName: true } } } } },
+    select: {
+      status: true,
+      accountId: true,
+      creatorId: true,
+      day: true,
+      account: {
+        select: {
+          country: true,
+          order: { select: { brandName: true, advertiserId: true } },
+        },
+      },
+    },
   });
   if (!s || s.status !== "SUBMITTED") fail(404, "Aucune session à valider ici");
   assertCountry(c.var.staff, s.account.country);
+  assertNotSelf(c.var.staff, s.creatorId);
+  if (s.account.order.advertiserId) assertNotSelf(c.var.staff, s.account.order.advertiserId);
   const reason = dto.reason?.trim() || (dto.decision === "VALIDATE" ? "Preuves conformes" : "");
   const now = new Date();
   const [res] = await env.DB.batch(
@@ -846,14 +1177,24 @@ staffBrandReview.get("/warmups/:id/:kind", requireBrandPermission("read"), async
   const kind = c.req.param("kind");
   if (kind !== "feed" && kind !== "video") fail(404, "Preuve inconnue");
   const db = prismaFor(c.env);
-  const s = await db.warmupSession.findUnique({ where: { id }, select: { feedKey: true, videoKey: true, account: { select: { country: true } } } });
+  const s = await db.warmupSession.findUnique({
+    where: { id },
+    select: {
+      feedKey: true,
+      videoKey: true,
+      account: { select: { country: true } },
+    },
+  });
   if (!s) fail(404, "Session introuvable");
   assertCountry(c.var.staff, s.account.country);
   const key = kind === "feed" ? s.feedKey : s.videoKey;
   const obj = key ? await c.env.FILES.get(key) : null;
   if (!obj) fail(404, "Preuve effacée ou absente");
   return new Response(obj.body, {
-    headers: { "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream", "cache-control": "private, no-store" },
+    headers: {
+      "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+      "cache-control": "private, no-store",
+    },
   });
 });
 
@@ -867,12 +1208,24 @@ export async function announceMissions(env: Env, orderId: string) {
   const db = prismaFor(env);
   const order = await db.brandAccountOrder.findUnique({
     where: { id: orderId },
-    select: { brandName: true, advertiserId: true, country: true, network: true, accounts: { where: { status: "REQUESTED", creatorId: null }, select: { id: true, city: true, network: true } } },
+    select: {
+      brandName: true,
+      advertiserId: true,
+      country: true,
+      network: true,
+      accounts: {
+        where: { status: "REQUESTED", creatorId: null },
+        select: { id: true, city: true, network: true },
+      },
+    },
   });
   if (!order?.accounts.length) return 0;
   const { rules } = await rulesFor(db, order.country);
   const skilled = await db.creatorSkills.findMany({
-    where: { taskTypes: { contains: '"BRAND_ACCOUNT"' }, user: { country: order.country } },
+    where: {
+      taskTypes: { contains: '"BRAND_ACCOUNT"' },
+      user: { country: order.country },
+    },
     select: { userId: true },
     take: 2000,
   });
@@ -881,8 +1234,17 @@ export async function announceMissions(env: Env, orderId: string) {
     const facts = await creatorFacts(db, userId);
     const fits = order.accounts.some(
       (a) =>
-        ineligibleReasons(facts, { orderId, advertiserId: order.advertiserId, network: a.network, country: order.country, city: a.city }, rules)
-          .length === 0,
+        ineligibleReasons(
+          facts,
+          {
+            orderId,
+            advertiserId: order.advertiserId,
+            network: a.network,
+            country: order.country,
+            city: a.city,
+          },
+          rules,
+        ).length === 0,
     );
     if (fits) ids.push(userId);
   }
@@ -903,27 +1265,90 @@ export async function announceMissions(env: Env, orderId: string) {
 export async function warmupJobs(env: Env, now = new Date()) {
   const db = prismaFor(env);
   const accounts = await db.brandAccount.findMany({
-    where: { status: "WARMUP", creatorId: { not: null }, warmupStartedAt: { not: null } },
+    where: {
+      status: "WARMUP",
+      creatorId: { not: null },
+      warmupStartedAt: { not: null },
+    },
     select: ACCOUNT_SELECT,
     take: 1000,
   });
   let reminded = 0;
+  let closed = 0;
   for (const a of accounts) {
     const { rules, timeZone } = await rulesFor(db, a.country);
-    const { p } = await progressOf(db, a, rules, timeZone, now);
-    if (p.needsReview) {
-      const reason = `${p.consecutiveMissed} jours d’échauffement manqués de suite`;
-      await env.DB.batch(
-        moveStatements(env, { machine: "BrandAccount", id: a.id, from: "WARMUP", to: "PAUSED", actor: null, reason, set: { pausedAt: now, pauseReason: reason, statusReason: reason }, action: "brandaccount.warmup_missed" }, now),
+    // A timer forgotten for hours is closed and refused, so a new session can start.
+    const limit = new Date(now.getTime() - rules.sessionMinutes * MAX_SESSION_FACTOR * 60_000);
+    const stale = await db.warmupSession.findMany({
+      where: { accountId: a.id, status: "STARTED", startedAt: { lt: limit } },
+      select: { id: true, startedAt: true },
+    });
+    for (const s of stale) {
+      const [res] = await env.DB.batch(
+        moveStatements(
+          env,
+          {
+            machine: "WarmupSession",
+            id: s.id,
+            from: "STARTED",
+            to: "REJECTED",
+            actor: null,
+            set: {
+              endedAt: now,
+              minutes: sessionMinutes(s.startedAt, now),
+              reason: LEFT_OPEN,
+              decidedAt: now,
+            },
+            action: "warmupsession.left_open",
+          },
+          now,
+        ),
       );
-      await notify(env, a.creatorId!, { type: "BRAND_UPDATE", title: `${a.order.brandName} : échauffement en pause`, body: `${reason}. L’équipe va te contacter.`, link: `/comptes-marque/${a.id}` });
+      closed += res.meta.changes;
+    }
+    // Credits the escrow could not cover earlier are tried again.
+    await payOwed(env, a.id, now);
+    const { sessions, p } = await progressOf(db, a, rules, timeZone, now);
+    // Days waiting on the team's decision are not the creator's fault.
+    const waitingTeam = sessions.some((s) => s.status === "SUBMITTED");
+    if (p.needsReview && !waitingTeam) {
+      const reason = `${p.consecutiveMissed} jours d’échauffement manqués de suite`;
+      const [moved] = await env.DB.batch(
+        moveStatements(
+          env,
+          {
+            machine: "BrandAccount",
+            id: a.id,
+            from: "WARMUP",
+            to: "PAUSED",
+            actor: null,
+            reason,
+            set: { pausedAt: now, pauseReason: reason, statusReason: reason },
+            action: "brandaccount.warmup_missed",
+          },
+          now,
+        ),
+      );
+      if (moved.meta.changes === 1) {
+        await notify(env, a.creatorId!, {
+          type: "BRAND_UPDATE",
+          title: `${a.order.brandName} : échauffement en pause`,
+          body: `${reason}. L’équipe va te contacter.`,
+          link: `/comptes-marque/${a.id}`,
+        });
+      }
       continue;
     }
-    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
-    if (p.finished || hour < 18 || p.sessionsToday >= rules.sessionsPerDay) continue;
+    const today = localDate(now, timeZone);
+    if (sessions.some((s) => s.status === "SUBMITTED" && s.localDate !== today)) continue;
+    if (p.finished || localHour(now, timeZone) < EVENING_HOUR || p.sessionsToday >= rules.sessionsPerDay) continue;
+    if (today < localDate(a.warmupStartedAt!, timeZone)) continue;
     // One reminder per local day: the day is in the link.
-    const link = `/comptes-marque/${a.id}?jour=${localDate(now, timeZone)}`;
-    const already = await db.notification.findFirst({ where: { userId: a.creatorId!, type: "PROOF_REMINDER", link }, select: { id: true } });
+    const link = `/comptes-marque/${a.id}?jour=${today}`;
+    const already = await db.notification.findFirst({
+      where: { userId: a.creatorId!, type: "PROOF_REMINDER", link },
+      select: { id: true },
+    });
     if (already) continue;
     const left = rules.sessionsPerDay - p.sessionsToday;
     await notify(env, a.creatorId!, {
@@ -936,7 +1361,12 @@ export async function warmupJobs(env: Env, now = new Date()) {
   }
   // Screen videos are kept 90 days, then erased; the decision stays in the journal.
   const old = await db.warmupSession.findMany({
-    where: { videoKey: { not: null }, startedAt: { lt: new Date(now.getTime() - WARMUP_VIDEO_KEEP_DAYS * 86_400_000) } },
+    where: {
+      videoKey: { not: null },
+      startedAt: {
+        lt: new Date(now.getTime() - WARMUP_VIDEO_KEEP_DAYS * 86_400_000),
+      },
+    },
     select: { id: true, videoKey: true },
     take: 200,
   });
@@ -944,5 +1374,5 @@ export async function warmupJobs(env: Env, now = new Date()) {
     await env.FILES.delete(s.videoKey!).catch(() => undefined);
     await env.DB.prepare(`UPDATE "WarmupSession" SET "videoKey" = NULL WHERE "id" = ?`).bind(s.id).run();
   }
-  return { reminded, erased: old.length };
+  return { reminded, closed, erased: old.length };
 }

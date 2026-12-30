@@ -80,17 +80,7 @@ export interface MissionFacts {
 }
 
 export type Ineligible =
-  | "OWN_BRAND"
-  | "LEVEL"
-  | "PHONE"
-  | "SKILL"
-  | "HISTORY"
-  | "VALIDATION_RATE"
-  | "WHATSAPP_CONTACTS"
-  | "COUNTRY"
-  | "CITY"
-  | "NETWORK_CAP"
-  | "SAME_BRAND";
+  "OWN_BRAND" | "LEVEL" | "PHONE" | "SKILL" | "HISTORY" | "VALIDATION_RATE" | "WHATSAPP_CONTACTS" | "COUNTRY" | "CITY" | "NETWORK_CAP" | "SAME_BRAND";
 
 /** The sentence under a mission the creator cannot take. */
 export function ineligibleText(reason: Ineligible, r: MissionRules) {
@@ -150,7 +140,11 @@ export function ineligibleReasons(c: CreatorFacts, m: MissionFacts, r: MissionRu
 // --- Guided creation (step 55) -------------------------------------------------
 
 /** Longest bio each network accepts, in characters. */
-export const BIO_LIMITS: Record<string, number> = { TIKTOK: 80, INSTAGRAM: 150, FACEBOOK: 101 };
+export const BIO_LIMITS: Record<string, number> = {
+  TIKTOK: 80,
+  INSTAGRAM: 150,
+  FACEBOOK: 101,
+};
 
 /**
  * The bio to paste: the brand's text, the partner mention and the VZ code.
@@ -165,7 +159,10 @@ export function partnerBio(network: string, brandBio: string | null | undefined,
   if (!limit || [...full].length <= limit) return full;
   const room = limit - [...tail].length - 3;
   if (room < 4) return tail;
-  return `${[...text].slice(0, room - 1).join("").trimEnd()}… · ${tail}`;
+  return `${[...text]
+    .slice(0, room - 1)
+    .join("")
+    .trimEnd()}… · ${tail}`;
 }
 
 export interface GuidedStep {
@@ -236,7 +233,12 @@ export interface SessionFact {
 export type DayStatus = "DONE" | "MISSED" | "IN_PROGRESS";
 
 export interface WarmupProgress {
-  days: { date: string; status: DayStatus; warmupDay?: number; sessions: number }[];
+  days: {
+    date: string;
+    status: DayStatus;
+    warmupDay?: number;
+    sessions: number;
+  }[];
   completedDays: number;
   currentDay: number | null;
   sessionsToday: number;
@@ -260,7 +262,12 @@ export function datesBetween(start: string, end: string) {
 
 /** The date of an instant in a time zone, YYYY-MM-DD. */
 export function localDate(at: Date, timeZone: string) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
 }
 
 /** Counted minutes of a session: up to an hour, so a forgotten timer is not paid. */
@@ -287,7 +294,6 @@ export function warmupProgress(
   const days: WarmupProgress["days"] = [];
   let completed = 0;
   let run = 0;
-  let longestRun = 0;
   let sessionsToday = 0;
   let proofNeededToday = false;
   let feedSent = false;
@@ -303,7 +309,12 @@ export function warmupProgress(
     if (enough) {
       completed = counting;
       run = 0;
-      days.push({ date, status: "DONE", warmupDay: counting, sessions: full.length });
+      days.push({
+        date,
+        status: "DONE",
+        warmupDay: counting,
+        sessions: full.length,
+      });
     } else if (date === input.today) {
       sessionsToday = full.length;
       proofNeededToday = proofDay;
@@ -312,7 +323,6 @@ export function warmupProgress(
       days.push({ date, status: "IN_PROGRESS", sessions: full.length });
     } else {
       run += 1;
-      longestRun = Math.max(longestRun, run);
       days.push({ date, status: "MISSED", sessions: full.length });
     }
     if (date === input.today && enough) sessionsToday = full.length;
@@ -327,7 +337,8 @@ export function warmupProgress(
     feedSent,
     videoSent,
     consecutiveMissed: run,
-    needsReview: !finished && longestRun >= r.missedDaysForReview,
+    // The days missed in a row up to now: an old gap already dealt with doesn't count.
+    needsReview: !finished && run >= r.missedDaysForReview,
     finished,
   };
 }
@@ -370,13 +381,20 @@ export function owedEarnings(
   if (!a.profileValidated) return [];
   const paid = new Set(a.paidKeys);
   const out: Earning[] = [
-    { key: creationKey(a.accountId), amount: pay.creationPay, note: `Compte ${a.brandName} créé et validé` },
+    {
+      key: creationKey(a.accountId),
+      amount: pay.creationPay,
+      note: `Compte ${a.brandName} créé et validé`,
+    },
   ];
-  const days = [...new Set(a.validatedDays)]
-    .filter((d) => Number.isInteger(d) && d >= 1 && d <= pay.warmupDays)
-    .sort((x, y) => x - y);
+  const days = [...new Set(a.validatedDays)].filter((d) => Number.isInteger(d) && d >= 1 && d <= pay.warmupDays).sort((x, y) => x - y);
   for (const day of days) {
-    out.push({ key: warmupDayKey(a.accountId, day), amount: pay.warmupDayPay, note: `Échauffement ${a.brandName}, jour ${day}`, day });
+    out.push({
+      key: warmupDayKey(a.accountId, day),
+      amount: pay.warmupDayPay,
+      note: `Échauffement ${a.brandName}, jour ${day}`,
+      day,
+    });
   }
   return out.filter((e) => e.amount > 0 && !paid.has(e.key));
 }

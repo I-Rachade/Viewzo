@@ -198,6 +198,8 @@ describe("Comptes Marque · missions des créateurs (phase 6)", () => {
     await call("POST", `/me/brand-accounts/${id}/profile`, c.token, { url: "@kiosque.lome" });
     r = await call("POST", `/staff/brand-review/profiles/${id}`, mod.token, { decision: "VALIDATE" });
     expect(r.status).toBe(200);
+    // Validated in the evening, day 1 would be tomorrow: the test starts it now.
+    await db().brandAccount.update({ where: { id }, data: { warmupStartedAt: new Date() } });
     // Paid once for the profile, from the escrow.
     const credit = await db().transaction.findUniqueOrThrow({ where: { payKey: creationKey(id) } });
     expect(credit).toMatchObject({ userId: c.user.id, type: "EARNING", amount: 1500, brandAccountId: id, brandOrderId: order.id });
@@ -271,6 +273,71 @@ describe("Comptes Marque · missions des créateurs (phase 6)", () => {
     expect((await db().brandAccountOrder.findUniqueOrThrow({ where: { id: order.id } })).spent).toBe(2400);
     // Every decision is in the journal.
     expect(await db().auditLog.count({ where: { entity: "BrandAccount", entityId: id } })).toBeGreaterThanOrEqual(6);
+  });
+
+  it("gives one creator a single place even when two taps arrive at once", async () => {
+    const { accounts } = await openOrder(2);
+    const a = await creator();
+    const both = await Promise.all(accounts.map((x) => call("POST", `/me/brand-missions/${x.id}/accept`, a.token)));
+    expect(both.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(await db().brandAccount.count({ where: { creatorId: a.user.id } })).toBe(1);
+    expect(await db().brandAccountOperator.count({ where: { creatorId: a.user.id } })).toBe(1);
+  });
+
+  it("starts the warm-up tomorrow when the profile is validated in the evening", async () => {
+    const { accounts } = await openOrder(1);
+    const id = accounts[0].id;
+    const c = await creator();
+    const mod = await staff("MODERATOR");
+    await call("POST", `/me/brand-missions/${id}/accept`, c.token);
+    await call("POST", `/me/brand-accounts/${id}/profile`, c.token, { url: "@kiosque.soir" });
+    await call("POST", `/staff/brand-review/profiles/${id}`, mod.token, { decision: "VALIDATE" });
+    const a = await db().brandAccount.findUniqueOrThrow({ where: { id } });
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lome", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+    const tomorrow = localDate(a.warmupStartedAt!, "Africa/Lome") > localDate(new Date(), "Africa/Lome");
+    expect(tomorrow).toBe(hour >= 18);
+    if (tomorrow) expect((await call("POST", `/me/brand-accounts/${id}/sessions`, c.token)).status).toBe(409);
+  });
+
+  it("refuses a forgotten timer, closes it at night, and waits for the team on a proof day", async () => {
+    const { accounts } = await openOrder(1);
+    const id = accounts[0].id;
+    const c = await creator();
+    await db().brandAccount.update({ where: { id }, data: { creatorId: c.user.id, status: "WARMUP", warmupStartedAt: new Date(Date.now() - 2 * DAY) } });
+    await db().brandAccountOperator.create({ data: { accountId: id, creatorId: c.user.id, creationPay: 1500, warmupDayPay: 300 } });
+    // Stopped after 3 hours: refused.
+    let r = await call("POST", `/me/brand-accounts/${id}/sessions`, c.token);
+    let running = r.body.warmup.running.id;
+    await db().warmupSession.update({ where: { id: running }, data: { startedAt: new Date(Date.now() - 3 * 3_600_000) } });
+    r = await call("POST", `/me/brand-accounts/${id}/sessions/${running}/stop`, c.token);
+    const s = await db().warmupSession.findUniqueOrThrow({ where: { id: running } });
+    expect(s.status).toBe("REJECTED");
+    expect(s.reason).toContain("resté ouvert");
+    // Never stopped: the night job closes it.
+    r = await call("POST", `/me/brand-accounts/${id}/sessions`, c.token);
+    running = r.body.warmup.running.id;
+    await db().warmupSession.update({ where: { id: running }, data: { startedAt: new Date(Date.now() - 3 * 3_600_000) } });
+    // Yesterday's proof day still with the team: no pause for the missed days meanwhile, and today waits.
+    await db().warmupSession.create({
+      data: { accountId: id, creatorId: c.user.id, day: 1, localDate: localDate(new Date(Date.now() - DAY), "Africa/Lome"), startedAt: new Date(Date.now() - DAY), minutes: 20, status: "SUBMITTED" },
+    });
+    expect((await warmupJobs(env)).closed).toBe(1);
+    expect((await db().warmupSession.findUniqueOrThrow({ where: { id: running } })).status).toBe("REJECTED");
+    expect((await db().brandAccount.findUniqueOrThrow({ where: { id } })).status).toBe("WARMUP");
+    const wait = await call("POST", `/me/brand-accounts/${id}/sessions`, c.token);
+    expect(wait.status).toBe(409);
+    expect(wait.body).toMatchObject({ code: "WAITING_REVIEW" });
+  });
+
+  it("does not let a member decide on their own brand's account", async () => {
+    const { order, accounts } = await openOrder(1);
+    const id = accounts[0].id;
+    const c = await creator();
+    const mod = await staff("MODERATOR");
+    await db().brandAccountOrder.update({ where: { id: order.id }, data: { advertiserId: mod.user.id } });
+    await call("POST", `/me/brand-missions/${id}/accept`, c.token);
+    await call("POST", `/me/brand-accounts/${id}/profile`, c.token, { url: "@kiosque.moi" });
+    expect((await call("POST", `/staff/brand-review/profiles/${id}`, mod.token, { decision: "VALIDATE" })).status).toBe(403);
   });
 
   it("keeps the team to its countries and roles", async () => {
