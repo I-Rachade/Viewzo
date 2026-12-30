@@ -13,6 +13,7 @@ import {
   proofProblem,
   publishedOnTime,
   replyPrompt,
+  repliesUntilFor,
   schedulableVariants,
   slotsFor,
   windowFor,
@@ -21,10 +22,10 @@ import {
 } from "../src/brand-queue";
 
 const H = 3600 * 1000;
-const content = (id: string, langs = ["fr"], status: "DRAFT" | "VALIDATED" = "VALIDATED"): QueueContent => ({
+const content = (id: string, langs = ["fr"], status: "DRAFT" | "APPROVED" = "APPROVED"): QueueContent => ({
   id,
   status,
-  variants: langs.map((language, i) => ({ id: `${id}-${language}-${i}`, language, status: "VALIDATED" })),
+  variants: langs.map((language, i) => ({ id: `${id}-${language}-${i}`, language, status: "APPROVED" as const })),
 });
 const account = (id: string, city: string, extra: Partial<QueueAccount> = {}): QueueAccount => ({
   id,
@@ -59,7 +60,10 @@ describe("fenêtres à l'heure locale", () => {
   it("8 h, 11 h, 14 h, 17 h, et 20 h seulement si la marque l'active", () => {
     expect(slotsFor(false)).toEqual([8, 11, 14, 17]);
     expect(slotsFor(true)).toEqual([8, 11, 14, 17, 20]);
-    expect(slotsFor(false, [22, 8])).toEqual([8]);
+    // De 6 h à minuit seulement, sans doublon.
+    expect(slotsFor(false, [22, 8, 8, 5])).toEqual([8]);
+    expect(slotsFor(true, [8], 19, 4)).toEqual([8, 19]);
+    expect(slotsFor(true, [8], 22, 3)).toEqual([8]);
   });
 });
 
@@ -223,12 +227,14 @@ describe("libération et retards", () => {
     expect(lateActions({ status: "RELEASED", windowEnd }, at(0))).toEqual(["MARK_LATE"]);
     expect(lateActions({ status: "LATE", windowEnd }, at(23))).toEqual([]);
     expect(lateActions({ status: "LATE", windowEnd }, at(24))).toEqual(["REMIND_24H"]);
-    expect(lateActions({ status: "LATE", windowEnd, remindedAt: at(24) }, at(30))).toEqual([]);
-    expect(lateActions({ status: "LATE", windowEnd, remindedAt: at(24) }, at(72))).toEqual(["FLAG_REASSIGN"]);
-    expect(lateActions({ status: "LATE", windowEnd, remindedAt: at(24), reassignFlaggedAt: at(72) }, at(80))).toEqual([]);
-    // Un passage manqué rattrape tout d'un coup.
-    expect(lateActions({ status: "RELEASED", windowEnd }, at(73))).toEqual(["MARK_LATE", "REMIND_24H", "FLAG_REASSIGN"]);
+    expect(lateActions({ status: "LATE", windowEnd, remindedWaAt: at(24) }, at(30))).toEqual([]);
+    expect(lateActions({ status: "LATE", windowEnd, remindedWaAt: at(24) }, at(72))).toEqual(["FLAG_REASSIGN"]);
+    expect(lateActions({ status: "REASSIGNED", windowEnd, remindedWaAt: at(24) }, at(80))).toEqual([]);
+    // Un passage manqué rattrape tout d'un coup, sans rappel inutile.
+    expect(lateActions({ status: "RELEASED", windowEnd }, at(73))).toEqual(["MARK_LATE", "FLAG_REASSIGN"]);
     expect(lateActions({ status: "PUBLISHED", windowEnd }, at(73))).toEqual([]);
+    // Délais du pays.
+    expect(lateActions({ status: "LATE", windowEnd }, at(12), { remindAfterHours: 12, reassignAfterHours: 48 })).toEqual(["REMIND_24H"]);
   });
 
   it("publiable en retard jusqu'à 72 h, à l'heure seulement dans la fenêtre", () => {
@@ -268,9 +274,10 @@ describe("réponses aux commentaires", () => {
   const voice = { brand: "Kiosque", tone: "chaleureux", avoid: ["gratuit"], stockReplies: ["Merci ! Écris-nous sur WhatsApp."] };
   it("pendant 48 h après la publication", () => {
     const at = new Date("2027-01-04T10:00:00Z");
-    expect(canReply(null, at)).toBe(false);
-    expect(canReply(at, new Date(at.getTime() + 47 * H))).toBe(true);
-    expect(canReply(at, new Date(at.getTime() + 48 * H))).toBe(false);
+    const until = repliesUntilFor(at);
+    expect(canReply(null, null, at)).toBe(false);
+    expect(canReply(at, until, new Date(at.getTime() + 47 * H))).toBe(true);
+    expect(canReply(at, until, new Date(at.getTime() + 48 * H))).toBe(false);
   });
   it("3 réponses, sans les mots à éviter, réponses types sans IA", () => {
     expect(replyPrompt(voice, "C'est combien ?")).toContain("Mots à éviter : gratuit");
@@ -278,5 +285,77 @@ describe("réponses aux commentaires", () => {
     expect(pickReplies(voice, ai)).toEqual(["Merci beaucoup !", "Passe en boutique à Lomé", "On te répond en privé"]);
     expect(pickReplies(voice, null)).toEqual(["Merci ! Écris-nous sur WhatsApp."]);
     expect(pickReplies({ brand: "Kiosque" }, "")).toHaveLength(1);
+  });
+});
+
+describe("relecture indépendante : cas limites", () => {
+  it("un lien illisible est refusé sans planter, même pour WhatsApp", () => {
+    const base = { handle: "x", brandedContent: true, aiLabel: false, aiVideo: false };
+    expect(proofProblem({ ...base, network: "WHATSAPP_STATUS", url: "https://" })).toMatch(/pas valide/);
+    expect(proofProblem({ ...base, network: "TIKTOK", url: "https://[::1" })).toMatch(/pas valide/);
+    expect(proofProblem({ ...base, network: "TIKTOK", url: "HTTPS://www.tiktok.com/@x/video/1" })).toBeNull();
+  });
+
+  it("handle accentué et espace en trop", () => {
+    const base = { network: "YOUTUBE" as const, brandedContent: true, aiLabel: false, aiVideo: false };
+    expect(proofProblem({ ...base, handle: "@josé ", url: "https://www.youtube.com/@josé/shorts" })).toBeNull();
+  });
+
+  it("des fenêtres en double ou hors limites ne donnent pas deux publications à la même heure", () => {
+    const { posts } = planQueue({
+      accounts: [account("a1", "lome", { slots: [8, 8, 8, 23] })],
+      contents: ["x", "y", "z"].map((id) => content(id)),
+      fromDay: "2027-01-04",
+      days: 1,
+      now: NOW,
+    });
+    expect(posts.map((p) => p.slotHour)).toEqual([8]);
+  });
+
+  it("le manque compte seulement les fenêtres encore ouvertes", () => {
+    const { shortages } = planQueue({
+      accounts: [account("a1", "lome")],
+      contents: [],
+      fromDay: "2027-01-04",
+      days: 1,
+      now: new Date("2027-01-04T15:00:00Z"),
+    });
+    expect(shortages).toEqual([{ accountId: "a1", localDay: "2027-01-04", missing: 1 }]);
+  });
+
+  it("un rythme à virgule est arrondi vers le bas", () => {
+    const { posts, shortages } = planQueue({
+      accounts: [account("a1", "lome", { perDay: 2.5 })],
+      contents: [content("x")],
+      fromDay: "2027-01-04",
+      days: 1,
+      now: NOW,
+    });
+    expect(posts).toHaveLength(1);
+    expect(shortages[0].missing).toBe(1);
+  });
+
+  it("« Lome » et « lome » sont la même ville", () => {
+    const { posts } = planQueue({
+      accounts: [account("a1", "Lome", { perDay: 1 }), account("a2", " lome", { perDay: 1 })],
+      contents: [content("x")],
+      fromDay: "2027-01-04",
+      days: 1,
+      now: NOW,
+    });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("déplacer une publication ne la compare pas à son ancienne place", () => {
+    const saved = { id: "p1", accountId: "a1", contentId: "x", variantId: "v", city: "lome", localDay: "2027-01-04", slotHour: 8 };
+    expect(placementProblem({ ...saved, slotHour: 11 }, [saved])).toBeNull();
+    expect(placementProblem({ ...saved, localDay: "2027-01-05" }, [saved])).toBeNull();
+  });
+
+  it("réponses : préambule de l'IA, gras, mots entiers, réponses types filtrées", () => {
+    const voice = { brand: "Kiosque", avoid: ["art", "prix"], stockReplies: ["Bon prix !", ""] };
+    const ai = "Voici 3 réponses :\n1. Merci beaucoup !\n**2.** Super partenaire\n3) À bientôt";
+    expect(pickReplies(voice, ai)).toEqual(["Merci beaucoup !", "Super partenaire", "À bientôt"]);
+    expect(pickReplies(voice, null)).toEqual(["Merci pour ton message ! L’équipe Kiosque te répond vite."]);
   });
 });

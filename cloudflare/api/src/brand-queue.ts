@@ -18,11 +18,10 @@ import { linkMatchesNetwork } from "./risk";
 
 export const DEFAULT_SLOTS = [8, 11, 14, 17] as const;
 export const EVENING_SLOT = 20;
+export const FIRST_SLOT = 6;
 export const WINDOW_HOURS = 3;
 export const MAX_POSTS_PER_DAY = 3;
-export const REMIND_AFTER_MS = 24 * 3600 * 1000;
-export const REASSIGN_AFTER_MS = 72 * 3600 * 1000;
-export const REPLIES_FOR_MS = 48 * 3600 * 1000;
+export const REPLIES_HOURS = 48;
 export const MAX_CAPTION = 2200;
 
 const HOUR_MS = 3600 * 1000;
@@ -72,26 +71,38 @@ export function addDays(localDay: string, days: number) {
 /** 0 for Sunday, as Date.getUTCDay. */
 export const weekdayOf = (localDay: string) => new Date(`${localDay}T00:00:00Z`).getUTCDay();
 
-export function windowFor(localDay: string, slotHour: number, timeZone: string) {
+export function windowFor(localDay: string, slotHour: number, timeZone: string, hours = WINDOW_HOURS) {
   const start = localToUtc(localDay, slotHour, timeZone);
-  return { start, end: new Date(start.getTime() + WINDOW_HOURS * HOUR_MS) };
+  return { start, end: new Date(start.getTime() + hours * HOUR_MS) };
 }
 
-/** The slots an account may use: the four of the day, plus 20 h if the brand turned it on. */
-export function slotsFor(evening: boolean, allowed: readonly number[] = DEFAULT_SLOTS) {
-  const slots = [...new Set(allowed)].filter((h) => Number.isInteger(h) && h >= 0 && h <= 23 - WINDOW_HOURS);
-  if (evening && !slots.includes(EVENING_SLOT)) slots.push(EVENING_SLOT);
-  return slots.sort((a, b) => a - b);
+/**
+ * The slots an account may use: the country's (8 h, 11 h, 14 h, 17 h by
+ * default), plus the evening one if the brand turned it on. From 6 h, and
+ * ending by midnight: never a window across two days or in a summer-time gap.
+ */
+export function slotsFor(
+  evening: boolean,
+  allowed: readonly number[] = DEFAULT_SLOTS,
+  eveningStart: number = EVENING_SLOT,
+  hours = WINDOW_HOURS,
+) {
+  const fits = (h: number) => Number.isInteger(h) && h >= FIRST_SLOT && h + hours <= 24;
+  const slots = new Set(allowed.filter(fits));
+  if (evening && fits(eveningStart)) slots.add(eveningStart);
+  return [...slots].sort((a, b) => a - b);
 }
 
 // ---------------------------------------------------------------------------
 // What may enter the queue
 
-export type DraftStatus = "DRAFT" | "VALIDATED";
+/** BrandContentStatus: only APPROVED leaves. */
+export type DraftStatus = "DRAFT" | "TO_VALIDATE" | "APPROVED" | "REJECTED" | "ARCHIVED";
 
 export interface QueueVariant {
   id: string;
-  language: string;
+  /** Null: fits every language. */
+  language: string | null;
   status: DraftStatus;
 }
 
@@ -103,7 +114,7 @@ export interface QueueContent {
 
 /** Only a validated content, through one of its validated variants: nothing leaves without the brand's yes. */
 export function schedulableVariants(content: QueueContent) {
-  return content.status === "VALIDATED" ? content.variants.filter((v) => v.status === "VALIDATED") : [];
+  return content.status === "APPROVED" ? content.variants.filter((v) => v.status === "APPROVED") : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -118,6 +129,7 @@ export interface QueueAccount {
   /** Posts a day the brand asked for; capped by maxPerDay. */
   perDay: number;
   slots: number[];
+  windowHours?: number;
   /** Weekdays to post on, 0 for Sunday; all when left out. */
   weekdays?: number[];
 }
@@ -134,7 +146,10 @@ export interface QueuedPost {
 }
 
 /** A post already in the queue (not cancelled): it counts for every rule. */
-export type ExistingPost = Pick<QueuedPost, "accountId" | "contentId" | "variantId" | "city" | "localDay" | "slotHour">;
+export type ExistingPost = Pick<QueuedPost, "accountId" | "contentId" | "variantId" | "city" | "localDay" | "slotHour"> & {
+  /** Set for a post already saved: a post being moved is not compared with its old place. */
+  id?: string;
+};
 
 export interface PlanInput {
   accounts: QueueAccount[];
@@ -154,7 +169,10 @@ export interface Shortage {
   missing: number;
 }
 
-const cityDayKey = (contentId: string, city: string, day: string) => `${contentId}|${city}|${day}`;
+/** "Lomé " and "lomé" are one city. */
+export const cityKey = (city: string) => city.trim().toLowerCase();
+const cityDayKey = (contentId: string, city: string, day: string) => `${contentId}|${cityKey(city)}|${day}`;
+const whole = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0);
 const bump = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
 
 /**
@@ -164,7 +182,7 @@ const bump = (map: Map<string, number>, key: string) => map.set(key, (map.get(ke
  * contents run out, the gap is reported instead of filled with a double.
  */
 export function planQueue(input: PlanInput) {
-  const maxPerDay = Math.max(0, Math.min(input.maxPerDay ?? MAX_POSTS_PER_DAY, MAX_POSTS_PER_DAY));
+  const maxPerDay = Math.min(whole(input.maxPerDay ?? MAX_POSTS_PER_DAY), MAX_POSTS_PER_DAY);
   const contents = input.contents
     .map((c) => ({ id: c.id, variants: schedulableVariants(c) }))
     .filter((c) => c.variants.length)
@@ -194,11 +212,12 @@ export function planQueue(input: PlanInput) {
     const day = addDays(input.fromDay, d);
     for (const account of accounts) {
       if (account.weekdays && !account.weekdays.includes(weekdayOf(day))) continue;
-      const slots = account.slots
+      const hours = account.windowHours ?? WINDOW_HOURS;
+      const slots = slotsFor(false, account.slots, EVENING_SLOT, hours)
         .filter((h) => !slotTaken.has(`${account.id}|${day}|${h}`))
-        .filter((h) => windowFor(day, h, account.timeZone).start.getTime() > input.now.getTime())
+        .filter((h) => windowFor(day, h, account.timeZone, hours).start.getTime() > input.now.getTime())
         .sort((a, b) => a - b);
-      const want = Math.min(account.perDay, maxPerDay) - (perAccountDay.get(`${account.id}|${day}`) ?? 0);
+      const want = Math.min(whole(account.perDay), maxPerDay) - (perAccountDay.get(`${account.id}|${day}`) ?? 0);
       let missing = 0;
       for (let n = 0; n < want; n++) {
         const slotHour = slots.shift();
@@ -208,19 +227,21 @@ export function planQueue(input: PlanInput) {
           .filter((c) => !onAccount.has(`${account.id}|${c.id}`))
           .sort((a, b) => (contentUse.get(a.id) ?? 0) - (contentUse.get(b.id) ?? 0))[0];
         if (!content) {
-          missing = want - n;
+          // The window just taken counts, the ones already past do not.
+          missing = Math.min(want - n, slots.length + 1);
           break;
         }
         const own = content.variants.filter((v) => v.language === account.language);
+        // A variant without a language fits all; the account's own comes first.
         const variant = (own.length ? own : content.variants)
           .slice()
           .sort((a, b) => (variantUse.get(a.id) ?? 0) - (variantUse.get(b.id) ?? 0) || a.id.localeCompare(b.id))[0];
-        const { start, end } = windowFor(day, slotHour, account.timeZone);
+        const { start, end } = windowFor(day, slotHour, account.timeZone, hours);
         const post: QueuedPost = {
           accountId: account.id,
           contentId: content.id,
           variantId: variant.id,
-          city: account.city,
+          city: cityKey(account.city),
           localDay: day,
           slotHour,
           windowStart: start,
@@ -237,8 +258,17 @@ export function planQueue(input: PlanInput) {
 
 /** Second guard, for a post added by hand: the same rules as planQueue. */
 export function placementProblem(post: ExistingPost, existing: ExistingPost[], maxPerDay = MAX_POSTS_PER_DAY) {
-  const others = existing.filter((p) => !(p.accountId === post.accountId && p.localDay === post.localDay && p.slotHour === post.slotHour && p.contentId === post.contentId));
-  if (others.some((p) => p.contentId === post.contentId && p.city === post.city && p.localDay === post.localDay)) {
+  const others = existing.filter((p) => !(post.id && p.id === post.id));
+  const max = Math.min(whole(maxPerDay), MAX_POSTS_PER_DAY);
+  if (
+    others.some(
+      (p) =>
+        p.accountId !== post.accountId &&
+        p.contentId === post.contentId &&
+        cityKey(p.city) === cityKey(post.city) &&
+        p.localDay === post.localDay,
+    )
+  ) {
     return "Ce contenu part déjà le même jour sur un autre compte de cette ville";
   }
   if (others.some((p) => p.accountId === post.accountId && p.contentId === post.contentId)) {
@@ -247,8 +277,8 @@ export function placementProblem(post: ExistingPost, existing: ExistingPost[], m
   if (others.some((p) => p.accountId === post.accountId && p.localDay === post.localDay && p.slotHour === post.slotHour)) {
     return "Ce compte a déjà une publication dans cette fenêtre";
   }
-  if (others.filter((p) => p.accountId === post.accountId && p.localDay === post.localDay).length >= Math.min(maxPerDay, MAX_POSTS_PER_DAY)) {
-    return `${Math.min(maxPerDay, MAX_POSTS_PER_DAY)} publications par jour au plus sur un compte`;
+  if (others.filter((p) => p.accountId === post.accountId && p.localDay === post.localDay).length >= max) {
+    return `${max} publications par jour au plus sur un compte`;
   }
   return null;
 }
@@ -256,7 +286,15 @@ export function placementProblem(post: ExistingPost, existing: ExistingPost[], m
 // ---------------------------------------------------------------------------
 // Release and lateness
 
-export type PostState = "QUEUED" | "RELEASED" | "LATE" | "PUBLISHED" | "CANCELLED";
+/** The BrandPostStatus values the queue deals with. */
+export type PostState = "DRAFT" | "TO_VALIDATE" | "QUEUED" | "RELEASED" | "LATE" | "PUBLISHED" | "REASSIGNED" | "CANCELLED" | string;
+
+/** Hours after the end of the window, from the country's settings. */
+export interface LateRules {
+  remindAfterHours: number;
+  reassignAfterHours: number;
+}
+export const DEFAULT_LATE_RULES: LateRules = { remindAfterHours: 24, reassignAfterHours: 72 };
 
 /** A queued post goes to the creator at the start of its window. */
 export const isDueForRelease = (p: { status: PostState; windowStart: Date }, now: Date) =>
@@ -265,8 +303,8 @@ export const isDueForRelease = (p: { status: PostState; windowStart: Date }, now
 export interface LateInput {
   status: PostState;
   windowEnd: Date;
-  remindedAt?: Date | null;
-  reassignFlaggedAt?: Date | null;
+  /** Second reminder sent (BrandPost.remindedWaAt). */
+  remindedWaAt?: Date | null;
 }
 
 export type LateAction = "MARK_LATE" | "REMIND_24H" | "FLAG_REASSIGN";
@@ -275,22 +313,28 @@ export type LateAction = "MARK_LATE" | "REMIND_24H" | "FLAG_REASSIGN";
  * What the every-minute job must do for one post. Each action carries its own
  * "already done" mark, so a run that repeats or overlaps does nothing twice.
  */
-export function lateActions(p: LateInput, now: Date): LateAction[] {
+export function lateActions(p: LateInput, now: Date, rules: LateRules = DEFAULT_LATE_RULES): LateAction[] {
   if (p.status !== "RELEASED" && p.status !== "LATE") return [];
   const over = now.getTime() - p.windowEnd.getTime();
   if (over < 0) return [];
   const actions: LateAction[] = [];
+  // Late, then reassigned: each is a change of state, done once by its compare-and-set.
   if (p.status === "RELEASED") actions.push("MARK_LATE");
-  if (over >= REMIND_AFTER_MS && !p.remindedAt) actions.push("REMIND_24H");
-  if (over >= REASSIGN_AFTER_MS && !p.reassignFlaggedAt) actions.push("FLAG_REASSIGN");
+  const reassign = over >= rules.reassignAfterHours * HOUR_MS;
+  if (over >= rules.remindAfterHours * HOUR_MS && !p.remindedWaAt && !reassign) actions.push("REMIND_24H");
+  if (reassign) actions.push("FLAG_REASSIGN");
   return actions;
 }
 
 /** A late post can still be published (paid half in phase 8) until the account is reassigned. */
-export function canPublish(p: { status: PostState; windowStart: Date; windowEnd: Date }, now: Date) {
+export function canPublish(
+  p: { status: PostState; windowStart: Date; windowEnd: Date },
+  now: Date,
+  rules: LateRules = DEFAULT_LATE_RULES,
+) {
   if (p.status !== "RELEASED" && p.status !== "LATE") return false;
   if (now.getTime() < p.windowStart.getTime()) return false;
-  return now.getTime() - p.windowEnd.getTime() < REASSIGN_AFTER_MS;
+  return now.getTime() - p.windowEnd.getTime() < rules.reassignAfterHours * HOUR_MS;
 }
 
 export const publishedOnTime = (windowEnd: Date, publishedAt: Date) => publishedAt.getTime() <= windowEnd.getTime();
@@ -310,11 +354,24 @@ export interface ProofInput {
 /** Why a proof is refused, or null. Step 3 of the guided publishing is not optional. */
 export function proofProblem(p: ProofInput) {
   const url = p.url.trim();
-  if (!url.startsWith("https://")) return "Le lien doit commencer par https://";
-  if (!linkMatchesNetwork(p.network, url)) return "Ce lien n’est pas une publication de ce réseau";
-  const named = /\/@([\p{L}\p{N}._-]+)/u.exec(new URL(url).pathname)?.[1];
-  if (named && named.toLowerCase() !== p.handle.replace(/^@/, "").toLowerCase()) {
-    return `Ce lien vient de @${named}, pas du compte @${p.handle.replace(/^@/, "")}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "Ce lien n’est pas valide : copie-le depuis le bouton Partager";
+  }
+  if (parsed.protocol !== "https:") return "Le lien doit commencer par https://";
+  if (!linkMatchesNetwork(p.network, parsed.href)) return "Ce lien n’est pas une publication de ce réseau";
+  let path = parsed.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Keep it encoded: the check below then only refuses a clear mismatch.
+  }
+  const named = /\/@([\p{L}\p{N}._-]+)/u.exec(path)?.[1];
+  const handle = p.handle.trim().replace(/^@/, "");
+  if (named && named.toLowerCase() !== handle.toLowerCase()) {
+    return `Ce lien vient de @${named}, pas du compte @${handle}`;
   }
   if (!p.brandedContent) return "Active « contenu de marque » sur la publication, puis coche la case";
   if (p.aiVideo && !p.aiLabel) return "Cette vidéo est générée par IA : active l’étiquette IA, puis coche la case";
@@ -331,8 +388,11 @@ export interface BrandVoice {
   stockReplies?: string[];
 }
 
-export const canReply = (publishedAt: Date | null, now: Date) =>
-  !!publishedAt && now.getTime() >= publishedAt.getTime() && now.getTime() - publishedAt.getTime() < REPLIES_FOR_MS;
+/** Until BrandPost.repliesUntil, set at publication from the country's repliesHours. */
+export const canReply = (publishedAt: Date | null, repliesUntil: Date | null, now: Date) =>
+  !!publishedAt && !!repliesUntil && now.getTime() >= publishedAt.getTime() && now.getTime() < repliesUntil.getTime();
+
+export const repliesUntilFor = (publishedAt: Date, hours = REPLIES_HOURS) => new Date(publishedAt.getTime() + hours * HOUR_MS);
 
 /** The question put to the AI: three short replies, in the brand's voice, never sent by Viewzo itself. */
 export function replyPrompt(voice: BrandVoice, comment: string) {
@@ -350,12 +410,23 @@ export function replyPrompt(voice: BrandVoice, comment: string) {
 
 /** The AI's answer as three replies; the stock replies fill what is missing, or stand in without a key. */
 export function pickReplies(voice: BrandVoice, aiText: string | null) {
+  const avoid = (voice.avoid ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean);
+  // Whole words only: avoiding "art" keeps "partenaire".
+  const allowed = (line: string) =>
+    !avoid.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "iu").test(line));
   const fromAi = (aiText ?? "")
     .split("\n")
-    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/^["«“]\s*|\s*["»”]$/g, "").trim())
-    .filter((l) => l.length > 0 && l.length <= 500);
-  const avoid = (voice.avoid ?? []).map((w) => w.toLowerCase()).filter(Boolean);
-  const clean = fromAi.filter((l) => !avoid.some((w) => l.toLowerCase().includes(w)));
-  const stock = voice.stockReplies?.length ? voice.stockReplies : [`Merci pour ton message ! L’équipe ${voice.brand} te répond vite.`];
-  return [...new Set([...clean, ...stock])].slice(0, 3);
+    .map((l) =>
+      l
+        .replace(/[*_]/g, "")
+        .replace(/^\s*(?:[-•]|\d+[.)])\s*/, "")
+        .replace(/^["«“]\s*|\s*["»”]$/g, "")
+        .trim(),
+    )
+    // "Voici 3 réponses :" is the AI talking, not a reply.
+    .filter((l) => l.length > 0 && l.length <= 500 && !/:$/.test(l));
+  const fallback = `Merci pour ton message ! L’équipe ${voice.brand} te répond vite.`;
+  let stock = (voice.stockReplies ?? []).map((l) => l.trim()).filter((l) => l && allowed(l));
+  if (!stock.length) stock = [fallback];
+  return [...new Set([...fromAi.filter(allowed), ...stock])].slice(0, 3);
 }
