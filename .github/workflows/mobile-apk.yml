@@ -15,6 +15,11 @@ on:
     # A new native plugin must still build into an APK before the merge.
     paths: [frontend/mobile/pubspec.yaml, .github/workflows/mobile-apk.yml]
 
+# A new push to the same pull request stops the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   apk:
     runs-on: ubuntu-latest
