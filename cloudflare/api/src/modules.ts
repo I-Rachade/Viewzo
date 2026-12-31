@@ -46,9 +46,39 @@ export type ModuleKey = keyof typeof PLATFORM_MODULES;
 
 export const isModuleKey = (key: string): key is ModuleKey => Object.prototype.hasOwnProperty.call(PLATFORM_MODULES, key);
 
+// Every request of an optional module asked D1 whether it is on: under load
+// that was one query per call for a list that changes a few times a year. The
+// list is now read whole and kept in memory for 30 s per Worker instance; the
+// instance that switches a module forgets it at once, the others within 30 s.
+let cacheMs = 30_000;
+let cached: { until: number; on: Promise<Set<string>> } | null = null;
+
+/** Tests switch modules straight in D1 and need the change seen at once. */
+export function setModuleCacheMs(ms: number) {
+  cacheMs = ms;
+  cached = null;
+}
+
+export function forgetModules() {
+  cached = null;
+}
+
+function enabledModules(db: Db) {
+  const now = Date.now();
+  if (cached && cached.until > now) return cached.on;
+  const on = db.platformModule
+    .findMany({ where: { enabled: true }, select: { key: true } })
+    .then((rows) => new Set(rows.map((r) => r.key)));
+  // A failed read is not kept: the next call asks again.
+  on.catch(() => {
+    if (cached?.on === on) cached = null;
+  });
+  cached = cacheMs > 0 ? { until: now + cacheMs, on } : null;
+  return on;
+}
+
 export async function isModuleEnabled(db: Db, key: ModuleKey) {
-  const row = await db.platformModule.findUnique({ where: { key }, select: { enabled: true } });
-  return row?.enabled ?? false;
+  return (await enabledModules(db)).has(key);
 }
 
 /** Endpoints of an optional module answer 404 while it is off (ModuleEnabledGuard). */
@@ -66,8 +96,7 @@ export function requireModule(key: ModuleKey): MiddlewareHandler<{ Bindings: Env
 export const modules = new Hono<{ Bindings: Env }>();
 
 modules.get("/", async (c) => {
-  const rows = await prismaFor(c.env).platformModule.findMany({ where: { enabled: true }, select: { key: true } });
-  return c.json(rows.map((r) => r.key).filter(isModuleKey));
+  return c.json([...(await enabledModules(prismaFor(c.env)))].filter(isModuleKey));
 });
 
 // Every team member reads the list; only super admins switch modules.
@@ -166,6 +195,7 @@ staffModules.patch("/:key", requireStaff(["SUPER_ADMIN"]), async (c) => {
       after,
     }),
   ]);
+  forgetModules();
   // Once nobody can open the pages any more, so nothing new comes in between.
   if (key === "LIVE_SALES" && !dto.enabled) {
     return c.json({ ...after, cancelled: await cancelLives(c.env, c.var.staff) });

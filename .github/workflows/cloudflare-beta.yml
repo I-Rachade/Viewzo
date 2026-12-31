@@ -79,6 +79,12 @@ jobs:
           test -n "$id"
           sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
           echo "D1 viewzo-beta: $id" >> "$GITHUB_STEP_SUMMARY"
+          # Read replicas (phase 2, src/replicas.ts): inside the EU jurisdiction
+          # only. Without them the sessions simply all go to the primary.
+          mode=$(curl -sS -X PUT "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$id" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+            -d '{"read_replication": {"mode": "auto"}}' | jq -r '.result.read_replication.mode // .errors[0].message // "?"')
+          echo "D1 read replication: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: R2 bucket viewzo-beta-files (EU jurisdiction)
         if: steps.ready.outputs.ok == 'true'

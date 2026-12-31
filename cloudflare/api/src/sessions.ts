@@ -115,17 +115,18 @@ export async function revokeAllSessions(db: Db, userId: string) {
   await db.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
-/** Whether an access token's session is still open (checked per request). */
-export async function isSessionActive(db: Db, sessionId: string, userId: string, tokenVersion: number) {
-  const session = await db.session.findUnique({
-    where: { id: sessionId },
-    select: { userId: true, revokedAt: true, expiresAt: true, user: { select: { tokenVersion: true } } },
-  });
-  return (
-    !!session &&
-    session.userId === userId &&
-    !session.revokedAt &&
-    session.expiresAt > new Date() &&
-    session.user.tokenVersion === tokenVersion
-  );
+/**
+ * Whether an access token's session is still open (checked per request).
+ * One statement: Prisma made two (the session, then its user), and this runs
+ * before every signed-in call.
+ */
+export async function isSessionActive(d1: D1Database, sessionId: string, userId: string, tokenVersion: number) {
+  const row = await d1
+    .prepare(
+      `SELECT s."expiresAt" AS "expiresAt" FROM "Session" s JOIN "User" u ON u."id" = s."userId"
+       WHERE s."id" = ?1 AND s."userId" = ?2 AND s."revokedAt" IS NULL AND u."tokenVersion" = ?3`,
+    )
+    .bind(sessionId, userId, tokenVersion)
+    .first<{ expiresAt: string | number }>();
+  return !!row && new Date(row.expiresAt) > new Date();
 }

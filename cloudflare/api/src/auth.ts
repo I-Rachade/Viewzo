@@ -71,7 +71,7 @@ export const requireAuth: MiddlewareHandler<App> = async (c, next) => {
   }
   // Registration tickets are signed with the same key but are not sessions.
   if (payload.purpose || !payload.sub || !payload.sid) fail(401, "Unauthorized");
-  if (!(await isSessionActive(prismaFor(c.env), payload.sid, payload.sub, payload.ver ?? 0))) {
+  if (!(await isSessionActive(c.env.DB, payload.sid, payload.sub, payload.ver ?? 0))) {
     fail(401, "Unauthorized");
   }
   c.set("userId", payload.sub);

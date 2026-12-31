@@ -1,3 +1,4 @@
+import { isModuleEnabled } from "./modules";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -74,8 +75,7 @@ export const minWithdrawal = (env: Env) => Number(env.MIN_WITHDRAWAL || DEFAULT_
  */
 export async function currentMinWithdrawal(env: Env) {
   const usual = minWithdrawal(env);
-  const row = await prismaFor(env).platformModule.findUnique({ where: { key: "COMPTES_MARQUE" }, select: { enabled: true } });
-  return row?.enabled ? Math.min(usual, Number(env.BRAND_MIN_WITHDRAWAL || 500)) : usual;
+  return (await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? Math.min(usual, Number(env.BRAND_MIN_WITHDRAWAL || 500)) : usual;
 }
 const secondApprovalFrom = (env: Env) => Number(env.PAYOUT_SECOND_APPROVAL_FROM || DEFAULT_SECOND_APPROVAL_FROM);
 const webOrigin = (env: Env) => (env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();

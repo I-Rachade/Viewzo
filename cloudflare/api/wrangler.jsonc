@@ -55,8 +55,13 @@
       "routes": [{ "pattern": "api-beta.viewzo.app", "custom_domain": true }],
       "workers_dev": true,
       "observability": { "enabled": true },
+      // Phase 2: the Worker runs near D1 (EU) rather than near the visitor, so
+      // the queries of one request no longer cross the sea one after another.
+      "placement": { "mode": "smart" },
       "vars": {
         "ENVIRONMENT": "beta",
+        // Phase 2: reads from D1 read replicas (src/replicas.ts).
+        "D1_REPLICAS": "on",
         "WEB_ORIGIN": "https://beta.viewzo.app,http://localhost:3000",
         "STUDIO_ORIGIN": "https://studio-beta.viewzo.app",
         // No real money in the beta: every payment succeeds at once.
