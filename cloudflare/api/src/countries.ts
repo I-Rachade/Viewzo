@@ -15,13 +15,30 @@ const ROW_SELECT = { code: true, enabled: true } as const;
 // Public: sign-up needs the list before anyone is logged in.
 export const countries = new Hono<{ Bindings: Env }>();
 
+// Asked by every sign-up screen; changed a few times a year. Kept 60 s in
+// memory per Worker instance, forgotten at once by the one that changes it.
+let listMs = 60_000;
+let list: { until: number; codes: Promise<string[]> } | null = null;
+
+/** Tests change the countries straight in D1. */
+export function setCountriesCacheMs(ms: number) {
+  listMs = ms;
+  list = null;
+}
+
 countries.get("/", async (c) => {
-  const rows = await prismaFor(c.env).allowedCountry.findMany({
-    where: { enabled: true },
-    select: { code: true },
-    orderBy: { createdAt: "asc" },
-  });
-  return c.json(rows.map((r) => r.code));
+  const now = Date.now();
+  if (!list || list.until <= now) {
+    const codes = prismaFor(c.env)
+      .allowedCountry.findMany({ where: { enabled: true }, select: { code: true }, orderBy: { createdAt: "asc" } })
+      .then((rows) => rows.map((r) => r.code));
+    codes.catch(() => {
+      if (list?.codes === codes) list = null;
+    });
+    list = listMs > 0 ? { until: now + listMs, codes } : null;
+    return c.json(await codes);
+  }
+  return c.json(await list.codes);
 });
 
 // Every team member reads the list; only super admins change it.
@@ -34,6 +51,7 @@ staffCountries.get("/", requireStaff(), async (c) =>
 
 // Adds a country, or switches a switched-off one back on.
 staffCountries.post("/", requireStaff(["SUPER_ADMIN"]), async (c) => {
+  list = null;
   const dto = await body<{ code: string }>(c, { code: { rules: [isString, matches(/^[A-Za-z]{2}$/)] } });
   const code = dto.code.toUpperCase();
   if (!isSupportedCountry(code)) fail(400, "Code pays inconnu");
@@ -59,6 +77,7 @@ staffCountries.post("/", requireStaff(["SUPER_ADMIN"]), async (c) => {
 });
 
 staffCountries.patch("/:code", requireStaff(["SUPER_ADMIN"]), async (c) => {
+  list = null;
   const dto = await body<{ enabled: boolean }>(c, { enabled: { rules: [isBoolean] } });
   const code = c.req.param("code").toUpperCase();
   const db = prismaFor(c.env);

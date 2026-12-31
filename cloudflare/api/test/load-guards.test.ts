@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { report, setAlertWriteEvery } from "../src/alerts";
 import { prismaFor } from "../src/db";
 import { isModuleEnabled, setModuleCacheMs } from "../src/modules";
-import { isSessionActive } from "../src/sessions";
+import { isSessionActive, revokeSession, setSessionMemoryMs } from "../src/sessions";
 import { makeUser, tokenFor } from "./helpers";
 
 // Phase 2: fewer D1 queries per request, without loosening any check.
@@ -121,5 +121,24 @@ describe("read replicas", () => {
     const res = await SELF.fetch("https://api.test/countries");
     expect(res.status).toBe(200);
     expect(res.headers.get("x-d1-bookmark")).toBeNull();
+  });
+});
+
+describe("session kept in memory 10 s", () => {
+  beforeEach(() => setSessionMemoryMs(10_000));
+  afterEach(() => setSessionMemoryMs(0));
+
+  it("remembers an open session, and forgets it when this instance revokes it", async () => {
+    const { user, email } = await makeUser();
+    const token = await tokenFor(email);
+    const db = prismaFor(env);
+    const session = await db.session.findFirstOrThrow({ where: { userId: user.id }, orderBy: { createdAt: "desc" } });
+    expect((await me(token)).status).toBe(200);
+    // Revoked behind its back: still open here for at most 10 s.
+    await db.session.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+    expect((await me(token)).status).toBe(200);
+    // Revoked through the API code: forgotten at once.
+    await revokeSession(db, session.id);
+    expect((await me(token)).status).toBe(401);
   });
 });

@@ -61,6 +61,8 @@ export function client(c: Context): ClientInfo {
 
 /** Bearer access token, checked against the session row on every request. */
 export const requireAuth: MiddlewareHandler<App> = async (c, next) => {
+  // /me and a router mounted under it both ask: checked once per request.
+  if (c.get("userId")) return next();
   const header = c.req.header("authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   let payload: { sub?: string; sid?: string; ver?: number; purpose?: string };
