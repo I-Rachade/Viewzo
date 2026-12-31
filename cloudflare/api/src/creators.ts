@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { randomInt, randomUUID } from "node:crypto";
+import { fillContacts } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { dbDate, prismaFor, type Db } from "./db";
@@ -460,6 +461,7 @@ staffAccounts.get("/", requireStaff(), async (c) => {
     include: STAFF_INCLUDE,
     take: 100,
   });
+  await fillContacts(c.env, accounts.map((a) => a.user));
   return c.json(accounts.map(toStaffView));
 });
 
@@ -471,6 +473,7 @@ staffAccounts.get("/by-code/:code", requireStaff(), async (c) => {
   });
   if (!account) fail(404, "Code inconnu");
   assertCountry(c.var.staff, account.user.country);
+  await fillContacts(c.env, [account.user]);
   return c.json(toStaffView(account));
 });
 
@@ -566,5 +569,7 @@ async function review(env: Env, actor: StaffActor, id: string, dto: ReviewDto) {
       link: "/comptes",
     });
   }
-  return toStaffView(await db.socialAccount.findUniqueOrThrow({ where: { id }, include: STAFF_INCLUDE }));
+  const updated = await db.socialAccount.findUniqueOrThrow({ where: { id }, include: STAFF_INCLUDE });
+  await fillContacts(env, [updated.user]);
+  return toStaffView(updated);
 }

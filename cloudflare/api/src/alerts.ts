@@ -1,3 +1,4 @@
+import { fillContacts } from "./accounts";
 import type { Env } from "./env";
 import { dbDate, prismaFor } from "./db";
 import { sendMail } from "./mail";
@@ -93,6 +94,7 @@ export async function tellTeam(env: Env, now = new Date()) {
     where: { role: "STAFF", staffRole: "SUPER_ADMIN" },
     select: { id: true, email: true, emailVerifiedAt: true },
   });
+  await fillContacts(env, team);
   await notifyMany(
     env,
     team.map((u) => u.id),

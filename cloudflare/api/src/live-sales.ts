@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { fillContacts } from "./accounts";
 import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
@@ -551,5 +552,6 @@ export async function staffList(env: Env, actor: StaffActor, status?: LiveSaleSt
     orderBy: { startsAt: "desc" },
     take: 200,
   });
+  await fillContacts(env, lives.map((l) => l.seller));
   return lives.map(liveView);
 }

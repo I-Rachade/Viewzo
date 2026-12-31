@@ -157,4 +157,27 @@ describe("an account in its own base (SHARDS=on)", () => {
     // A second decision finds nothing to claim.
     expect((await call(`/staff/identity/${checkId}/review`, { body: { decision: "DECLINE", reason: "Flou" }, token: staff.body.accessToken })).status).toBe(409);
   });
+
+  it("shows the back-office the e-mail and phone from the base of the account, and finds people by them", async () => {
+    const mail = `trouve-${crypto.randomUUID().slice(0, 8)}@viewzo.test`;
+    const person = await signUp(mail);
+    const staff = await signUp(`staff-${crypto.randomUUID().slice(0, 8)}@viewzo.test`);
+    const staffId = staff.body.user.id as string;
+    for (const d1 of [env.DB, accountD1(on, staffId)]) {
+      await d1.prepare(`UPDATE "User" SET "role" = 'STAFF', "staffRole" = 'SUPER_ADMIN' WHERE "id" = ?`).bind(staffId).run();
+    }
+    // Nameless, so the list falls back on the e-mail, which only the account base has.
+    await accountDb(on, person.body.user.id).user.update({ where: { id: person.body.user.id }, data: { firstName: null } });
+    await env.DB.prepare(`UPDATE "User" SET "firstName" = NULL WHERE "id" = ?`).bind(person.body.user.id).run();
+    const res = await call(`/staff/users?q=${encodeURIComponent(mail.slice(0, 14))}`, { token: staff.body.accessToken });
+    expect(res.status).toBe(200);
+    const item = res.body.items.find((i: { id: string }) => i.id === person.body.user.id);
+    expect(item).toBeTruthy();
+    expect(item.email).toBe(mail);
+    expect(item.name).toBe(mail);
+    // The team list reads the members' e-mails the same way.
+    const members = await call("/staff/members", { token: staff.body.accessToken });
+    const self = members.body.find((m: { id: string }) => m.id === staffId);
+    expect(self.email).toMatch(/^staff-/);
+  });
 });

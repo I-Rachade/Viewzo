@@ -8,7 +8,7 @@ import { DiditIdentityProvider } from "./didit-identity.provider";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sniffFile } from "./file-types";
-import type { IdentityCheck, IdentityCheckStatus, ProfileType } from "./generated/comptes/client";
+import type { IdentityCheck, IdentityCheckStatus, Prisma, ProfileType } from "./generated/comptes/client";
 import type { IdentityDecision, IdentityImage, IdentityImages, IdentityProvider } from "./identity-provider";
 import { ConfigService } from "./nest-shim";
 import { notify } from "./notifications";
@@ -539,4 +539,28 @@ export async function checkStatuses(env: Env, userIds: string[], statuses: Ident
     );
   }
   return rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+/** Checks waiting for the team, in every account base: how many, and the oldest. */
+export async function inReview(env: Env, user: Prisma.UserWhereInput | undefined) {
+  const found = await Promise.all(
+    allAccountD1s(env).map(async (d1) => {
+      const db = accountDbOf(d1);
+      const where = { status: "IN_REVIEW" as const, ...(user ? { user } : {}) };
+      const [count, oldest] = await Promise.all([
+        db.identityCheck.count({ where }),
+        db.identityCheck.findFirst({
+          where,
+          orderBy: { updatedAt: "asc" },
+          select: { updatedAt: true, livenessScore: true, faceMatchScore: true },
+        }),
+      ]);
+      return { count, oldest };
+    }),
+  );
+  const oldest = found
+    .map((f) => f.oldest)
+    .filter((o) => !!o)
+    .sort((a, b) => a!.updatedAt.getTime() - b!.updatedAt.getTime())[0];
+  return { count: found.reduce((n, f) => n + f.count, 0), oldest: oldest ?? null };
 }

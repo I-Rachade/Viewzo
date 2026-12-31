@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import type { Prisma } from "./generated/comptes/client";
 import type { Prisma as Common } from "./generated/commune/client";
-import { accountD1, accountDb, commonDb, shardsOn } from "./shards";
+import { accountD1, accountDb, accountDbOf, allAccountD1s, byAccountBase, commonDb, shardsOn } from "./shards";
 
 // The account itself (User and UserProfile) once accounts are spread over
 // several D1 bases (src/shards.ts, prisma/bases.json).
@@ -140,4 +140,83 @@ export async function accountThenCommon(
   const first = await d1.batch(forAccount({ DB: d1 }));
   const second = forCommon.length ? await env.DB.batch(forCommon) : [];
   return [...first, ...second];
+}
+
+// --- Reading an account from the common base --------------------------------
+//
+// The money, the campaigns and the back-office read people through the card
+// of the common base. The e-mail and phone are not on the card: with SHARDS
+// on, these fill them in from the base of each account. While SHARDS is off
+// the card is the whole row, already read, and nothing more is asked.
+
+export type Contacts = {
+  email: string | null;
+  phone: string | null;
+  emailVerifiedAt: Date | null;
+  phoneVerifiedAt: Date | null;
+};
+
+/** E-mail and phone of these accounts, from the base of each (90 at a time). */
+export async function contactsOf(env: Bases, userIds: (string | null | undefined)[]) {
+  const out = new Map<string, Contacts>();
+  const ids = [...new Set(userIds.filter((x): x is string => !!x))];
+  for (const [d1, group] of byAccountBase(env, ids)) {
+    for (let i = 0; i < group.length; i += 90) {
+      const rows = await accountDbOf(d1).user.findMany({
+        where: { id: { in: group.slice(i, i + 90) } },
+        select: { id: true, email: true, phone: true, emailVerifiedAt: true, phoneVerifiedAt: true },
+      });
+      for (const { id, ...c } of rows) out.set(id, c);
+    }
+  }
+  return out;
+}
+
+type Person = { id?: string | null } & Partial<Contacts>;
+
+/**
+ * Puts the e-mail and phone into people read from the common base, in place,
+ * for the fields they already have (the shape of the answer stays the same).
+ * `idOf` gives the account of an object that has no `id` of its own.
+ */
+export async function fillContacts<T extends Person>(
+  env: Bases,
+  people: (T | null | undefined)[],
+  idOf: (p: T) => string | null | undefined = (p) => p.id,
+) {
+  if (!shardsOn(env)) return;
+  const present = people.filter((p): p is T => !!p && !!idOf(p));
+  if (!present.length) return;
+  const contacts = await contactsOf(env, present.map(idOf));
+  for (const p of present) {
+    const c = contacts.get(idOf(p)!);
+    for (const k of ["email", "phone", "emailVerifiedAt", "phoneVerifiedAt"] as const) {
+      if (k in p) (p as Partial<Contacts>)[k] = (c?.[k] ?? null) as never;
+    }
+  }
+}
+
+/**
+ * Accounts whose e-mail, phone or verified name contains the text, in every
+ * account base (for the back-office search). Empty while SHARDS is off: the
+ * search reads those fields on the common base then.
+ */
+export async function searchAccounts(env: Bases, q: string, digits: string) {
+  if (!shardsOn(env)) return [];
+  const found = await Promise.all(
+    allAccountD1s(env).map((d1) =>
+      accountDbOf(d1).user.findMany({
+        where: {
+          OR: [
+            { email: { contains: q } },
+            { identityChecks: { some: { status: "APPROVED", fullName: { contains: q } } } },
+            ...(digits.length >= 4 ? [{ phone: { contains: digits } }] : []),
+          ],
+        },
+        take: 200,
+        select: { id: true },
+      }),
+    ),
+  );
+  return found.flat().map((u) => u.id);
 }

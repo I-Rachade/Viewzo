@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { fillContacts } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth, type AuthVars } from "./auth";
 import { dbDate, insertStatement, prismaFor, type Db } from "./db";
@@ -880,6 +881,7 @@ async function staffShops(env: Env, actor: StaffActor, filter: { status?: "activ
       ownerId: true,
       owner: {
         select: {
+          id: true,
           phone: true,
           profiles: { select: { level: true } },
           _count: { select: { liveProducts: { where: VISIBLE } } },
@@ -888,6 +890,7 @@ async function staffShops(env: Env, actor: StaffActor, filter: { status?: "activ
       _count: { select: { reports: { where: { resolvedAt: null } }, inquiries: true } },
     },
   });
+  await fillContacts(env, rows.map((s) => s.owner));
   return rows.map((s) => ({
     ...shopCard(env, s),
     ownerId: s.ownerId,

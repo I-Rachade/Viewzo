@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { Hono } from "hono";
+import { fillContacts } from "./accounts";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { requireBrandPermission } from "./brand-accounts";
 import {
@@ -91,7 +92,8 @@ async function rulesFor(db: Db, country: string) {
 
 // --- What the server knows about a creator --------------------------------
 
-export async function creatorFacts(db: Db, userId: string): Promise<CreatorFacts> {
+export async function creatorFacts(env: Env, userId: string): Promise<CreatorFacts> {
+  const db = prismaFor(env);
   const [user, judged, skills, held, whatsapp] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id: userId },
@@ -123,6 +125,8 @@ export async function creatorFacts(db: Db, userId: string): Promise<CreatorFacts
       select: { followers: true, avgStatusViews: true },
     }),
   ]);
+  // The phone is checked in the base of the account (src/accounts.ts).
+  await fillContacts(env, [user], () => userId);
   const list = (json: string | null | undefined) => {
     try {
       const v = JSON.parse(json ?? "[]");
@@ -457,7 +461,7 @@ for (const path of ["/brand-missions", "/brand-missions/*", "/brand-accounts/*"]
 creatorBrand.get("/brand-missions", async (c) => {
   const db = prismaFor(c.env);
   const userId = c.var.userId;
-  const facts = await creatorFacts(db, userId);
+  const facts = await creatorFacts(c.env, userId);
   const [missions, mine] = await Promise.all([
     missionsFor(db, facts),
     db.brandAccount.findMany({
@@ -495,7 +499,7 @@ creatorBrand.post("/brand-missions/:id/accept", requirePhone, async (c) => {
     },
   });
   if (!first || first.order.status !== "ACTIVE" || !first.order.fundedAt) fail(404, "Mission introuvable");
-  const facts = await creatorFacts(db, userId);
+  const facts = await creatorFacts(c.env, userId);
   const { rules } = await rulesFor(db, first.country);
   const reasons = ineligibleReasons(
     facts,
@@ -1015,6 +1019,7 @@ staffBrandReview.get("/", requireBrandPermission("read"), async (c) => {
     },
     select: { id: true, firstName: true, phone: true },
   });
+  await fillContacts(c.env, people);
   return c.json({
     profiles: profiles.map((a) => ({
       id: a.id,
@@ -1296,7 +1301,7 @@ export async function announceMissions(env: Env, orderId: string) {
   });
   const ids: string[] = [];
   for (const { userId } of skilled) {
-    const facts = await creatorFacts(db, userId);
+    const facts = await creatorFacts(env, userId);
     const fits = order.accounts.some(
       (a) =>
         ineligibleReasons(

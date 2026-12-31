@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { randomInt, randomUUID } from "node:crypto";
+import { fillContacts } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { attachStatements, copyFileStatements, filesForCampaigns, type FileView } from "./campaign-files";
@@ -1190,6 +1191,7 @@ staffCampaigns.get("/", requireStaff(), async (c) => {
       tasks: { orderBy: { position: "asc" } },
       advertiser: {
         select: {
+          id: true,
           firstName: true,
           phone: true,
           email: true,
@@ -1202,6 +1204,7 @@ staffCampaigns.get("/", requireStaff(), async (c) => {
     },
     take: 100,
   });
+  await fillContacts(env, rows.map((r) => r.advertiser));
   const files = await filesForCampaigns(env, db, rows.map((r) => r.id));
   return c.json(
     rows.map((r) => ({

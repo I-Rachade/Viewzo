@@ -1,7 +1,10 @@
-import type { Db } from "./db";
+import { fillContacts } from "./accounts";
+import { prismaFor } from "./db";
+import type { Env } from "./env";
 import { count, fcfa } from "./french";
 import type { AuditLog, Prisma, SocialNetwork } from "./generated/prisma/client";
 import { isModuleKey, PLATFORM_MODULES } from "./modules";
+import { accountDbOf, allAccountD1s } from "./shards";
 import { MACHINES, type Machine } from "./brand-states";
 
 // The audit trail in words: what was done, on what, by whom. The rows keep
@@ -130,11 +133,14 @@ export type Person = { firstName: string | null; phone: string | null; email: st
 export const personName = (u: Person | null | undefined) => u?.firstName ?? u?.phone ?? u?.email ?? "Compte supprimé";
 
 /** Names of people by id, 90 at a time. */
-export async function peopleNames(db: Db, ids: (string | null | undefined)[]) {
+export async function peopleNames(env: Env, ids: (string | null | undefined)[]) {
+  const db = prismaFor(env);
   const unique = [...new Set(ids.filter((x): x is string => !!x))];
   const names = new Map<string, string>();
   for (let i = 0; i < unique.length; i += 90) {
     const rows = await db.user.findMany({ where: { id: { in: unique.slice(i, i + 90) } }, select: PERSON });
+    // Phone and e-mail, for those without a first name, from their own base (src/accounts.ts).
+    await fillContacts(env, rows.filter((u) => !u.firstName));
     for (const u of rows) names.set(u.id, personName(u));
   }
   return names;
@@ -143,7 +149,8 @@ export async function peopleNames(db: Db, ids: (string | null | undefined)[]) {
 const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /** What each entry was about, one query per kind of record. */
-async function subjects(db: Db, rows: AuditLog[]) {
+async function subjects(env: Env, rows: AuditLog[]) {
+  const db = prismaFor(env);
   const ids = (entity: string) => [...new Set(rows.filter((r) => r.entity === entity).map((r) => r.entityId))];
   const out = new Map<string, string>();
   const put = (entity: string, id: string, text: string) => out.set(`${entity}:${id}`, text);
@@ -151,35 +158,45 @@ async function subjects(db: Db, rows: AuditLog[]) {
     entity: string,
     find: (where: { id: { in: string[] } }) => Promise<T[]>,
     text: (row: T) => string,
+    // The people a text names: their phone or e-mail stand in for a missing first name.
+    people: (row: T) => (Person & { id: string }) | null | undefined = () => null,
   ) => {
     const all = ids(entity);
     for (let i = 0; i < all.length; i += 90) {
-      for (const row of await find({ id: { in: all.slice(i, i + 90) } })) put(entity, row.id, text(row));
+      const found = await find({ id: { in: all.slice(i, i + 90) } });
+      await fillContacts(env, found.map(people).filter((p) => p && !p.firstName));
+      for (const row of found) put(entity, row.id, text(row));
     }
   };
   const creator = { select: PERSON };
   const title = { select: { title: true } };
   await Promise.all([
-    load("User", (where) => db.user.findMany({ where, select: PERSON }), (x) => personName(x)),
+    load("User", (where) => db.user.findMany({ where, select: PERSON }), (x) => personName(x), (x) => x),
     load("Campaign", (where) => db.campaign.findMany({ where, select: { id: true, title: true } }), (x) => x.title),
     load(
       "TaskAssignment",
       (where) =>
         db.taskAssignment.findMany({ where, select: { id: true, creator, task: { select: { campaign: title } } } }),
       (x) => `${personName(x.creator)} · ${x.task.campaign.title}`,
+      (x) => x.creator,
     ),
     load(
       "Payment",
       (where) => db.payment.findMany({ where, select: { id: true, amount: true, user: creator } }),
       (x) => `${personName(x.user)} · ${fcfa(x.amount)}`,
+      (x) => x.user,
     ),
     load(
       "SocialAccount",
       (where) => db.socialAccount.findMany({ where, select: { id: true, network: true, handle: true } }),
       (x) => `${NETWORK_NAMES[x.network] ?? x.network}${x.network === "WHATSAPP_STATUS" ? "" : ` · ${x.handle}`}`,
     ),
-    load("IdentityCheck", (where) => db.identityCheck.findMany({ where, select: { id: true, user: creator } }), (x) =>
-      personName(x.user),
+    // Checks are in the base of each account (src/shards.ts).
+    load(
+      "IdentityCheck",
+      async (where) =>
+        (await Promise.all(allAccountD1s(env).map((d1) => accountDbOf(d1).identityCheck.findMany({ where, select: { id: true, user: creator } })))).flat(),
+      (x) => personName(x.user),
     ),
     load(
       "Dispute",
@@ -189,6 +206,7 @@ async function subjects(db: Db, rows: AuditLog[]) {
           select: { id: true, assignment: { select: { creator, task: { select: { campaign: title } } } } },
         }),
       (x) => `${personName(x.assignment.creator)} · ${x.assignment.task.campaign.title}`,
+      (x) => x.assignment.creator,
     ),
     load("LiveSale", (where) => db.liveSale.findMany({ where, select: { id: true, title: true } }), (x) => x.title),
     load(
@@ -230,8 +248,8 @@ const ACCOUNT_RESULT: Record<string, [string, Tone]> = {
 };
 
 /** The rows as people read them, in the same order. */
-export async function describe(db: Db, rows: AuditLog[]) {
-  const [about, actors] = await Promise.all([subjects(db, rows), peopleNames(db, rows.map((r) => r.actorId))]);
+export async function describe(env: Env, rows: AuditLog[]) {
+  const [about, actors] = await Promise.all([subjects(env, rows), peopleNames(env, rows.map((r) => r.actorId))]);
   return rows.map((r) => {
     const after = obj(r.after);
     let [group, title, tone] = actions()[r.action] ?? (["SETTINGS", r.action, "neutral"] as const);
@@ -258,10 +276,11 @@ export async function describe(db: Db, rows: AuditLog[]) {
 }
 
 /** What the team decided last; a member who may not read the journal sees their own. */
-export async function lastDecisions(db: Db, actor: { userId: string; role: string }, take = 5) {
+export async function lastDecisions(env: Env, actor: { userId: string; role: string }, take = 5) {
+  const db = prismaFor(env);
   const where: Prisma.AuditLogWhereInput = {
     actorRole: { not: null },
     ...(actor.role === "SUPER_ADMIN" ? {} : { actorId: actor.userId }),
   };
-  return describe(db, await db.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take }));
+  return describe(env, await db.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take }));
 }
