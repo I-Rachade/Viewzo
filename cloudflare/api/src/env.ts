@@ -9,6 +9,7 @@ export interface Env {
   JOBS_QUEUE?: string;
   /** Beta only (refused in production): posts on loadtest.invalid get made-up views. */
   FAKE_VIEW_COUNTER?: string;
+  FAKE_MAIL?: string;
   // 64 base numbers, comma-separated: which account base each bucket uses.
   SHARD_MAP?: string;
   ACCOUNTS_0?: D1Database;

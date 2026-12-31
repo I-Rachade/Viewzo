@@ -13,7 +13,19 @@ export interface Mail {
  * MAIL_PROVIDER the mail goes to the log (development only: the config check
  * refuses that in production).
  */
+/** Simulated accounts of the load test: their address is on loadtest.invalid. */
+const FAKE_DOMAIN = "@loadtest.invalid";
+const FAKE_DELAY_MS = 100;
+
+/** Beta load test only (FAKE_MAIL=on): a mail to a simulated account is not sent, only waited for. */
+export const isFakeMail = (env: Env, to: string) =>
+  env.FAKE_MAIL === "on" && env.ENVIRONMENT !== "production" && to.endsWith(FAKE_DOMAIN);
+
 export async function sendMail(env: Env, mail: Mail) {
+  if (isFakeMail(env, mail.to)) {
+    await new Promise((r) => setTimeout(r, FAKE_DELAY_MS));
+    return;
+  }
   if (env.MAIL_PROVIDER !== "cloudflare") {
     console.log(`[mail] to ${mail.to}: ${mail.subject}`);
     return;

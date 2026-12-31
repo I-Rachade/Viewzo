@@ -15,5 +15,6 @@ export function productionProblems(env: Env): string[] {
   }
   if (env.RATE_LIMITS === "off") problems.push("RATE_LIMITS=off removes the limits on codes and passwords");
   if (env.FAKE_VIEW_COUNTER) problems.push("FAKE_VIEW_COUNTER makes up views: load tests of the beta only");
+  if (env.FAKE_MAIL) problems.push("FAKE_MAIL skips mails: load tests of the beta only");
   return problems;
 }

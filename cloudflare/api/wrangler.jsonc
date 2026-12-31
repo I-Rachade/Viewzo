@@ -83,6 +83,8 @@
         "JOBS_QUEUE": "on",
         // Load test of the queue: posts on loadtest.invalid get made-up views.
         "FAKE_VIEW_COUNTER": "on",
+        // Load test of the mails: mails to loadtest.invalid are only waited for.
+        "FAKE_MAIL": "on",
         "WEB_ORIGIN": "https://beta.viewzo.app,http://localhost:3000",
         "STUDIO_ORIGIN": "https://studio-beta.viewzo.app",
         // No real money in the beta: every payment succeeds at once.
