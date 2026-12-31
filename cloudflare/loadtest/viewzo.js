@@ -93,7 +93,7 @@ const READS = [
   [20, "/me/notifications/unread", true],
   [15, "/me/wallet", true],
   [15, "/me/tasks", true],
-  [10, "/market/products", false],
+  [10, "/market/products", false], // 404 while the market module is off: not counted as a failure
   [5, "/countries", false],
 ];
 
@@ -106,9 +106,18 @@ function pick() {
   return null; // the last 5 %: a write
 }
 
+// A few error bodies per VU, to know what failed. The API answers errors with
+// a code and a message, never with data of an account.
+let shown = 0;
 function record(res) {
   if (res.status === 429) status429.add(1);
-  if (res.status >= 500) status5xx.add(1);
+  if (res.status >= 500 || res.status === 0) {
+    status5xx.add(1, { status: String(res.status) });
+    if (shown < 3) {
+      shown++;
+      console.warn(`${res.status} ${res.request.method} ${res.url.replace(BASE, "")} ${res.headers["Cf-Ray"] || ""} ${String(res.body || res.error).slice(0, 160)}`);
+    }
+  }
 }
 
 export default function (data) {
@@ -117,9 +126,14 @@ export default function (data) {
   const read = pick();
   if (read) {
     const [, path, signed] = read;
-    const res = http.get(`${BASE}${path}`, { headers: signed ? auth : {}, tags: { kind: "read", name: path } });
+    const ok = path === "/market/products" ? [200, 404] : [200];
+    const res = http.get(`${BASE}${path}`, {
+      headers: signed ? auth : {},
+      tags: { kind: "read", name: path },
+      responseCallback: http.expectedStatuses(...ok),
+    });
     record(res);
-    check(res, { "read 200": (r) => r.status === 200 });
+    check(res, { "read ok": (r) => ok.includes(r.status) });
   } else {
     const res = http.patch(`${BASE}/me`, JSON.stringify({ firstName: `Charge ${Math.floor(Math.random() * 1000)}` }), {
       headers: { ...auth, "content-type": "application/json" },
