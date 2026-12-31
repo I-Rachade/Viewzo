@@ -93,7 +93,7 @@ jobs:
 
       - name: D1 bases of the accounts and the feed (EU jurisdiction)
         if: steps.ready.outputs.ok == 'true'
-        run: bash scripts/beta-bases.sh ids
+        run: bash scripts/d1-bases.sh beta ids
 
       - name: R2 bucket viewzo-beta-files (EU jurisdiction)
         if: steps.ready.outputs.ok == 'true'
@@ -110,7 +110,7 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         run: |
           npx wrangler d1 migrations apply viewzo-beta --remote --env beta
-          bash scripts/beta-bases.sh tables
+          bash scripts/d1-bases.sh beta tables
 
       - name: Deploy
         if: steps.ready.outputs.ok == 'true'
@@ -173,10 +173,10 @@ jobs:
         run: |
           id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
           sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
-          bash scripts/beta-bases.sh ids
+          bash scripts/d1-bases.sh beta ids
       - name: Copy the accounts into their bases
         if: inputs.shards == 'on'
-        run: bash scripts/beta-bases.sh copy | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/d1-bases.sh beta copy | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Turn the bases ${{ inputs.shards }}
         run: |
           printf '%s' "${{ inputs.shards }}" | npx wrangler secret put SHARDS --env beta
@@ -257,7 +257,7 @@ jobs:
           id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
           test -n "$id" || { echo "::error::viewzo-beta not found: run the Cloudflare beta workflow first"; exit 1; }
           sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
-          bash scripts/beta-bases.sh ids
+          bash scripts/d1-bases.sh beta ids
 
       - name: Import the copy into the beta and check
         env:

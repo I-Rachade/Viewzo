@@ -2,7 +2,7 @@
 // (the SQL of `wrangler d1 export`, or db/<day>.sql.gz of src/backup.ts once
 // unzipped) into one SQL file per base, for the switch to SHARDS=on:
 //
-//   node scripts/split-copy.mjs <copy.sql> <out-dir> [SHARD_MAP]
+//   node scripts/split-copy.mjs [--only-new] <copy.sql> <out-dir> [SHARD_MAP]
 //
 // writes <out-dir>/accounts-0.sql … accounts-7.sql (User, Session, codes…
 // of the accounts of each base, prisma/bases.json "comptes"), flux.sql
@@ -20,9 +20,12 @@ import { fileURLToPath } from "node:url";
 import { ACCOUNT_BASES, baseOfBucket, bucketOf } from "./buckets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const [copyFile, outDir, shardMap] = process.argv.slice(2);
+const args = process.argv.slice(2);
+// --only-new: rows the bases already have are left as they are (once they are on).
+const onlyNew = args[0] === "--only-new";
+const [copyFile, outDir, shardMap] = onlyNew ? args.slice(1) : args;
 if (!copyFile || !outDir) {
-  console.error("usage: node scripts/split-copy.mjs <copy.sql> <out-dir> [SHARD_MAP]");
+  console.error("usage: node scripts/split-copy.mjs [--only-new] <copy.sql> <out-dir> [SHARD_MAP]");
   process.exit(2);
 }
 const bases = JSON.parse(readFileSync(`${root}prisma/bases.json`, "utf8"));
@@ -56,7 +59,9 @@ function* lines(table, targetColumns, keyColumn) {
   // The key is named: a clash on another unique column (an e-mail…) stops the
   // import instead of overwriting another row.
   const key = target.filter((c) => c.pk).sort((a, b) => a.pk - b.pk).map((c) => q(c.name));
-  const tail = `) ON CONFLICT (${key.join(",")}) DO UPDATE SET ${rest.map((c) => `${q(c)} = excluded.${q(c)}`).join(", ")};`;
+  const tail = onlyNew
+    ? `) ON CONFLICT DO NOTHING;`
+    : `) ON CONFLICT (${key.join(",")}) DO UPDATE SET ${rest.map((c) => `${q(c)} = excluded.${q(c)}`).join(", ")};`;
   const values = cols.map((c) => `quote(${q(c)})`).join(` || ',' || `);
   const sql = `SELECT ${values} AS v${keyColumn ? `, ${q(keyColumn)} AS k` : ""} FROM ${q(table)} ORDER BY rowid`;
   for (const row of source.prepare(sql).iterate()) yield { line: `${head}${row.v}${tail}`, key: row.k };
