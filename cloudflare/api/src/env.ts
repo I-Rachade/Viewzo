@@ -82,6 +82,8 @@ export interface Env {
   // CLOUDFLARE_ACCOUNT_ID (above) is shared with the mails.
   D1_EXPORT_TOKEN?: string;
   D1_DATABASE_ID?: string;
+  /** "on": reads may come from D1 read replicas (src/replicas.ts). */
+  D1_REPLICAS?: string;
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;

@@ -61,6 +61,8 @@ export function client(c: Context): ClientInfo {
 
 /** Bearer access token, checked against the session row on every request. */
 export const requireAuth: MiddlewareHandler<App> = async (c, next) => {
+  // /me and a router mounted under it both ask: checked once per request.
+  if (c.get("userId")) return next();
   const header = c.req.header("authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   let payload: { sub?: string; sid?: string; ver?: number; purpose?: string };
@@ -71,7 +73,7 @@ export const requireAuth: MiddlewareHandler<App> = async (c, next) => {
   }
   // Registration tickets are signed with the same key but are not sessions.
   if (payload.purpose || !payload.sub || !payload.sid) fail(401, "Unauthorized");
-  if (!(await isSessionActive(prismaFor(c.env), payload.sid, payload.sub, payload.ver ?? 0))) {
+  if (!(await isSessionActive(c.env.DB, payload.sid, payload.sub, payload.ver ?? 0))) {
     fail(401, "Unauthorized");
   }
   c.set("userId", payload.sub);

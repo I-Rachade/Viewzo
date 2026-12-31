@@ -1,0 +1,135 @@
+name: Load test (beta)
+
+# Step 1 of the audit: how much the beta API and its D1 take before they slow
+# down or fail. Started by hand only, never against production.
+#
+# 1. seed: adds the simulated accounts (cloudflare/loadtest/seed.mjs) to the
+#    beta, once; cleanup removes them again.
+# 2. The per-visitor limits are switched off on the beta while k6 runs: every
+#    request comes from this one runner, which the address limits would stop
+#    at once. They are switched back on at the end, even after a failure.
+# 3. k6 runs the scenario; its summary goes to this run's page.
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "journee (a busy hour, about 15 min) or montee (more and more requests until it breaks)"
+        type: choice
+        options: [journee, montee]
+        default: journee
+      seed:
+        description: "Add the simulated accounts first (once is enough)"
+        type: boolean
+        default: false
+      accounts:
+        description: "Number of simulated accounts"
+        default: "100000"
+      cleanup:
+        description: "Remove the simulated accounts at the end"
+        type: boolean
+        default: false
+  # Only so that GitHub knows the workflow and lets it be started by hand
+  # (the default branch of this repository is not main); does nothing.
+  push:
+    paths: [.github/workflows/loadtest.yml]
+
+concurrency:
+  group: loadtest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: cloudflare/api
+    shell: bash
+
+jobs:
+  load:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ACCOUNTS: ${{ inputs.accounts }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+
+      - name: Beta D1 id
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
+          test -n "$id" || { echo "::error::viewzo-beta not found: run the Cloudflare beta workflow first"; exit 1; }
+          sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
+
+      - name: Simulated accounts
+        if: inputs.seed
+        run: |
+          start=$(date +%s)
+          node ../loadtest/seed.mjs "$ACCOUNTS" > /tmp/seed.sql
+          npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file /tmp/seed.sql > /tmp/seed.log 2>&1 \
+            || { grep -iE 'error' /tmp/seed.log | cut -c1-200 | head; exit 1; }
+          echo "Seeded $ACCOUNTS accounts in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Size of the beta D1 before
+        run: npx wrangler d1 info viewzo-beta --env beta | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Limits off on the beta
+        run: printf off | npx wrangler secret put RATE_LIMITS --env beta > /dev/null
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: k6 (${{ inputs.scenario }})
+        working-directory: cloudflare/loadtest
+        run: |
+          k6 run --quiet -e SCENARIO=${{ inputs.scenario }} -e ACCOUNTS="$ACCOUNTS" \
+            --summary-export /tmp/summary.json viewzo.js 2>&1 | tee /tmp/k6.txt || echo "k6 ended with thresholds crossed"
+          {
+            echo '### k6 — ${{ inputs.scenario }}'
+            echo '```'
+            sed -n '/checks/,$p' /tmp/k6.txt | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Limits back on the beta
+        if: always()
+        # Wrangler confirms by itself when nothing can answer its question.
+        run: npx wrangler secret delete RATE_LIMITS --env beta < /dev/null
+
+      - name: What failed (alerts of the beta)
+        if: always()
+        # The API records each unexpected error in OpsAlert. Only the route,
+        # the count and the start of the message, with digits and addresses
+        # masked: the log of a public repository.
+        run: |
+          npx wrangler d1 execute viewzo-beta --env beta --remote --json --command \
+            "SELECT key, count, substr(message, 1, 200) AS message FROM OpsAlert ORDER BY count DESC LIMIT 15" 2> /dev/null \
+            | jq -r '.[0].results[] | "\(.count) \(.key) \(.message)"' \
+            | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+/<mail>/g; s/[0-9]{3,}/<n>/g' \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Heaviest queries (D1 insights)
+        if: always()
+        # Query shapes only: D1 stores them with ? in place of every value.
+        run: |
+          npx wrangler d1 insights viewzo-beta --env beta --timePeriod 1d --sort-by time --sort-direction DESC --limit 12 --json 2> /dev/null \
+            | jq -r '.[] | "\(.totalDurationMs|floor) ms total, \(.numberOfTimesRun) runs, \(.avgRowsRead|floor) rows read/run, \(.avgDurationMs*100|floor/100) ms/run: \(.query[0:180])"' \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Remove the simulated accounts
+        if: always() && inputs.cleanup
+        run: npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file ../loadtest/cleanup.sql > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-${{ inputs.scenario }}
+          path: /tmp/summary.json
+          if-no-files-found: ignore

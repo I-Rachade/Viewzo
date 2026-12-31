@@ -1,3 +1,4 @@
+import { isModuleEnabled } from "./modules";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -74,8 +75,7 @@ export const minWithdrawal = (env: Env) => Number(env.MIN_WITHDRAWAL || DEFAULT_
  */
 export async function currentMinWithdrawal(env: Env) {
   const usual = minWithdrawal(env);
-  const row = await prismaFor(env).platformModule.findUnique({ where: { key: "COMPTES_MARQUE" }, select: { enabled: true } });
-  return row?.enabled ? Math.min(usual, Number(env.BRAND_MIN_WITHDRAWAL || 500)) : usual;
+  return (await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? Math.min(usual, Number(env.BRAND_MIN_WITHDRAWAL || 500)) : usual;
 }
 const secondApprovalFrom = (env: Env) => Number(env.PAYOUT_SECOND_APPROVAL_FROM || DEFAULT_SECOND_APPROVAL_FROM);
 const webOrigin = (env: Env) => (env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();
@@ -522,16 +522,35 @@ type App = { Bindings: Env; Variables: AuthVars };
 export const wallet = new Hono<App>();
 wallet.use("*", requireAuth);
 
+/**
+ * The five sums of the wallet page in one pass over the user's transactions
+ * (five queries before). "available" is the formula of balance() and of the
+ * trigger Transaction_no_overdraft.
+ */
+async function walletSums(d1: D1Database, userId: string, now: Date) {
+  const row = await d1
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN ("status" = 'COMPLETED' AND "frozen" = 0 AND "availableAt" <= ?2)
+                            OR ("status" = 'PENDING' AND "amount" < 0) THEN "amount" END), 0) AS "available",
+         COALESCE(SUM(CASE WHEN "type" = 'EARNING' AND "status" = 'COMPLETED' AND "frozen" = 0 AND "availableAt" > ?2
+                      THEN "amount" END), 0) AS "held",
+         COALESCE(SUM(CASE WHEN "type" = 'EARNING' AND "status" = 'COMPLETED' AND "frozen" = 1 THEN "amount" END), 0) AS "frozen",
+         COALESCE(SUM(CASE WHEN "type" = 'WITHDRAWAL' AND "status" = 'PENDING' THEN "amount" END), 0) AS "pendingWithdrawals"
+       FROM "Transaction" WHERE "userId" = ?1`,
+    )
+    .bind(userId, dbDate(now))
+    .first<{ available: number; held: number; frozen: number; pendingWithdrawals: number }>();
+  return row ?? { available: 0, held: 0, frozen: 0, pendingWithdrawals: 0 };
+}
+
 wallet.get("/", async (c) => {
   const db = prismaFor(c.env);
   const userId = c.var.userId;
   const user = await loadUser(db, userId);
   const now = new Date();
-  const [available, held, frozen, pendingWithdrawals, campaigns, next, names] = await Promise.all([
-    balance(db, userId, now),
-    sumWhere(db, userId, { type: "EARNING", status: "COMPLETED", availableAt: { gt: now }, frozen: false }),
-    sumWhere(db, userId, { type: "EARNING", status: "COMPLETED", frozen: true }),
-    sumWhere(db, userId, { type: "WITHDRAWAL", status: "PENDING" }),
+  const [{ available, held, frozen, pendingWithdrawals }, campaigns, next, names] = await Promise.all([
+    walletSums(c.env.DB, userId, now),
     db.campaign.findMany({
       where: {
         advertiserId: userId,

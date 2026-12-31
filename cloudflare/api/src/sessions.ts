@@ -107,25 +107,54 @@ export async function refreshSession(db: Db, env: Env, refreshToken: string, cli
 
 /** Ends one session, by its id or by its refresh token. */
 export async function revokeSession(db: Db, idOrToken: string) {
+  open.clear();
   const id = idOrToken.split(".")[0] ?? "";
   await db.session.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
 export async function revokeAllSessions(db: Db, userId: string) {
+  open.clear();
   await db.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
-/** Whether an access token's session is still open (checked per request). */
-export async function isSessionActive(db: Db, sessionId: string, userId: string, tokenVersion: number) {
-  const session = await db.session.findUnique({
-    where: { id: sessionId },
-    select: { userId: true, revokedAt: true, expiresAt: true, user: { select: { tokenVersion: true } } },
-  });
-  return (
-    !!session &&
-    session.userId === userId &&
-    !session.revokedAt &&
-    session.expiresAt > new Date() &&
-    session.user.tokenVersion === tokenVersion
-  );
+// A session found open is remembered for a few seconds by this Worker
+// instance: the calls of one screen then cost D1 one check, not one each.
+// Revoked elsewhere, it stays usable here at most that long; revoked by this
+// instance, it is forgotten at once.
+let rememberMs = 10_000;
+const open = new Map<string, number>();
+
+/** Tests revoke sessions straight in D1 and need it seen at once. */
+export function setSessionMemoryMs(ms: number) {
+  rememberMs = ms;
+  open.clear();
+}
+
+/**
+ * Whether an access token's session is still open (checked per request).
+ * One statement: Prisma made two (the session, then its user), and this runs
+ * before every signed-in call.
+ */
+export async function isSessionActive(d1: D1Database, sessionId: string, userId: string, tokenVersion: number) {
+  const key = `${sessionId}:${userId}:${tokenVersion}`;
+  const now = Date.now();
+  const until = open.get(key);
+  if (until && until > now) return true;
+  const row = await d1
+    .prepare(
+      `SELECT s."expiresAt" AS "expiresAt" FROM "Session" s JOIN "User" u ON u."id" = s."userId"
+       WHERE s."id" = ?1 AND s."userId" = ?2 AND s."revokedAt" IS NULL AND u."tokenVersion" = ?3`,
+    )
+    .bind(sessionId, userId, tokenVersion)
+    .first<{ expiresAt: string | number }>();
+  const expires = row ? new Date(row.expiresAt).getTime() : 0;
+  if (expires <= now) {
+    open.delete(key);
+    return false;
+  }
+  if (rememberMs > 0) {
+    if (open.size > 5000) open.clear();
+    open.set(key, Math.min(now + rememberMs, expires));
+  }
+  return true;
 }

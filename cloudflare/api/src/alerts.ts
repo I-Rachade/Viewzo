@@ -37,15 +37,35 @@ const describe = (problem: unknown) =>
   clean(problem instanceof Error ? `${problem.name}: ${problem.message}` : String(problem));
 
 /** Counts a problem and tells the team. Never throws: it runs where something already failed. */
+// When D1 is overloaded every request fails, and each failure wrote twice to
+// D1: the alerts made the overload worse. A Worker instance now writes a
+// problem at most once a minute and adds up the times in between.
+let writeEveryMs = MINUTE;
+const unwritten = new Map<string, { since: number; count: number }>();
+
+/** Tests write every call (0), or check the grouping. */
+export function setAlertWriteEvery(ms: number) {
+  writeEveryMs = ms;
+  unwritten.clear();
+}
+
 export async function report(env: Env, key: string, problem: unknown, now = new Date()) {
   const message = describe(problem);
+  const held = unwritten.get(key);
+  if (held && now.getTime() - held.since < writeEveryMs) {
+    held.count++;
+    return;
+  }
+  const count = (held?.count ?? 0) + 1;
+  unwritten.set(key, { since: now.getTime(), count: 0 });
+  if (unwritten.size > 500) unwritten.delete(unwritten.keys().next().value!);
   try {
     const stamp = dbDate(now);
     await env.DB.prepare(
-      `INSERT INTO "OpsAlert" ("key", "message", "count", "toldCount", "firstAt", "lastAt") VALUES (?1, ?2, 1, 0, ?3, ?3)
-       ON CONFLICT ("key") DO UPDATE SET "message" = ?2, "count" = "count" + 1, "lastAt" = ?3`,
+      `INSERT INTO "OpsAlert" ("key", "message", "count", "toldCount", "firstAt", "lastAt") VALUES (?1, ?2, ?4, 0, ?3, ?3)
+       ON CONFLICT ("key") DO UPDATE SET "message" = ?2, "count" = "count" + ?4, "lastAt" = ?3`,
     )
-      .bind(key, message, stamp)
+      .bind(key, message, stamp, count)
       .run();
     await tellTeam(env, now);
   } catch (e) {

@@ -25,6 +25,7 @@ import { creatorBrand, staffBrandReview } from "./brand-missions";
 import { probe } from "./probe";
 import { liveWall, staffLiveWall } from "./live-wall";
 import { limit } from "./ratelimit";
+import { replicas } from "./replicas";
 import { books } from "./books";
 import { people } from "./people";
 import { team } from "./team";
@@ -70,10 +71,13 @@ app.use("*", (c, next) =>
       .map((o) => o.trim())
       .filter(Boolean),
     credentials: true,
+    // src/replicas.ts: the app keeps it and sends it back.
+    exposeHeaders: ["x-d1-bookmark"],
   })(c, next),
 );
 
 app.use("*", limit("GLOBAL_LIMIT"));
+app.use("*", replicas);
 
 app.get("/health", async (c) => {
   await c.env.DB.prepare("SELECT 1").first();
