@@ -7,7 +7,7 @@ import { makeUser } from "./helpers";
 // Prisma features the backend uses that work differently on SQLite/D1.
 // Each test shows the replacement the port will use.
 describe("Prisma queries of the backend on D1", () => {
-  it("stores DateTime as the text the data import writes (scripts/pg-to-d1.mjs)", async () => {
+  it("stores DateTime as text", async () => {
     const { user } = await makeUser();
     const row = await env.DB.prepare(`SELECT "createdAt" FROM "User" WHERE "id" = ?`).bind(user.id).first<{
       createdAt: string;
