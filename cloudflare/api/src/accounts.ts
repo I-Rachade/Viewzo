@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import type { Prisma } from "./generated/comptes/client";
 import type { Prisma as Common } from "./generated/commune/client";
-import { accountDb, commonDb, shardsOn } from "./shards";
+import { accountD1, accountDb, commonDb, shardsOn } from "./shards";
 
 // The account itself (User and UserProfile) once accounts are spread over
 // several D1 bases (src/shards.ts, prisma/bases.json).
@@ -121,4 +121,23 @@ export async function cardToAccount(env: Bases, userId: string) {
   if (!card) return;
   const { id: _, createdAt: __, ...fields } = card;
   await accountDb(env, userId).user.updateMany({ where: { id: userId }, data: fields });
+}
+
+/**
+ * Statements for the base of an account, then for the common base (its
+ * journal row). While SHARDS is off they are one batch of DB, all or nothing,
+ * as before. With SHARDS on, two batches: the account's first, then the
+ * common one; the account's change is not undone if the journal row fails.
+ */
+export async function accountThenCommon(
+  env: Bases,
+  userId: string,
+  forAccount: (d1: { DB: D1Database }) => D1PreparedStatement[],
+  forCommon: D1PreparedStatement[],
+) {
+  if (!shardsOn(env)) return env.DB.batch([...forAccount(env), ...forCommon]);
+  const d1 = accountD1(env, userId);
+  const first = await d1.batch(forAccount({ DB: d1 }));
+  const second = forCommon.length ? await env.DB.batch(forCommon) : [];
+  return [...first, ...second];
 }

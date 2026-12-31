@@ -10,6 +10,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { DisputeOutcome, DisputeStatus, PostReviewAction, PostReviewStatus, Prisma, SocialNetwork } from "./generated/prisma/client";
 import { parseHandle, profileUrl } from "./handle";
+import { accountDb } from "./shards";
 import { balance } from "./wallet";
 import { verifiedNames } from "./identity";
 import { peopleNames } from "./journal";
@@ -595,7 +596,7 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
       take: 50,
       select: { id: true, amount: true, status: true, operator: true, phone: true, failureReason: true, createdAt: true },
     }),
-    db.identityCheck.findMany({
+    accountDb(c.env, userId).identityCheck.findMany({
       where: { userId, status: { not: "STARTED" } },
       orderBy: { createdAt: "desc" },
       take: 20,
@@ -629,8 +630,8 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
       select: { id: true, action: true, reason: true, reviewerId: true, assignmentId: true, createdAt: true },
     }),
     balance(db, userId),
-    verifiedNames(db, [userId]),
-    notesOf(db, userId),
+    verifiedNames(c.env, [userId]),
+    notesOf(c.env, userId),
   ]);
   const devices = await db.postProof.findMany({
     where: { assignment: { creatorId: userId }, deviceId: { not: null } },

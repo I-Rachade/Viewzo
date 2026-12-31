@@ -126,4 +126,35 @@ describe("an account in its own base (SHARDS=on)", () => {
     expect(await countIn(accountD1(on, id), "Notification", id)).toBe(1);
     expect(await countIn(env.DB, "Notification", id)).toBe(0);
   });
+
+  it("decides on an identity check in the base of the account, journal and level in both", async () => {
+    const person = await signUp(`base-${crypto.randomUUID().slice(0, 8)}@viewzo.test`);
+    const staff = await signUp(`staff-${crypto.randomUUID().slice(0, 8)}@viewzo.test`);
+    const userId = person.body.user.id as string;
+    const staffId = staff.body.user.id as string;
+    // A moderator: role on the card (read by requireStaff) and on the account.
+    for (const d1 of [env.DB, accountD1(on, staffId)]) {
+      await d1.prepare(`UPDATE "User" SET "role" = 'STAFF', "staffRole" = 'SUPER_ADMIN' WHERE "id" = ?`).bind(staffId).run();
+    }
+    const checkId = crypto.randomUUID();
+    await accountD1(on, userId)
+      .prepare(`INSERT INTO "IdentityCheck" ("id","userId","provider","status","fullName","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?)`)
+      .bind(checkId, userId, "local", "IN_REVIEW", "Ama Mensah", new Date().toISOString(), new Date().toISOString())
+      .run();
+    const queue = await call("/staff/identity", { token: staff.body.accessToken });
+    expect(queue.body.map((c: { id: string }) => c.id)).toContain(checkId);
+    const res = await call(`/staff/identity/${checkId}/review`, { body: { decision: "APPROVE" }, token: staff.body.accessToken });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("APPROVED");
+    const level = async (d1: D1Database) =>
+      (await d1.prepare(`SELECT "level" FROM "UserProfile" WHERE "userId" = ? AND "type" = 'CREATOR'`).bind(userId).first<{ level: number }>())!.level;
+    expect(await level(accountD1(on, userId))).toBe(2);
+    expect(await level(env.DB)).toBe(2);
+    const audit = await env.DB.prepare(`SELECT COUNT(*) AS n FROM "AuditLog" WHERE "entityId" = ? AND "action" = 'identity.approve'`)
+      .bind(checkId)
+      .first<{ n: number }>();
+    expect(audit!.n).toBe(1);
+    // A second decision finds nothing to claim.
+    expect((await call(`/staff/identity/${checkId}/review`, { body: { decision: "DECLINE", reason: "Flou" }, token: staff.body.accessToken })).status).toBe(409);
+  });
 });

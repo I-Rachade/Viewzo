@@ -568,7 +568,7 @@ wallet.get("/", async (c) => {
       orderBy: { availableAt: "asc" },
       take: 1,
     }),
-    verifiedNames(db, [userId]),
+    verifiedNames(c.env, [userId]),
   ]);
   const brandOrders = await db.brandAccountOrder.findMany({
     where: { advertiserId: userId, fundedAt: { not: null }, status: { in: ["PENDING_REVIEW", "ACTIVE"] } },
@@ -936,7 +936,7 @@ staffWallet.get("/withdrawals", requireAuth, requireStaff(FINANCE), async (c) =>
     include: { user: { select: { firstName: true, phone: true, country: true, profiles: { select: { type: true, level: true } } } } },
   });
   const [verified, facts, approvers] = await Promise.all([
-    verifiedNames(db, [...new Set(rows.map((p) => p.userId))]),
+    verifiedNames(env, [...new Set(rows.map((p) => p.userId))]),
     withdrawalFacts(db, rows),
     peopleNames(db, rows.flatMap((p) => [p.firstApprovedById, p.reviewedById])),
   ]);
@@ -1002,7 +1002,7 @@ async function withdrawalFacts(db: Db, rows: Payment[]) {
 /** Any check that did not pass keeps a withdrawal out of a group. */
 async function hasAlert(env: Env, p: Payment) {
   const db = prismaFor(env);
-  const [names, facts] = await Promise.all([verifiedNames(db, [p.userId]), withdrawalFacts(db, [p])]);
+  const [names, facts] = await Promise.all([verifiedNames(env, [p.userId]), withdrawalFacts(db, [p])]);
   const name = names.get(p.userId);
   const f = facts(p);
   return !name || !p.beneficiaryName || !namesMatch(name, p.beneficiaryName) || f.usualAmount === false || !f.enoughBalance || f.openDisputes.length > 0;

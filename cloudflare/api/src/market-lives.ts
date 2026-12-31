@@ -11,6 +11,7 @@ import { LATE_START_MS, PRODUCT_FIELDS, PUBLIC_LIVE, publicProduct, SHOP_CARD, s
 import { BOOKING_MAX_HOURS, BOOKING_MIN_HOURS } from "./live-billing";
 import { isModuleEnabled, requireModule } from "./modules";
 import { notify } from "./notifications";
+import { accountD1, accountDb, accountDbOf, allAccountD1s } from "./shards";
 import { assertCountry, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { jsonList } from "./users";
 import {
@@ -170,66 +171,70 @@ export async function remind(env: Env, userId: string, sessionId: string) {
   if (!session) fail(404, "Live introuvable");
   if (session.status === "RUNNING") fail(409, "Ce live a déjà commencé");
   // INSERT OR IGNORE: two presses keep one reminder.
-  await env.DB.prepare(
-    `INSERT INTO "LiveReminder" ("id", "sessionId", "userId", "createdAt") VALUES (?, ?, ?, ?) ON CONFLICT ("sessionId", "userId") DO NOTHING`,
-  )
+  await accountD1(env, userId)
+    .prepare(
+      `INSERT INTO "LiveReminder" ("id", "sessionId", "userId", "createdAt") VALUES (?, ?, ?, ?) ON CONFLICT ("sessionId", "userId") DO NOTHING`,
+    )
     .bind(crypto.randomUUID(), sessionId, userId, dbDate(new Date()))
     .run();
   return { reminded: true };
 }
 
 export async function forget(env: Env, userId: string, sessionId: string) {
-  await prismaFor(env).liveReminder.deleteMany({ where: { sessionId, userId } });
+  await accountDb(env, userId).liveReminder.deleteMany({ where: { sessionId, userId } });
   return { reminded: false };
 }
 
 /** Lives the user asked to be reminded of, still to come. */
 export async function myReminders(env: Env, userId: string) {
-  const rows = await prismaFor(env).liveReminder.findMany({ where: { userId, sentAt: null }, select: { sessionId: true } });
+  const rows = await accountDb(env, userId).liveReminder.findMany({ where: { userId, sentAt: null }, select: { sessionId: true } });
   return rows.map((r) => r.sessionId);
 }
 
 /** Sends the notifications due: 15 minutes before, or once it starts. Every minute. */
 export async function sendLiveReminders(env: Env, now = Date.now()) {
-  const db = prismaFor(env);
-  const due = await db.liveReminder.findMany({
+  // The lives that are due, in the common base; the reminders, in the base of
+  // each account (src/shards.ts).
+  const sessions = await prismaFor(env).liveSession.findMany({
     where: {
-      sentAt: null,
-      session: {
-        live: PUBLIC_LIVE,
-        OR: [
-          { status: "RUNNING" },
-          { status: "ACCEPTED", scheduledAt: { gte: new Date(now - LATE_START_MS), lte: new Date(now + REMIND_BEFORE_MS) } },
-        ],
-      },
+      live: PUBLIC_LIVE,
+      OR: [
+        { status: "RUNNING" },
+        { status: "ACCEPTED", scheduledAt: { gte: new Date(now - LATE_START_MS), lte: new Date(now + REMIND_BEFORE_MS) } },
+      ],
     },
-    take: 500,
+    take: 200,
     select: {
       id: true,
-      userId: true,
-      session: {
-        select: {
-          id: true,
-          status: true,
-          live: { select: { title: true, seller: { select: { shop: { select: { name: true } } } } } },
-        },
-      },
+      status: true,
+      live: { select: { title: true, seller: { select: { shop: { select: { name: true } } } } } },
     },
   });
+  if (!sessions.length) return 0;
+  const byId = new Map(sessions.map((s) => [s.id, s]));
   let sent = 0;
-  for (const r of due) {
-    // Mark first, so two runs never send the same reminder twice.
-    const marked = await db.liveReminder.updateMany({ where: { id: r.id, sentAt: null }, data: { sentAt: new Date(now) } });
-    if (!marked.count) continue;
-    const shop = r.session.live.seller.shop?.name ?? "";
-    const running = r.session.status === "RUNNING";
-    await notify(env, r.userId, {
-      type: "LIVE_REMINDER",
-      title: running ? `${shop} est en direct` : `${shop} passe en live dans 15 minutes`,
-      body: r.session.live.title,
-      link: `/marche/lives/${r.session.id}`,
+  for (const d1 of allAccountD1s(env)) {
+    const db = accountDbOf(d1);
+    const due = await db.liveReminder.findMany({
+      where: { sentAt: null, sessionId: { in: [...byId.keys()] } },
+      take: 500,
+      select: { id: true, userId: true, sessionId: true },
     });
-    sent++;
+    for (const r of due) {
+      // Mark first, so two runs never send the same reminder twice.
+      const marked = await db.liveReminder.updateMany({ where: { id: r.id, sentAt: null }, data: { sentAt: new Date(now) } });
+      if (!marked.count) continue;
+      const session = byId.get(r.sessionId)!;
+      const shop = session.live.seller.shop?.name ?? "";
+      const running = session.status === "RUNNING";
+      await notify(env, r.userId, {
+        type: "LIVE_REMINDER",
+        title: running ? `${shop} est en direct` : `${shop} passe en live dans 15 minutes`,
+        body: session.live.title,
+        link: `/marche/lives/${session.id}`,
+      });
+      sent++;
+    }
   }
   return sent;
 }

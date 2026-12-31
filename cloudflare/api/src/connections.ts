@@ -7,6 +7,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { SocialConnection, SocialNetwork } from "./generated/prisma/client";
 import { OAUTH_PROVIDERS, type OAuthApp, type OAuthProvider, type OAuthTokens } from "./oauth-providers";
+import { accountDb, accountDbOf, allAccountD1s } from "./shards";
 import { TokenCrypto } from "./token-crypto";
 import type { ConnectionsService } from "./view-counters";
 
@@ -141,9 +142,14 @@ async function assertSameAccount(env: Env, userId: string, network: SocialNetwor
     throw new ConnectionRefused(`Ce compte (@${connected}) n’est pas celui déclaré (@${declared})`, "OTHER_ACCOUNT");
   }
   if (tokens.externalId) {
-    const other = await db.socialConnection.findFirst({
-      where: { network, externalId: tokens.externalId, userId: { not: userId } },
-    });
+    // Connections are in the base of each account (src/shards.ts): all are asked.
+    let other = null;
+    for (const d1 of allAccountD1s(env)) {
+      other ??= await accountDbOf(d1).socialConnection.findFirst({
+        where: { network, externalId: tokens.externalId, userId: { not: userId } },
+        select: { id: true },
+      });
+    }
     if (other) throw new ConnectionRefused("Ce compte est déjà relié à un autre compte Viewzo", "LINKED_ELSEWHERE");
   }
 }
@@ -157,7 +163,7 @@ export async function connectionCallback(env: Env, network: SocialNetwork, code:
   const tokens = await p.exchange(a, code, redirectUri(env, network));
   await assertSameAccount(env, userId, network, tokens);
   const data = seal(env, tokens);
-  await prismaFor(env).socialConnection.upsert({
+  await accountDb(env, userId).socialConnection.upsert({
     where: { userId_network: { userId, network } },
     create: { userId, network, ...data },
     update: { ...data, lastError: null },
@@ -168,7 +174,7 @@ export async function connectionCallback(env: Env, network: SocialNetwork, code:
 export function connectionsFor(env: Env): ConnectionsService {
   const failWith = async (userId: string, network: SocialNetwork, message: string) => {
     console.warn(`${network} connection of ${userId}: ${message}`);
-    await prismaFor(env).socialConnection.updateMany({
+    await accountDb(env, userId).socialConnection.updateMany({
       where: { userId, network },
       data: { lastError: message.slice(0, 300) },
     });
@@ -176,7 +182,7 @@ export function connectionsFor(env: Env): ConnectionsService {
   return {
     fail: failWith,
     async usable(userId, network) {
-      const db = prismaFor(env);
+      const db = accountDb(env, userId);
       const row = await db.socialConnection.findUnique({ where: { userId_network: { userId, network } } });
       if (!row) return null;
       let tokens = open(env, row);
@@ -209,7 +215,7 @@ connections.use("*", requireAuth, requirePhone);
 
 /** Every platform, whether it can be connected here and if it is. */
 connections.get("/", async (c) => {
-  const rows = await prismaFor(c.env).socialConnection.findMany({ where: { userId: c.var.userId } });
+  const rows = await accountDb(c.env, c.var.userId).socialConnection.findMany({ where: { userId: c.var.userId } });
   return c.json(
     OAUTH_PROVIDERS.map((p) => {
       const row = rows.find((r) => r.network === p.network);
@@ -236,7 +242,7 @@ connections.get("/:network/start", (c) => {
 
 connections.delete("/:network", async (c) => {
   const network = networkParam(c.req.param("network"));
-  await prismaFor(c.env).socialConnection.deleteMany({ where: { userId: c.var.userId, network } });
+  await accountDb(c.env, c.var.userId).socialConnection.deleteMany({ where: { userId: c.var.userId, network } });
   return c.body(null, 204);
 });
 
