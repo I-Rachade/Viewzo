@@ -103,6 +103,18 @@ jobs:
         # Wrangler confirms by itself when nothing can answer its question.
         run: npx wrangler secret delete RATE_LIMITS --env beta < /dev/null
 
+      - name: What failed (alerts of the beta)
+        if: always()
+        # The API records each unexpected error in OpsAlert. Only the route,
+        # the count and the start of the message, with digits and addresses
+        # masked: the log of a public repository.
+        run: |
+          npx wrangler d1 execute viewzo-beta --env beta --remote --json --command \
+            "SELECT key, count, substr(message, 1, 200) AS message FROM OpsAlert ORDER BY count DESC LIMIT 15" 2> /dev/null \
+            | jq -r '.[0].results[] | "\(.count) \(.key) \(.message)"' \
+            | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+/<mail>/g; s/[0-9]{3,}/<n>/g' \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
+
       - name: Remove the simulated accounts
         if: always() && inputs.cleanup
         run: npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file ../loadtest/cleanup.sql > /dev/null
