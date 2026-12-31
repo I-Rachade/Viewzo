@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: "journee (a busy hour, about 15 min) or montee (more and more requests until it breaks)"
+        description: "journee (a busy hour, about 15 min), montee (more and more requests until it breaks) or palier (200 a second for 5 min)"
         type: choice
-        options: [journee, montee]
+        options: [journee, montee, palier]
         default: journee
       seed:
         description: "Add the simulated accounts first (once is enough)"
