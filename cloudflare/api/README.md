@@ -1,6 +1,6 @@
 # Viewzo-API auf Cloudflare Workers
 
-Die API von viewzo.app (seit dem 13.12.2026): Hono, Prisma und D1 (SQLite), Dateien in R2, TikTok-Lives in einem Durable Object, Hintergrundjobs per Cron. **Neuerungen kommen nur hierher.** Das alte Backend in `backend/` ist eingefroren.
+Die API von viewzo.app (seit dem 13.12.2026): Hono, Prisma und D1 (SQLite), Dateien in R2, TikTok-Lives in einem Durable Object, Hintergrundjobs per Cron. **Neuerungen kommen nur hierher.** Das alte Backend (`backend/`) wurde nach Commit `599af22` entfernt.
 
 | Ordner | Inhalt |
 | --- | --- |

@@ -12,15 +12,19 @@
     "FOUNDER_BADGE_LIMIT": "1000",
     "MIN_WITHDRAWAL": "1000"
   },
-  // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts). The
-  // global one is wide: many people share one address on a mobile network,
-  // and a page asks for up to ten things.
+  // Per-visitor limits (src/ratelimit.ts): each <NAME> counts per person
+  // (number, e-mail or token typed), each <NAME>_IP per address, wider,
+  // because many people share one address on a mobile network.
   "ratelimits": [
     { "name": "SEND_CODE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
     { "name": "CHECK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
     { "name": "REFRESH_LIMIT", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
     { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 600, "period": 60 } },
-    { "name": "RECEIPT_LIMIT", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } }
+    { "name": "RECEIPT_LIMIT", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } },
+    { "name": "SEND_CODE_IP_LIMIT", "namespace_id": "1006", "simple": { "limit": 30, "period": 60 } },
+    { "name": "CHECK_IP_LIMIT", "namespace_id": "1007", "simple": { "limit": 100, "period": 60 } },
+    { "name": "REFRESH_IP_LIMIT", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } },
+    { "name": "GLOBAL_IP_LIMIT", "namespace_id": "1009", "simple": { "limit": 3000, "period": 60 } }
   ],
   "d1_databases": [
     {
@@ -60,7 +64,9 @@
         "API_PUBLIC_URL": "https://api-beta.viewzo.app",
         "DEFAULT_REGION": "TG",
         "FOUNDER_BADGE_LIMIT": "1000",
-        "MIN_WITHDRAWAL": "1000"
+        "MIN_WITHDRAWAL": "1000",
+        // For the daily copy through the export of D1 (src/backup.ts).
+        "D1_DATABASE_ID": "BETA_D1_DATABASE_ID"
       },
       // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts).
       "ratelimits": [
@@ -68,7 +74,11 @@
         { "name": "CHECK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
         { "name": "REFRESH_LIMIT", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
         { "name": "GLOBAL_LIMIT", "namespace_id": "1004", "simple": { "limit": 600, "period": 60 } },
-        { "name": "RECEIPT_LIMIT", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } }
+        { "name": "RECEIPT_LIMIT", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } },
+        { "name": "SEND_CODE_IP_LIMIT", "namespace_id": "1006", "simple": { "limit": 30, "period": 60 } },
+        { "name": "CHECK_IP_LIMIT", "namespace_id": "1007", "simple": { "limit": 100, "period": 60 } },
+        { "name": "REFRESH_IP_LIMIT", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } },
+        { "name": "GLOBAL_IP_LIMIT", "namespace_id": "1009", "simple": { "limit": 3000, "period": 60 } }
       ],
       "d1_databases": [
         {
@@ -98,13 +108,17 @@
       "observability": { "enabled": true },
       // The other settings (WEB_ORIGIN, payment keys...) are secrets copied
       // from the server by .github/workflows/cloudflare-production.yml.
-      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app" },
+      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID" },
       "ratelimits": [
         { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
         { "name": "REFRESH_LIMIT", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
         { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 600, "period": 60 } },
-        { "name": "RECEIPT_LIMIT", "namespace_id": "2005", "simple": { "limit": 20, "period": 60 } }
+        { "name": "RECEIPT_LIMIT", "namespace_id": "2005", "simple": { "limit": 20, "period": 60 } },
+        { "name": "SEND_CODE_IP_LIMIT", "namespace_id": "2006", "simple": { "limit": 30, "period": 60 } },
+        { "name": "CHECK_IP_LIMIT", "namespace_id": "2007", "simple": { "limit": 100, "period": 60 } },
+        { "name": "REFRESH_IP_LIMIT", "namespace_id": "2008", "simple": { "limit": 300, "period": 60 } },
+        { "name": "GLOBAL_IP_LIMIT", "namespace_id": "2009", "simple": { "limit": 3000, "period": 60 } }
       ],
       "d1_databases": [
         {
@@ -132,13 +146,17 @@
       "observability": { "enabled": true },
       // The other settings (WEB_ORIGIN, payment keys...) are secrets copied
       // from the server by .github/workflows/cloudflare-production.yml.
-      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app" },
+      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID" },
       "ratelimits": [
         { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
         { "name": "REFRESH_LIMIT", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
         { "name": "GLOBAL_LIMIT", "namespace_id": "2004", "simple": { "limit": 600, "period": 60 } },
-        { "name": "RECEIPT_LIMIT", "namespace_id": "2005", "simple": { "limit": 20, "period": 60 } }
+        { "name": "RECEIPT_LIMIT", "namespace_id": "2005", "simple": { "limit": 20, "period": 60 } },
+        { "name": "SEND_CODE_IP_LIMIT", "namespace_id": "2006", "simple": { "limit": 30, "period": 60 } },
+        { "name": "CHECK_IP_LIMIT", "namespace_id": "2007", "simple": { "limit": 100, "period": 60 } },
+        { "name": "REFRESH_IP_LIMIT", "namespace_id": "2008", "simple": { "limit": 300, "period": 60 } },
+        { "name": "GLOBAL_IP_LIMIT", "namespace_id": "2009", "simple": { "limit": 3000, "period": 60 } }
       ],
       "d1_databases": [
         {

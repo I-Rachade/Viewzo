@@ -7,6 +7,7 @@ import { prismaFor } from "./db";
 import { warmupJobs } from "./brand-missions";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
 import { backupDatabase, backupFiles } from "./backup";
+import { checkDatabaseSize } from "./db-health";
 import type { Env } from "./env";
 import { purgeOrphanFiles } from "./campaign-files";
 import { closeDue as closeDueLives, stopOverrun } from "./live-offers";
@@ -77,6 +78,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["backupDatabase", () => backupDatabase(env, now)],
     ["backupFiles", () => backupFiles(env, now)],
     ["books", () => nightlyBooks(env, now)],
+    ["databaseSize", () => checkDatabaseSize(env, now)],
     ["brandWarmups", async () => ((await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? warmupJobs(env, now) : "off")],
     ["oldAlerts", () => forgetOldAlerts(env, now)],
     ["alerts", () => tellTeam(env, now)],

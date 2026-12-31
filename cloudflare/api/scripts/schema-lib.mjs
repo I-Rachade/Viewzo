@@ -1,11 +1,12 @@
-// Reads backend/prisma/schema.prisma (PostgreSQL) without any dependency, so
+// Reads scripts/legacy/postgres-schema.prisma, the frozen PostgreSQL schema of
+// the old backend (removed after commit 599af22), without any dependency, so
 // that rows of the old database can be exported to D1 (pg-to-d1.mjs).
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const BACKEND_SCHEMA = resolve(here, "../../../backend/prisma/schema.prisma");
+export const BACKEND_SCHEMA = resolve(here, "legacy/postgres-schema.prisma");
 
 const SCALARS = new Set(["String", "Int", "Float", "Boolean", "DateTime", "Json", "BigInt", "Decimal", "Bytes"]);
 

@@ -9,7 +9,15 @@ Chaque jour après 2 h UTC, l'API (`api/src/backup.ts`) écrit dans un second st
 | Toute la base, en un seul instant | `db/AAAA-MM-JJ.sql.gz`, avec le nombre de lignes par table dans `db/AAAA-MM-JJ.json` | 35 jours. Pendant 30 jours, personne ne peut l'effacer ni la modifier |
 | Tous les fichiers (captures, vidéos de campagne, photos des boutiques) | `files/…` | tant que le fichier existe, puis 30 jours après sa suppression |
 
-Une copie manquée est refaite toute seule 10 minutes plus tard. En plus, Cloudflare permet de ramener la base à n'importe quelle minute des 30 derniers jours (« Time Travel »).
+Une copie manquée est refaite toute seule 10 minutes plus tard.
+
+**Grande base : passer à l'export de Cloudflare.** Sans réglage, l'API construit la copie dans sa propre mémoire (128 Mo), ce qui ne convient qu'à une petite base : une alerte « backup.size » prévient quand il est temps. Avec le secret `D1_EXPORT_TOKEN`, elle demande l'export officiel de D1 et l'envoie par morceaux, compressé, dans le même stockage, au même format (`db/AAAA-MM-JJ.sql.gz` et `.json`). Pour l'activer, une fois :
+
+1. Cloudflare › My Profile › API Tokens › Create Token › Custom : permission **Account › D1 › Edit** sur le compte de Viewzo, rien d'autre. (« Edit » est exigé par Cloudflare : un export verrouille la base pendant qu'il tourne, d'où l'heure creuse de 2 h UTC.)
+2. GitHub › Settings › Secrets and variables › Actions : nouveau secret `D1_EXPORT_TOKEN` avec ce jeton.
+3. Lancer « Cloudflare production », action `deploy`. Le workflow pose le secret sur le Worker ; l'identifiant de la base (`D1_DATABASE_ID`) est rempli tout seul.
+
+Le lendemain, `db/AAAA-MM-JJ.json` porte `"source": "d1-export"`. L'action `restore-test` se lance comme avant. En plus, Cloudflare permet de ramener la base à n'importe quelle minute des 30 derniers jours (« Time Travel »).
 
 **Limite** : les copies sont dans le même compte Cloudflare que le site. Elles protègent d'une erreur, d'un bug ou d'une suppression, pas de la perte du compte lui-même. Active la double authentification sur ce compte.
 

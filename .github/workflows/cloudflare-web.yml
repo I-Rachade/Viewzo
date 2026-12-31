@@ -1,0 +1,51 @@
+name: Cloudflare web
+
+# The web app (frontend/web) built for Workers with OpenNext (cloudflare/web),
+# then served by a local workerd. Nothing is deployed.
+on:
+  push:
+    branches: [main]
+    paths: [cloudflare/web/**, frontend/web/**, .github/workflows/cloudflare-web.yml]
+  pull_request:
+    paths: [cloudflare/web/**, frontend/web/**, .github/workflows/cloudflare-web.yml]
+
+# A new push to the same pull request stops the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The web app (frontend/web) built for Workers with OpenNext, then served
+  # by a local workerd: the main pages must answer.
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Build with OpenNext
+        env:
+          NEXT_PUBLIC_API_URL: https://api-beta.viewzo.app
+        run: ./build.sh
+      - name: Pages answer in workerd
+        working-directory: cloudflare/web/.build
+        run: |
+          npx wrangler dev --port 8787 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8787/login && break; sleep 2; done
+          for page in / /login /inscription /marche /lives /dashboard /b/boutique /marche/p/00000000-0000-4000-8000-000000000000; do
+            code=$(curl -s -o /tmp/page.html -w '%{http_code}' "http://127.0.0.1:8787$page")
+            echo "$page $code" | tee -a "$GITHUB_STEP_SUMMARY"
+            test "$code" = 200 || { cat /tmp/wrangler.log; exit 1; }
+          done
+          curl -sI http://127.0.0.1:8787/ | grep -qi '^content-security-policy:'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/nope)" = 404
