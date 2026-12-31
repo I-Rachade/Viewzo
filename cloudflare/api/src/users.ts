@@ -3,7 +3,9 @@ import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { Prisma, type ProfileType, type User, type UserProfile } from "./generated/prisma/client";
+import { claimOrRepair, ownerOf, release, type Contact } from "./directory";
 import type { Identifier } from "./otp";
+import { accountDb } from "./shards";
 import type { ClientInfo } from "./sessions";
 import { acceptedTerms, TERMS_VERSION } from "./terms";
 
@@ -102,24 +104,55 @@ export async function assertCountriesAllowed(
 }
 
 // An e-mail only counts once proven: one typed at a phone sign-up opens
-// nothing and blocks nobody until its code is checked.
-export async function findByContact(db: Db, contact: { kind: "email" | "phone"; value: string }) {
-  const user = await db.user.findUnique({
-    where: contact.kind === "email" ? { email: contact.value } : { phone: contact.value },
-    include: { profiles: true },
-  });
-  if (contact.kind === "email" && user && !user.emailVerifiedAt) return null;
-  return user;
+// nothing and blocks nobody until its code is checked. The account is found
+// through the directory (src/directory.ts), then read in its own base.
+export async function findByContact(env: Pick<Env, "DB">, contact: Contact) {
+  const userId = await ownerOf(env, contact);
+  if (!userId) return null;
+  const user = await accountDb(env, userId).user.findUnique({ where: { id: userId }, include: { profiles: true } });
+  // A key left by a write that failed halfway points to an account that no longer holds it.
+  if (!user || (contact.kind === "email" ? user.email : user.phone) !== contact.value) return null;
+  if (contact.kind === "email" && !user.emailVerifiedAt) return null;
+  return user as UserWithProfiles;
 }
 
 // Takes an unproven e-mail off whichever account typed it, so that the one
-// proving it (or typing it last) can use it.
-function releaseUnverifiedEmail(db: Db, email: string, exceptUserId?: string) {
-  return db.user.updateMany({
-    where: { email, emailVerifiedAt: null, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) },
-    data: { email: null },
-  });
+// proving it (or typing it last) can use it. A proven one stays where it is.
+async function releaseUnverifiedEmail(env: Pick<Env, "DB">, email: string, exceptUserId?: string) {
+  const contact: Contact = { kind: "email", value: email };
+  const holder = await ownerOf(env, contact);
+  if (!holder || holder === exceptUserId) return;
+  const db = accountDb(env, holder);
+  const { count } = await db.user.updateMany({ where: { id: holder, email, emailVerifiedAt: null }, data: { email: null } });
+  // Only when the e-mail was really taken off; a key without its account is left to claimOrRepair.
+  if (count === 1) await release(env, holder, contact);
 }
+
+/** Whether an account still holds this e-mail or phone (for keys left by a failed write). */
+async function holdsContact(env: Pick<Env, "DB">, userId: string, contact: Contact) {
+  const user = await accountDb(env, userId).user.findUnique({ where: { id: userId }, select: { email: true, phone: true } });
+  return (contact.kind === "email" ? user?.email : user?.phone) === contact.value;
+}
+
+const claim = (env: Pick<Env, "DB">, userId: string, contact: Contact) =>
+  claimOrRepair(env, userId, contact, (holder) => holdsContact(env, holder, contact));
+
+/** Reserves every contact for the account, or none: null when one belongs to another account. */
+async function claimAll(env: Pick<Env, "DB">, userId: string, contacts: Contact[]) {
+  const got: Contact[] = [];
+  for (const c of contacts) {
+    if (!(await claim(env, userId, c))) {
+      for (const g of got) await release(env, userId, g);
+      return null;
+    }
+    got.push(c);
+  }
+  return got;
+}
+
+const releaseAll = async (env: Pick<Env, "DB">, userId: string, contacts: Contact[]) => {
+  for (const c of contacts) await release(env, userId, c);
+};
 
 export async function getById(db: Db, id: string) {
   const user = await db.user.findUnique({ where: { id }, include: { profiles: true } });
@@ -134,7 +167,11 @@ export async function getById(db: Db, id: string) {
  * (country, priorityRank). If the account fails (an e-mail registered at the
  * same moment), the rank stays unused: a gap, never a duplicate.
  */
-async function createRanked(db: Db, country: string, data: Omit<Prisma.UserCreateInput, "country" | "priorityRank">) {
+async function createRanked(
+  db: Db,
+  country: string,
+  data: Omit<Prisma.UserCreateInput, "country" | "priorityRank"> & { id: string },
+) {
   await assertCountriesAllowed(db, country, SIGNUP_CLOSED);
   const counter = await db.countryCounter.upsert({
     where: { country },
@@ -148,6 +185,7 @@ async function createRanked(db: Db, country: string, data: Omit<Prisma.UserCreat
 }
 
 export async function register(
+  env: Pick<Env, "DB">,
   db: Db,
   input: {
     contact: { kind: "email" | "phone"; value: string };
@@ -164,9 +202,14 @@ export async function register(
 ) {
   const now = new Date();
   const email = input.contact.kind === "email" ? input.contact.value : input.pendingEmail;
-  if (email) await releaseUnverifiedEmail(db, email);
+  if (email) await releaseUnverifiedEmail(env, email);
+  const id = crypto.randomUUID();
+  const contacts: Contact[] = [input.contact, ...(input.pendingEmail ? [{ kind: "email" as const, value: input.pendingEmail }] : [])];
+  const keys = await claimAll(env, id, contacts);
+  if (!keys) fail(409, ALREADY_REGISTERED);
   try {
     return await createRanked(db, input.country, {
+      id,
       ...(input.contact.kind === "email"
         ? { email: input.contact.value, emailVerifiedAt: now }
         : { phone: input.contact.value, phoneVerifiedAt: now, email: input.pendingEmail }),
@@ -176,32 +219,40 @@ export async function register(
       profiles: { create: { type: input.role } },
     });
   } catch (e) {
+    await releaseAll(env, id, keys);
     if (isUniqueViolation(e)) fail(409, ALREADY_REGISTERED);
     throw e;
   }
 }
 
-export async function findOrCreateByPhone(db: Db, phone: string, country: string) {
-  const existing = await db.user.findUnique({ where: { phone }, include: { profiles: true } });
+export async function findOrCreateByPhone(env: Pick<Env, "DB">, db: Db, phone: string, country: string) {
+  const contact: Contact = { kind: "phone", value: phone };
+  const existing = await findByContact(env, contact);
   if (existing) return { user: existing, isNew: false };
+  const id = crypto.randomUUID();
+  if (!(await claim(env, id, contact))) {
+    // Two verifications for the same new phone raced; the other one won.
+    const user = await findByContact(env, contact);
+    if (user) return { user, isNew: false };
+    fail(409, ALREADY_REGISTERED);
+  }
   try {
-    const user = await createRanked(db, country, { phone, phoneVerifiedAt: new Date() });
+    const user = await createRanked(db, country, { id, phone, phoneVerifiedAt: new Date() });
     return { user, isNew: true };
   } catch (e) {
-    // Two verifications for the same new phone raced; the other one won.
-    if (isUniqueViolation(e)) {
-      const user = await db.user.findUniqueOrThrow({ where: { phone }, include: { profiles: true } });
-      return { user, isNew: false };
-    }
+    await release(env, id, contact);
     throw e;
   }
 }
 
-export async function setContact(db: Db, userId: string, contact: { kind: "email" | "phone"; value: string }) {
+export async function setContact(env: Pick<Env, "DB">, db: Db, userId: string, contact: Contact) {
   const now = new Date();
-  if (contact.kind === "email") await releaseUnverifiedEmail(db, contact.value, userId);
+  if (contact.kind === "email") await releaseUnverifiedEmail(env, contact.value, userId);
+  const before = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, phone: true } });
+  const old = contact.kind === "email" ? before.email : before.phone;
+  if (!(await claim(env, userId, contact))) fail(409, CONTACT_TAKEN);
   try {
-    return await db.user.update({
+    const user = await db.user.update({
       where: { id: userId },
       data:
         contact.kind === "email"
@@ -209,7 +260,10 @@ export async function setContact(db: Db, userId: string, contact: { kind: "email
           : { phone: contact.value, phoneVerifiedAt: now },
       include: { profiles: true },
     });
+    if (old && old !== contact.value) await release(env, userId, { kind: contact.kind, value: old });
+    return user;
   } catch (e) {
+    if (old !== contact.value) await release(env, userId, contact);
     if (isUniqueViolation(e)) fail(409, CONTACT_TAKEN);
     throw e;
   }

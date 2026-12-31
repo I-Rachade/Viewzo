@@ -1,5 +1,20 @@
 export interface Env {
+  // The common base: money, campaigns, brands, market (src/shards.ts). Today
+  // it still holds everything; with SHARDS=on, accounts live in ACCOUNTS_n.
   DB: D1Database;
+  // "on": accounts in ACCOUNTS_0 … ACCOUNTS_7, live comments in FEED (src/shards.ts).
+  SHARDS?: string;
+  // 64 base numbers, comma-separated: which account base each bucket uses.
+  SHARD_MAP?: string;
+  ACCOUNTS_0?: D1Database;
+  ACCOUNTS_1?: D1Database;
+  ACCOUNTS_2?: D1Database;
+  ACCOUNTS_3?: D1Database;
+  ACCOUNTS_4?: D1Database;
+  ACCOUNTS_5?: D1Database;
+  ACCOUNTS_6?: D1Database;
+  ACCOUNTS_7?: D1Database;
+  FEED?: D1Database;
   LIVE_READER: DurableObjectNamespace;
   // "none" only in local tests: workerd has no jurisdictions.
   LIVE_READER_JURISDICTION?: string;

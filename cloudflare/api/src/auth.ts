@@ -205,7 +205,7 @@ auth.post("/phone/check", limit("CHECK_LIMIT"), async (c) => {
   const dto = await body<{ identifier: string }>(c, { identifier });
   const db = prismaFor(c.env);
   const { e164, country } = parsePhone(dto.identifier, c.env.DEFAULT_REGION);
-  const user = await findByContact(db, { kind: "phone", value: e164 });
+  const user = await findByContact(c.env, { kind: "phone", value: e164 });
   if (user) return c.json({ phone: e164, exists: true, hasPassword: !!user.passwordHash });
   // Said now rather than after the whole form.
   await assertCountriesAllowed(db, country, SIGNUP_CLOSED);
@@ -218,7 +218,7 @@ auth.post("/register/start", limit("SEND_CODE_LIMIT"), async (c) => {
   const dto = await body<{ identifier: string }>(c, { identifier });
   const db = prismaFor(c.env);
   const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
-  if (await findByContact(db, id)) fail(409, ALREADY_REGISTERED);
+  if (await findByContact(c.env, id)) fail(409, ALREADY_REGISTERED);
   // Before any code is sent; e-mail sign-ups are checked at the last step.
   if (id.kind === "phone") await assertCountriesAllowed(db, id.country, SIGNUP_CLOSED);
   await sendCode(c.env, id);
@@ -267,10 +267,10 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
   if (ticket.kind === "phone" && dto.email) {
     const id = parseIdentifier(dto.email, c.env.DEFAULT_REGION);
     if (id.kind !== "email") fail(400, "Adresse e-mail invalide");
-    if (await findByContact(db, id)) fail(409, EMAIL_TAKEN);
+    if (await findByContact(c.env, id)) fail(409, EMAIL_TAKEN);
     pendingEmail = id.value;
   }
-  const user = await register(db, {
+  const user = await register(c.env, db, {
     contact: { kind: ticket.kind, value: ticket.value },
     country,
     passwordHash: await hashPassword(dto.password),
@@ -290,7 +290,7 @@ auth.post("/login", limit("CHECK_LIMIT"), async (c) => {
     password: { rules: [isString, length(1, 128)] },
   });
   const db = prismaFor(c.env);
-  const user = await findByContact(db, parseIdentifier(dto.identifier, c.env.DEFAULT_REGION));
+  const user = await findByContact(c.env, parseIdentifier(dto.identifier, c.env.DEFAULT_REGION));
   if (!user) {
     decoyHash ??= hashPassword("decoy-password-1");
     await verifyPassword(dto.password, await decoyHash);
@@ -309,7 +309,7 @@ auth.post("/code/start", limit("SEND_CODE_LIMIT"), async (c) => {
     channel: { optional: true, rules: [oneOf(["whatsapp", "sms"])] },
   });
   const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
-  if (await findByContact(prismaFor(c.env), id)) await sendCode(c.env, id, dto.channel ?? "whatsapp");
+  if (await findByContact(c.env, id)) await sendCode(c.env, id, dto.channel ?? "whatsapp");
   return c.json({ sentTo: id.value });
 });
 
@@ -319,7 +319,7 @@ auth.post("/code/login", limit("CHECK_LIMIT"), async (c) => {
     code: sixDigits("Le code contient 6 chiffres"),
   });
   const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
-  const user = await findByContact(prismaFor(c.env), id);
+  const user = await findByContact(c.env, id);
   if (!user) fail(401, "Code expiré, demande un nouveau code");
   await verifyCode(c.env, id, dto.code);
   // The team approves payments: a borrowed phone is not enough.
@@ -364,7 +364,7 @@ auth.post("/logout", async (c) => {
 auth.post("/password/forgot", limit("SEND_CODE_LIMIT"), async (c) => {
   const dto = await body<{ identifier: string }>(c, { identifier });
   const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
-  if (await findByContact(prismaFor(c.env), id)) await sendCode(c.env, id);
+  if (await findByContact(c.env, id)) await sendCode(c.env, id);
   return c.json({ sentTo: id.value });
 });
 
@@ -376,7 +376,7 @@ auth.post("/password/reset", limit("CHECK_LIMIT"), async (c) => {
   });
   const db = prismaFor(c.env);
   const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
-  const user = await findByContact(db, id);
+  const user = await findByContact(c.env, id);
   if (!user) fail(401, "Code expiré, demande un nouveau code");
   await verifyCode(c.env, id, dto.code);
   return sendSession(c, await session(c, await setPassword(db, user.id, dto.password)));
@@ -430,7 +430,7 @@ async function parseContact(c: Context<App>, raw: string) {
 auth.post("/contact/request", limit("SEND_CODE_LIMIT"), requireAuth, async (c) => {
   const dto = await body<{ identifier: string }>(c, { identifier });
   const id = await parseContact(c, dto.identifier);
-  const owner = await findByContact(prismaFor(c.env), id);
+  const owner = await findByContact(c.env, id);
   if (owner) {
     fail(
       409,
@@ -452,7 +452,7 @@ auth.post("/contact/verify", limit("CHECK_LIMIT"), requireAuth, async (c) => {
   await verifyCode(c.env, id, dto.code);
   const db = prismaFor(c.env);
   const before = await getById(db, c.var.userId);
-  const updated = await setContact(db, c.var.userId, id);
+  const updated = await setContact(c.env, db, c.var.userId, id);
   // To the address the account had until now: the new one could be a thief's.
   if (before.email && before.emailVerifiedAt) {
     c.executionCtx.waitUntil(
@@ -481,7 +481,7 @@ auth.post("/otp/verify", limit("CHECK_LIMIT"), async (c) => {
   const dto = await body<{ phone: string; code: string }>(c, { ...phoneSpec, code: sixDigits() });
   const { e164, country } = parsePhone(dto.phone, c.env.DEFAULT_REGION);
   await verifyPhoneCode(c.env, e164, dto.code);
-  const { user, isNew } = await findOrCreateByPhone(prismaFor(c.env), e164, country);
+  const { user, isNew } = await findOrCreateByPhone(c.env, prismaFor(c.env), e164, country);
   // An account with a password signs in with it: a code alone is not enough.
   if (user.passwordHash) fail(403, "Connecte-toi avec ton mot de passe", "PASSWORD_LOGIN_REQUIRED");
   return sendSession(c, { ...(await session(c, user)), isNew });

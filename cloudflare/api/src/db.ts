@@ -33,7 +33,7 @@ export function withJsonLists<Q extends Query>(query: Q): Q {
   return { ...query, sql, args, argTypes };
 }
 
-function d1Adapter(db: D1Database) {
+export function d1Adapter(db: D1Database) {
   const factory = new PrismaD1(db);
   const connect = factory.connect;
   factory.connect = async () => {

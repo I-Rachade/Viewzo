@@ -60,8 +60,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: cloudflare/api/package-lock.json
+      # Before npm ci, whose postinstall writes them again.
+      - name: Schemas of the D1 bases are up to date (prisma/bases, src/shards.ts)
+        run: node scripts/split-schema.mjs --check
       - run: npm ci
       - run: npm run db:check
+      - name: Migrations of the account and feed bases
+        run: |
+          node scripts/new-migration.mjs --base comptes --check
+          node scripts/new-migration.mjs --base flux --check
       - name: Migrations on main are unchanged
         if: github.event_name == 'pull_request'
         env:

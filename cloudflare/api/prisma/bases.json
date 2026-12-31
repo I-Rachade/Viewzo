@@ -1,0 +1,13 @@
+{
+  "_comment": "Which D1 base holds each table (plan of step 5: several D1). scripts/split-schema.mjs writes prisma/bases/*.prisma from schema.prisma and this file. Tables in both bases keep only the listed fields in commune.",
+  "comptes": [
+    "User", "Session", "OtpChallenge", "TermsAcceptance", "UserProfile", "IdentityCheck",
+    "Notification", "SocialConnection", "StaffNote", "LiveReminder"
+  ],
+  "flux": ["LiveComment", "LiveLead", "OpsAlert"],
+  "commune": "*",
+  "alsoInCommune": {
+    "User": ["id", "firstName", "country", "priorityRank", "locale", "role", "staffRole", "staffCountries", "lockedUntil", "deletedAt", "createdAt", "updatedAt"],
+    "UserProfile": "*"
+  }
+}
