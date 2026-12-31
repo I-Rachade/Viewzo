@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sign } from "hono/jwt";
-import type { Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
+import { accountBinding, accountDb, accountDbOf, allAccountD1s, baseOfBucket, bucketOf, shardsOn } from "./shards";
 
 // Same rules as backend/src/auth/sessions.service.ts.
 const ACCESS_TOKEN_SECONDS = 15 * 60;
@@ -25,6 +25,34 @@ export interface IssuedSession {
 }
 
 const sha256 = (token: string) => createHash("sha256").update(token).digest("hex");
+
+// A session lives in the base of its account (src/shards.ts). A refresh token
+// carries only the session id, so the id starts with "s" and the account's
+// bucket in two hex digits: the base is known without asking every base.
+// Ids from before (32 hex digits, no "s") are looked for in every base.
+const newSessionId = (userId: string) =>
+  `s${bucketOf(userId).toString(16).padStart(2, "0")}${randomBytes(16).toString("hex")}`;
+
+type Bases = Parameters<typeof accountDb>[0];
+
+/** The bases where a session id may be: its own, or every one for an old id. */
+function sessionD1s(env: Bases, id: string) {
+  if (!shardsOn(env)) return [env.DB];
+  const bucket = /^s[0-9a-f]{2}/.test(id) ? parseInt(id.slice(1, 3), 16) : NaN;
+  if (Number.isNaN(bucket)) return allAccountD1s(env);
+  const db = env[accountBinding(baseOfBucket(env, bucket))];
+  if (!db) throw new Error("SHARDS=on but an account base is not bound");
+  return [db];
+}
+
+/** The base holding this session, and its client. */
+async function sessionDb(env: Bases, id: string) {
+  for (const d1 of sessionD1s(env, id)) {
+    const db = accountDbOf(d1);
+    if (await db.session.findUnique({ where: { id }, select: { id: true } })) return db;
+  }
+  return null;
+}
 const newToken = (sessionId: string) => `${sessionId}.${randomBytes(32).toString("base64url")}`;
 
 /** HS256 token, as @nestjs/jwt signs it: tokens of either API work on the other. */
@@ -38,12 +66,12 @@ function access(env: Env, user: { id: string; tokenVersion: number }, sid: strin
 }
 
 export async function issueSession(
-  db: Db,
   env: Env,
   user: { id: string; role: string; tokenVersion: number },
   client: ClientInfo,
 ): Promise<IssuedSession> {
-  const id = randomBytes(16).toString("hex");
+  const db = accountDb(env, user.id);
+  const id = newSessionId(user.id);
   const refreshToken = newToken(id);
   const expiresAt = new Date(Date.now() + (user.role === "STAFF" ? STAFF_SESSION_MS : USER_SESSION_MS));
   await db.session.create({
@@ -63,8 +91,10 @@ export async function issueSession(
  * New tokens for a valid refresh token. The token is replaced on each use;
  * presenting an old one means it was copied, and ends the session.
  */
-export async function refreshSession(db: Db, env: Env, refreshToken: string, client: ClientInfo) {
+export async function refreshSession(env: Env, refreshToken: string, client: ClientInfo) {
   const id = refreshToken.split(".")[0] ?? "";
+  const db = await sessionDb(env, id);
+  if (!db) fail(401, EXPIRED);
   const session = await db.session.findUnique({ where: { id }, include: { user: true } });
   if (!session || session.revokedAt || session.expiresAt <= new Date()) fail(401, EXPIRED);
   const next = newToken(id);
@@ -91,7 +121,7 @@ export async function refreshSession(db: Db, env: Env, refreshToken: string, cli
       Date.now() - now.rotatedAt.getTime() < ROTATION_GRACE_MS;
     // Another tab just renewed it: the new cookie is on its way, no alarm.
     if (raced) fail(409, "Session déjà renouvelée");
-    await revokeSession(db, id);
+    await revokeSession(env, id);
     fail(401, EXPIRED);
   }
   const fresh = await db.session.findUniqueOrThrow({ where: { id } });
@@ -106,15 +136,17 @@ export async function refreshSession(db: Db, env: Env, refreshToken: string, cli
 }
 
 /** Ends one session, by its id or by its refresh token. */
-export async function revokeSession(db: Db, idOrToken: string) {
+export async function revokeSession(env: Bases, idOrToken: string) {
   open.clear();
   const id = idOrToken.split(".")[0] ?? "";
-  await db.session.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } });
+  for (const d1 of sessionD1s(env, id)) {
+    await accountDbOf(d1).session.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } });
+  }
 }
 
-export async function revokeAllSessions(db: Db, userId: string) {
+export async function revokeAllSessions(env: Bases, userId: string) {
   open.clear();
-  await db.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+  await accountDb(env, userId).session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
 // A session found open is remembered for a few seconds by this Worker

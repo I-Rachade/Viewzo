@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cardToAccount } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
 import { checkBooks, moneyHeld } from "./books";
@@ -9,6 +10,7 @@ import { fail } from "./errors";
 import type { Prisma, StaffRole } from "./generated/prisma/client";
 import { lastDecisions } from "./journal";
 import { isModuleEnabled } from "./modules";
+import { revokeAllSessions } from "./sessions";
 import { countryScope, FINANCE, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { assertCountriesAllowed, jsonList, parsePhone } from "./users";
 import { arrayMaxSize, body, each, isArray, isEnum, isString, length, maxLength, uuidParam } from "./validate";
@@ -256,8 +258,6 @@ team.delete("/members/:id", requireAuth, requireStaff(["SUPER_ADMIN"]), async (c
     c.env.DB.prepare(
       `UPDATE "User" SET "role" = 'USER', "staffRole" = NULL, "staffCountries" = '[]', "updatedAt" = ? WHERE "id" = ?`,
     ).bind(now, id),
-    // Their open back-office sessions end now, not when the token expires.
-    c.env.DB.prepare(`UPDATE "Session" SET "revokedAt" = ? WHERE "userId" = ? AND "revokedAt" IS NULL`).bind(now, id),
     auditStatement(c.env, {
       actor,
       action: "STAFF_REMOVE",
@@ -266,6 +266,10 @@ team.delete("/members/:id", requireAuth, requireStaff(["SUPER_ADMIN"]), async (c
       before: { staffRole: user.staffRole, countries: jsonList(user.staffCountries) },
     }),
   ]);
+  // The account in its base follows the card (src/accounts.ts), and its open
+  // back-office sessions end now, not when the token expires.
+  await cardToAccount(c.env, id);
+  await revokeAllSessions(c.env, id);
   return c.body(null, 204);
 });
 
@@ -291,6 +295,7 @@ async function setRights(env: Env, actor: StaffActor, id: string, action: string
       after: { staffRole: rights.staffRole, countries },
     }),
   ]);
+  await cardToAccount(env, id);
   const updated = await db.user.findUniqueOrThrow({ where: { id }, select: MEMBER_SELECT });
   return memberView(updated);
 }

@@ -138,7 +138,7 @@ describe("session kept in memory 10 s", () => {
     await db.session.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
     expect((await me(token)).status).toBe(200);
     // Revoked through the API code: forgotten at once.
-    await revokeSession(db, session.id);
+    await revokeSession(env, session.id);
     expect((await me(token)).status).toBe(401);
   });
 });

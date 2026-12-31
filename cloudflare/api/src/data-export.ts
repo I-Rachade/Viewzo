@@ -17,7 +17,7 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
   const mine = { where: { userId }, orderBy: { createdAt: "asc" } } as const;
   // A few at a time: a Worker opens at most six connections at once anyway.
   const [user, terms, sessions, identity, accounts, skills, connections] = await Promise.all([
-    getById(db, userId),
+    getById(env, userId),
     db.termsAcceptance.findMany({ where: { userId }, orderBy: { acceptedAt: "asc" } }),
     db.session.findMany(mine),
     db.identityCheck.findMany(mine),

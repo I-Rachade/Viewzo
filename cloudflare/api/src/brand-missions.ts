@@ -30,6 +30,7 @@ import { sniffFile } from "./file-types";
 import { parseHandle, profileUrl } from "./handle";
 import { requireModule } from "./modules";
 import { notify, notifyMany } from "./notifications";
+import { accountDb } from "./shards";
 import { assertCountry, assertNotSelf, countryScope, type StaffVars } from "./staff";
 import { body, isString, maxLength, oneOf, uuidParam } from "./validate";
 
@@ -1409,7 +1410,7 @@ export async function warmupJobs(env: Env, now = new Date()) {
     if (today < localDate(a.warmupStartedAt!, timeZone)) continue;
     // One reminder per local day: the day is in the link.
     const link = `/comptes-marque/${a.id}?jour=${today}`;
-    const already = await db.notification.findFirst({
+    const already = await accountDb(env, a.creatorId!).notification.findFirst({
       where: { userId: a.creatorId!, type: "PROOF_REMINDER", link },
       select: { id: true },
     });

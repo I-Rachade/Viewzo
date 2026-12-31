@@ -84,3 +84,15 @@ export const feedDb = (env: Bases) => new FluxClient({ adapter: d1Adapter(feedD1
 export type AccountDb = ReturnType<typeof accountDb>;
 export type CommonDb = ReturnType<typeof commonDb>;
 export type FeedDb = ReturnType<typeof feedDb>;
+
+/** Accounts grouped by the base that holds them (one group while SHARDS is off). */
+export function byAccountBase(env: Bases, userIds: string[]) {
+  const groups = new Map<D1Database, string[]>();
+  for (const id of userIds) {
+    const d1 = accountD1(env, id);
+    const list = groups.get(d1);
+    if (list) list.push(id);
+    else groups.set(d1, [id]);
+  }
+  return groups;
+}

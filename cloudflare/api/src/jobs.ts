@@ -18,6 +18,7 @@ import { purgeStaleUploads } from "./campaign-uploads";
 import { sendNotificationMails } from "./notification-mails";
 import { eraseOldCaptures } from "./retention";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
+import { allAccountD1s, shardsOn } from "./shards";
 import { dbDate } from "./wallet";
 import { syncOpenDeliveries } from "./zedeka";
 
@@ -33,22 +34,26 @@ import { syncOpenDeliveries } from "./zedeka";
 // so two runs at once do the same work once.
 const KEEP_ENDED_SESSIONS_MS = 7 * 24 * 3600 * 1000;
 
-export async function runJobs(env: Pick<Env, "DB">, now = new Date()) {
+export async function runJobs(env: Env, now = new Date()) {
   const cutoff = dbDate(new Date(now.getTime() - KEEP_ENDED_SESSIONS_MS));
-  const [sessions, locks, codes] = await env.DB.batch([
-    env.DB.prepare(`DELETE FROM "Session" WHERE "expiresAt" < ?1 OR ("revokedAt" IS NOT NULL AND "revokedAt" < ?1)`).bind(
-      cutoff,
-    ),
-    env.DB.prepare(`UPDATE "User" SET "lockedUntil" = NULL, "failedLogins" = 0 WHERE "lockedUntil" < ?`).bind(
-      dbDate(now),
-    ),
-    env.DB.prepare(`DELETE FROM "OtpChallenge" WHERE "createdAt" < ?`).bind(cutoff),
-  ]);
-  return {
-    sessionsDeleted: sessions.meta.changes,
-    locksLifted: locks.meta.changes,
-    codesDeleted: codes.meta.changes,
-  };
+  const totals = { sessionsDeleted: 0, locksLifted: 0, codesDeleted: 0 };
+  // Sessions, codes and the whole account are in the base of each account
+  // (src/shards.ts): the same three statements in each of them.
+  for (const d1 of allAccountD1s(env)) {
+    const [sessions, locks, codes] = await d1.batch([
+      d1.prepare(`DELETE FROM "Session" WHERE "expiresAt" < ?1 OR ("revokedAt" IS NOT NULL AND "revokedAt" < ?1)`).bind(cutoff),
+      d1.prepare(`UPDATE "User" SET "lockedUntil" = NULL, "failedLogins" = 0 WHERE "lockedUntil" < ?`).bind(dbDate(now)),
+      d1.prepare(`DELETE FROM "OtpChallenge" WHERE "createdAt" < ?`).bind(cutoff),
+    ]);
+    totals.sessionsDeleted += sessions.meta.changes;
+    totals.locksLifted += locks.meta.changes;
+    totals.codesDeleted += codes.meta.changes;
+  }
+  // The lock is on the card too (src/accounts.ts).
+  if (shardsOn(env)) {
+    await env.DB.prepare(`UPDATE "User" SET "lockedUntil" = NULL WHERE "lockedUntil" < ?`).bind(dbDate(now)).run();
+  }
+  return totals;
 }
 
 /**

@@ -8,7 +8,8 @@ describe("login on Workers + D1", () => {
     const { res, body } = await login(email);
     expect(res.status).toBe(200);
     expect(body.user).toMatchObject({ id: user.id, country: "TG", hasPassword: true, isFounder: true });
-    expect(body.refreshToken.split(".")[0]).toHaveLength(32);
+    // "s", the bucket of the account (src/shards.ts), then 32 random hex digits.
+    expect(body.refreshToken.split(".")[0]).toMatch(/^s[0-9a-f]{34}$/);
 
     const me = await SELF.fetch("https://api.test/me", {
       headers: { authorization: `Bearer ${body.accessToken}` },
