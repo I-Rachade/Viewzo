@@ -59,10 +59,10 @@ Mobile-App: siehe [`frontend/mobile/README.md`](frontend/mobile/README.md).
 
 ## Deployment
 
-Web und API laufen auf Cloudflare Workers. Ein Merge auf `main` geht auf die Beta (beta.viewzo.app); auf viewzo.app kommt er mit dem Workflow „Cloudflare production“, Aktion `deploy`. Tägliche Sicherungen, Wiederherstellung und Meldungen: [`cloudflare/SAUVEGARDES.md`](cloudflare/SAUVEGARDES.md). Der frühere Server ist seit dem 13.12.2026 abgeschaltet ([`deploy/README.md`](deploy/README.md)).
+Web und API laufen auf Cloudflare Workers. Ein Merge auf `main` geht auf die Beta (beta.viewzo.app); auf viewzo.app kommt er mit dem Workflow „Cloudflare production“, Aktion `deploy`. Tägliche Sicherungen, Wiederherstellung und Meldungen: [`cloudflare/SAUVEGARDES.md`](cloudflare/SAUVEGARDES.md). Der frühere Server wurde am 13.12.2026 gelöscht. Back-Office-Rollen, Schlüssel für den automatischen Abruf und Mobile-Builds: [`cloudflare/EXPLOITATION.md`](cloudflare/EXPLOITATION.md).
 
 ## Nächste Schritte
 
-1. Plattform-Apps für den automatischen Abruf anlegen und prüfen lassen (siehe [`deploy/README.md`](deploy/README.md#automatischer-abruf-der-views)).
+1. Plattform-Apps für den automatischen Abruf anlegen und prüfen lassen (siehe [`cloudflare/EXPLOITATION.md`](cloudflare/EXPLOITATION.md#lecture-automatique-des-vues)).
 2. Push-Benachrichtigungen auf dem Handy (Firebase), bisher nur in der App und im Web.
 3. Views aus Captures automatisch lesen (Texterkennung), Einstellungen pro Land im Back-Office.

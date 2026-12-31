@@ -1,44 +1,27 @@
 name: Cloudflare production
 
-# Phase 5 of the migration plan (cloudflare/PLAN-MIGRATION.md, section 11):
-# viewzo.app and api.viewzo.app move from the server to Cloudflare. Started
-# by hand only, one action at a time:
+# Started by hand only:
 #
-#  prepare   no outage. Creates the production D1 (viewzo) and R2
-#            (viewzo-files) in the EU jurisdiction, copies the settings of the
-#            server's API container into Worker secrets and the uploaded files
-#            into R2, deploys the Worker on its workers.dev address only,
-#            without jobs, and checks that it answers.
-#  cutover   about 10 minutes without the API. Builds the web app, stops the
-#            server's API, takes a last pg_dump, imports and checks it, then
-#            moves api.viewzo.app, viewzo.app and www.viewzo.app to the
-#            Workers. If anything fails before the addresses move, the
-#            server's API is started again.
-#  rollback  puts the three addresses back on the server and starts its API.
-#            What was written on Cloudflare in between stays there only.
-#  retire    phase 6: a last pg_dump of the server, checked and archived in
-#            R2 (viewzo-backups/final/), then every service of the server is
-#            stopped (volumes kept). The machine itself is powered off apart.
-#  deploy    after the cutover, the usual way to put main live: applies the
-#            new D1 migrations, deploys the API Worker and the web Worker of
-#            viewzo.app, then checks both addresses. No outage; the server
-#            and the DNS records are not touched.
+#  deploy    the usual way to put main live: applies the new D1 migrations,
+#            deploys the API Worker and the web Worker of viewzo.app, then
+#            checks both addresses. No outage.
 #  restore-test  puts the newest daily copy of the database into an empty
 #            throwaway one and compares them (cloudflare/SAUVEGARDES.md).
 #            viewzo.app is not touched.
 #
-# prepare, cutover and retire are refused while deploy/SERVER_RETIRED exists:
-# they would put the old data of the server over the live one.
+# The migration steps from the old server (prepare, cutover, rollback,
+# retire) were removed after the server was deleted on 13 December 2026;
+# see cloudflare/PLAN-MIGRATION.md.
 #
-# The repository is public and so are these logs: secrets, rows, amounts and
-# the server's address are never printed, and nothing is kept as artifact.
+# The repository is public and so are these logs: secrets, rows and amounts
+# are never printed, and nothing is kept as artifact.
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "deploy (main to viewzo.app), restore-test (check the daily copy), or an old migration step"
+        description: "deploy (main to viewzo.app) or restore-test (check the daily copy)"
         type: choice
-        options: [deploy, restore-test, prepare, cutover, rollback, retire]
+        options: [deploy, restore-test]
         required: true
   # Only so that GitHub knows the workflow and lets it be started by hand
   # (the default branch of this repository is not main); does nothing.
@@ -61,9 +44,6 @@ defaults:
 env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  HOST: ${{ vars.DEPLOY_HOST }}
-  D1_NAME: viewzo
-  D1_ENV: production
 
 jobs:
   deploy:
@@ -172,290 +152,3 @@ jobs:
       - run: npm ci
       - run: bash scripts/restore-test.sh viewzo-copies | tee -a "$GITHUB_STEP_SUMMARY"
 
-  phase5:
-    if: github.event_name == 'workflow_dispatch' && !contains(fromJSON('["deploy", "restore-test"]'), inputs.action)
-    runs-on: ubuntu-latest
-    environment: production
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: viewzo
-          POSTGRES_PASSWORD: import
-          POSTGRES_DB: viewzo
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U viewzo -d viewzo"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      PGHOST: localhost
-      PGUSER: viewzo
-      PGPASSWORD: import
-      PGDATABASE: viewzo
-      ACTION: ${{ inputs.action }}
-    steps:
-      # The server's address stays out of these public logs.
-      - name: Hide the server address
-        working-directory: .
-        run: echo "::add-mask::$HOST"
-      - uses: actions/checkout@v4
-      - name: Not over the live data
-        if: env.ACTION != 'rollback'
-        working-directory: .
-        run: |
-          if [ -f deploy/SERVER_RETIRED ]; then
-            echo "::error::viewzo.app already runs on Cloudflare (deploy/SERVER_RETIRED): $ACTION would replace live data with the server's old data."
-            exit 1
-          fi
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            cloudflare/api/package-lock.json
-            frontend/web/package-lock.json
-      - run: npm ci
-
-      - name: SSH to the server
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          test -n "$HOST" || { echo "::error::vars.DEPLOY_HOST is not set"; exit 1; }
-          install -d -m 700 ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          if [ -n "$KNOWN_HOSTS" ]; then echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null; fi
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose ps --format "{{.Service}} {{.State}}"'
-
-      - name: Production D1 and R2 (EU jurisdiction)
-        run: |
-          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo") | .uuid')
-          if [ -z "$id" ]; then
-            test "$ACTION" = prepare || { echo "::error::run prepare first"; exit 1; }
-            npx wrangler d1 create viewzo --jurisdiction eu --update-config=false
-            id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo") | .uuid')
-          fi
-          test -n "$id"
-          sed -i "s/PROD_D1_DATABASE_ID/$id/g" wrangler.jsonc
-          if ! npx wrangler r2 bucket info viewzo-files --jurisdiction eu > /dev/null 2>&1; then
-            npx wrangler r2 bucket create viewzo-files --jurisdiction eu
-          fi
-          echo "D1 viewzo: $id" >> "$GITHUB_STEP_SUMMARY"
-
-      # ---------------------------------------------------------------- prepare
-      - name: Tables
-        if: env.ACTION == 'prepare'
-        run: npx wrangler d1 migrations apply viewzo --remote --env prodprep
-
-      - name: Worker on workers.dev, without jobs
-        if: env.ACTION == 'prepare'
-        run: npx wrangler deploy --env prodprep | grep -E 'workers\.dev|Uploaded|Deployed' | tee /tmp/deploy.txt
-
-      - name: Settings of the server's API as Worker secrets
-        if: env.ACTION == 'prepare'
-        run: |
-          set +x
-          # Every string setting the Worker knows (src/env.ts), except those
-          # that only make sense on the beta or in tests.
-          keys=$(grep -oE '^  [A-Z][A-Z0-9_]*\??: string;' src/env.ts | grep -oE '[A-Z][A-Z0-9_]*' \
-            | grep -vxE 'ENVIRONMENT|LIVE_READER_JURISDICTION|PROBE_TOKEN|RATE_LIMITS|LIVE_DEMO_INTERVAL_MS' | jq -R . | jq -sc .)
-          umask 077
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker inspect "$(docker compose ps -a -q api)" --format "{{json .Config.Env}}"' > /tmp/server-env.json
-          jq --argjson keys "$keys" '
-            map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | map(select(.key as $k | $keys | index($k)) | select(.value != ""))
-            | from_entries' /tmp/server-env.json > /tmp/secrets.json
-          rm -f /tmp/server-env.json
-          echo "Settings copied: $(jq -r 'keys | join(", ")' /tmp/secrets.json)" | tee -a "$GITHUB_STEP_SUMMARY"
-          for k in JWT_SECRET OTP_SECRET TOKEN_ENCRYPTION_KEY; do
-            jq -e --arg k "$k" 'has($k)' /tmp/secrets.json > /dev/null || { echo "::error::$k missing on the server"; rm -f /tmp/secrets.json; exit 1; }
-          done
-          npx wrangler secret bulk /tmp/secrets.json --env prodprep > /dev/null
-          rm -f /tmp/secrets.json
-
-      - name: Uploaded files to R2
-        if: env.ACTION == 'prepare'
-        run: bash scripts/copy-uploads.sh
-
-      - name: The Worker answers with these settings
-        if: env.ACTION == 'prepare'
-        run: |
-          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.txt | head -1)
-          test -n "$url"
-          for i in 1 2 3 4 5 6; do
-            code=$(curl -s -o /tmp/health.json -w '%{http_code}' "$url/health")
-            [ "$code" = 200 ] && break
-            sleep 10
-          done
-          echo "Production Worker on workers.dev: /health $code" | tee -a "$GITHUB_STEP_SUMMARY"
-          # 503 means an unsafe production setting (src/config-check.ts).
-          test "$code" = 200 || { echo "::error::The production Worker answers $code: see its logs (Unsafe production settings)"; exit 1; }
-
-      # ---------------------------------------------------------------- cutover
-      - name: Build the web app against api.viewzo.app (before the outage)
-        if: env.ACTION == 'cutover'
-        working-directory: cloudflare/web
-        env:
-          NEXT_PUBLIC_API_URL: https://api.viewzo.app
-        run: ./build.sh > /tmp/web-build.log 2>&1 || { tail -40 /tmp/web-build.log; exit 1; }
-
-      - name: Keep the current DNS records, for a rollback
-        if: env.ACTION == 'cutover'
-        run: |
-          zone=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/zones?name=viewzo.app" | jq -r '.result[0].id')
-          test -n "$zone" && test "$zone" != null
-          echo "ZONE=$zone" >> "$GITHUB_ENV"
-          umask 077
-          for h in viewzo.app www.viewzo.app api.viewzo.app; do
-            curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "https://api.cloudflare.com/client/v4/zones/$zone/dns_records?name=$h" | jq '.result'
-          done | jq -s 'add | map({type, name, content, proxied, ttl})' > /tmp/dns.json
-          test "$(jq length /tmp/dns.json)" -ge 1
-          # Kept in the private production bucket, not in these public logs.
-          npx wrangler r2 object put viewzo-files/_phase5/dns-records.json --file /tmp/dns.json \
-            --remote --jurisdiction eu --content-type application/json > /dev/null
-          echo "DNS records kept for a rollback: $(jq length /tmp/dns.json)" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Stop the server's API (start of the outage)
-        id: stop
-        if: env.ACTION == 'cutover'
-        run: |
-          echo "OUTAGE_START=$(date +%s)" >> "$GITHUB_ENV"
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose stop api'
-
-      - name: Last copy of the database
-        if: env.ACTION == 'cutover'
-        run: |
-          umask 077
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose exec -T postgres pg_dump -Fc -U viewzo viewzo' > /tmp/final.dump
-          echo "Last copy: $(stat -c %s /tmp/final.dump) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Import into the production D1 and check
-        if: env.ACTION == 'cutover'
-        run: |
-          bash scripts/import-beta.sh /tmp/final.dump --remote | tee -a "$GITHUB_STEP_SUMMARY"
-          rm -f /tmp/final.dump
-
-      - name: Files added since prepare
-        if: env.ACTION == 'cutover'
-        env:
-          SINCE: 3 days ago
-        run: bash scripts/copy-uploads.sh
-
-      # Custom domains refuse a hostname that still has its own DNS record
-      # (they are kept in /tmp/dns.json and in R2 for the way back).
-      - name: Free the three addresses
-        id: dns
-        if: env.ACTION == 'cutover'
-        run: |
-          cf=https://api.cloudflare.com/client/v4
-          for h in viewzo.app www.viewzo.app api.viewzo.app; do
-            for id in $(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$cf/zones/$ZONE/dns_records?name=$h" | jq -r '.result[].id'); do
-              curl -fsS -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$cf/zones/$ZONE/dns_records/$id" > /dev/null
-            done
-          done
-
-      - name: api.viewzo.app and the jobs on the Worker
-        id: api
-        if: env.ACTION == 'cutover'
-        run: npx wrangler deploy --env production > /dev/null
-
-      - name: viewzo.app on the web Worker
-        id: web
-        if: env.ACTION == 'cutover'
-        working-directory: cloudflare/web/.build
-        run: npx wrangler deploy --env production > /dev/null
-
-      - name: Check the addresses (end of the outage)
-        if: env.ACTION == 'cutover'
-        run: |
-          # The runner's resolver may still hold "no such name" from the
-          # moment the records were deleted: ask Cloudflare's resolver over
-          # HTTPS and connect to the address it gives.
-          code() {
-            local ip
-            ip=$(curl -s -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$1&type=A" \
-              | jq -r '[.Answer[]? | select(.type == 1) | .data][0] // empty' || true)
-            [ -n "$ip" ] || { echo 000; return; }
-            curl -s -o /dev/null -w '%{http_code}' --max-time 15 --resolve "$1:443:$ip" "https://$1$2" || true
-          }
-          ok=""
-          for i in $(seq 1 18); do
-            a=$(code api.viewzo.app /health)
-            w=$(code viewzo.app /login)
-            if [ "$a" = 200 ] && [ "$w" = 200 ]; then ok=1; break; fi
-            sleep 10
-          done
-          echo "api.viewzo.app/health $a, viewzo.app/login $w" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Outage: $(( $(date +%s) - OUTAGE_START )) s" | tee -a "$GITHUB_STEP_SUMMARY"
-          test -n "$ok"
-
-      # Any failure after the API stopped: everything goes back to the server.
-      - name: Failed, back to the server
-        if: failure() && env.ACTION == 'cutover' && steps.stop.outcome == 'success'
-        run: |
-          set +e
-          cf=https://api.cloudflare.com/client/v4
-          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
-          # The Worker loses its addresses and its jobs again.
-          for h in viewzo.app www.viewzo.app api.viewzo.app; do
-            for id in $(curl -fsS "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains?hostname=$h" | jq -r '.result[].id'); do
-              curl -fsS -X DELETE "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains/$id" > /dev/null
-            done
-          done
-          npx wrangler deploy --env prodprep > /dev/null
-          # The DNS records of before, where they are missing.
-          jq -c '.[]' /tmp/dns.json | while read -r rec; do
-            name=$(jq -r .name <<< "$rec")
-            n=$(curl -fsS "${auth[@]}" "$cf/zones/$ZONE/dns_records?name=$name" | jq '.result | length')
-            [ "$n" = 0 ] && curl -fsS -X POST "${auth[@]}" "$cf/zones/$ZONE/dns_records" --data "$rec" > /dev/null
-          done
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose start api'
-          echo "::error::Switch failed: addresses, jobs and API are back on the server." | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # ----------------------------------------------------------------- retire
-      - name: Last copy of the server's database, archived
-        if: env.ACTION == 'retire'
-        run: |
-          umask 077
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose exec -T postgres pg_dump -Fc -U viewzo viewzo' > /tmp/final.dump
-          pg_restore --list /tmp/final.dump > /dev/null
-          name="viewzo-final-$(date -u +%Y-%m-%dT%H%M%SZ).dump"
-          npx wrangler r2 object put "viewzo-backups/final/$name" --file /tmp/final.dump --remote > /dev/null
-          npx wrangler r2 object get "viewzo-backups/final/$name" --file /tmp/check.dump --remote > /dev/null
-          cmp /tmp/final.dump /tmp/check.dump
-          echo "Archived: viewzo-backups/final/$name ($(stat -c %s /tmp/final.dump) bytes, read back identical)" | tee -a "$GITHUB_STEP_SUMMARY"
-          rm -f /tmp/final.dump /tmp/check.dump
-
-      - name: Stop every service of the server
-        if: env.ACTION == 'retire'
-        run: |
-          ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose stop && docker compose ps -a --format "{{.Service}} {{.State}}"'
-
-      # --------------------------------------------------------------- rollback
-      - name: Addresses back to the server
-        if: env.ACTION == 'rollback'
-        run: |
-          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
-          cf=https://api.cloudflare.com/client/v4
-          zone=$(curl -fsS "${auth[@]}" "$cf/zones?name=viewzo.app" | jq -r '.result[0].id')
-          umask 077
-          npx wrangler r2 object get viewzo-files/_phase5/dns-records.json --file /tmp/dns.json --remote --jurisdiction eu > /dev/null
-          for h in viewzo.app www.viewzo.app api.viewzo.app; do
-            for id in $(curl -fsS "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains?hostname=$h" | jq -r '.result[].id'); do
-              curl -fsS -X DELETE "${auth[@]}" "$cf/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains/$id" > /dev/null
-            done
-          done
-          npx wrangler deploy --env prodprep > /dev/null
-          jq -c '.[]' /tmp/dns.json | while read -r rec; do
-            name=$(jq -r .name <<< "$rec")
-            n=$(curl -fsS "${auth[@]}" "$cf/zones/$zone/dns_records?name=$name" | jq '.result | length')
-            [ "$n" = 0 ] && curl -fsS -X POST "${auth[@]}" "$cf/zones/$zone/dns_records" --data "$rec" > /dev/null
-          done
-          rm -f /tmp/dns.json
-          echo "viewzo.app, www and api point to the server again" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Start the server's API
-        if: env.ACTION == 'rollback'
-        run: ssh "deploy@$HOST" 'cd /opt/viewzo && docker compose start api'
