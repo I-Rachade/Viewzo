@@ -44,10 +44,33 @@ gunzip -c "$work/copy.sql.gz" > "$work/copy.sql"
 [ "$(sha256sum "$work/copy.sql" | cut -d' ' -f1)" = "$(jq -r .sha256 "$work/copy.json")" ] || fail "the copy of $found is damaged"
 step "Copy of production from $found: $(jq '.tables | length' "$work/copy.json") tables, $(jq '[.tables[]] | add' "$work/copy.json") rows"
 
-# Empty the beta: every table goes, children with their parents, in one file.
+# Empty the beta: every table goes, a child before the table it points to
+# (D1 checks foreign keys at the end of a file, defer_foreign_keys or not).
 # The copy brings back tables, rows, indexes, triggers and d1_migrations.
-db --json --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'" 2> /dev/null \
-  | jq -r '.[0].results[].name' > "$work/tables.txt" || fail "the beta does not answer"
+db --json --command "SELECT m.name AS child, p.\"table\" AS parent FROM sqlite_master m LEFT JOIN pragma_foreign_key_list(m.name) p
+  WHERE m.type = 'table' AND m.name NOT GLOB 'sqlite_*' AND m.name NOT GLOB '_cf_*'" 2> /dev/null \
+  | jq -c '.[0].results' > "$work/links.json" || fail "the beta does not answer"
+python3 - "$work/links.json" > "$work/tables.txt" <<'PY'
+import json, sys
+links = json.load(open(sys.argv[1]))
+parents = {}
+for l in links:
+    parents.setdefault(l["child"], set())
+    if l["parent"] and l["parent"] != l["child"]:
+        parents[l["child"]].add(l["parent"])
+order, seen = [], set()
+def visit(t, path=()):
+    if t in seen or t in path:
+        return
+    for p in sorted(parents.get(t, ())):
+        if p in parents:
+            visit(p, path + (t,))
+    seen.add(t)
+    order.append(t)
+for t in sorted(parents):
+    visit(t)
+print("\n".join(reversed(order)))
+PY
 {
   echo "PRAGMA defer_foreign_keys = on;"
   while read -r t; do printf 'DROP TABLE IF EXISTS "%s";\n' "${t//\"/\"\"}"; done < "$work/tables.txt"
