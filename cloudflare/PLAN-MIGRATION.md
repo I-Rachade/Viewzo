@@ -39,7 +39,7 @@ Tout est vérifié par le CI de GitHub (workflow « Cloudflare probe »), dans l
 | 3 | **Site web** sur Workers avec OpenNext, sur `beta.viewzo.app` (voir section 9). viewzo.app reste sur le serveur jusqu'à la bascule. | les mêmes secrets que l'étape 1 | supprimer le Worker `viewzo-web-beta` |
 | 4 | **Répétition avec une copie réelle** : export de la production, import dans la bêta, contrôle, mesure de la durée (voir section 10). | ton accord pour lire la production (lecture seule) ✅ donné le 13 décembre | rien n'est modifié en production |
 | 5 ✅ | **Bascule** (faite le 13 décembre, coupure de 68 s) : site en lecture seule quelques minutes, dernier export, import dans D1, gardes de l'argent posées après l'import, puis `api.viewzo.app` pointé vers le Worker (Cloudflare est déjà devant le serveur, c'est un changement de route). Tests rapides. | ton accord, un créneau calme | remettre la route vers le serveur ; il garde ses données jusqu'à l'import |
-| 6 | **Après** : le serveur reste allumé 2 à 4 semaines en secours, puis arrêt. Sauvegardes : D1 Time Travel (30 jours) + export régulier vers R2. | ton accord pour l'arrêt | rallumer le serveur |
+| 6 ✅ | **Après** (fait le 13 décembre : dernière copie archivée, services arrêtés, machine supprimée) : le serveur reste allumé 2 à 4 semaines en secours, puis arrêt. Sauvegardes : D1 Time Travel (30 jours) + export régulier vers R2. | ton accord pour l'arrêt | rallumer le serveur |
 
 ## 4. Ce qui reste sur le serveur actuel
 
@@ -146,3 +146,7 @@ Après la bascule, le fichier `deploy/SERVER_RETIRED` empêche le workflow Deplo
 
 **Fait le 13 décembre 2026** : 3ᵉ essai réussi, coupure de 68 secondes. 109 lignes dans 40 tables, l'argent identique et les gardes en place. api.viewzo.app/health et viewzo.app/login répondent 200 depuis les Workers. Les deux premiers essais sont revenus seuls au serveur : le premier à cause d'un enregistrement DNS restant, le deuxième à cause du cache DNS du runner (coupures d'environ 7 et 3 minutes). `deploy/SERVER_RETIRED` est en place.
 
+
+## 12. Fin du serveur
+
+Le 13 décembre 2026, la base du serveur a été copiée une dernière fois dans R2, ses services arrêtés, puis la machine Hetzner et ses adresses IP supprimées. Le 31 décembre, ses restes ont été retirés : le dossier `deploy/`, les actions prepare, cutover, rollback et retire du workflow « Cloudflare production », l'environnement `prodprep`, `copy-uploads.sh`, les secrets SSH et les anciennes sauvegardes PostgreSQL de R2. Les sections ci-dessus restent comme historique. Ce qui servait encore dans le guide du serveur est dans [`EXPLOITATION.md`](EXPLOITATION.md).
