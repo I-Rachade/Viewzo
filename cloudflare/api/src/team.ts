@@ -3,6 +3,7 @@ import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
 import { checkBooks, moneyHeld } from "./books";
 import { prismaFor } from "./db";
+import { ownerOf } from "./directory";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import type { Prisma, StaffRole } from "./generated/prisma/client";
@@ -229,7 +230,8 @@ team.post("/members", requireAuth, requireStaff(["SUPER_ADMIN"]), async (c) => {
     phone: { rules: [isString, maxLength(30)] },
   });
   const { e164 } = parsePhone(dto.phone, c.env.DEFAULT_REGION ?? "TG");
-  const user = await prismaFor(c.env).user.findUnique({ where: { phone: e164 }, select: { id: true } });
+  const userId = await ownerOf(c.env, { kind: "phone", value: e164 });
+  const user = userId ? await prismaFor(c.env).user.findUnique({ where: { id: userId }, select: { id: true } }) : null;
   if (!user) fail(404, "Aucun compte avec ce numéro, la personne doit d’abord se connecter");
   return c.json(await setRights(c.env, c.var.staff, user.id, "STAFF_ADD", dto), 201);
 });

@@ -476,6 +476,20 @@ model CountryCounter {
   lastRank Int    @default(0)
 }
 
+// Directory of the e-mails and phones (src/directory.ts), in the common base:
+// which account holds each one. With accounts spread over several D1 bases
+// (src/shards.ts), sign-in finds the account here, and the primary key keeps
+// an e-mail or a phone to a single account across all bases. Mirrors
+// User.email and User.phone, proven or not.
+model AccountKey {
+  // "email:<lower-case address>" or "phone:<E.164 number>".
+  key       String   @id
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
 // A creator's account on one network, verified before tasks are offered on it.
 model SocialAccount {
   id                      String           @id @default(uuid())

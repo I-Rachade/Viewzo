@@ -29,6 +29,13 @@ export async function makeUser(opts: { level?: number; balance?: number; staffRo
       profiles: { create: { type: "CREATOR", level: opts.level ?? 1 } },
     },
   });
+  // The directory of e-mails and phones (src/directory.ts), as a sign-up fills it.
+  await db.accountKey.createMany({
+    data: [
+      { key: `email:${email}`, userId: user.id },
+      { key: `phone:${user.phone}`, userId: user.id },
+    ],
+  });
   if (opts.balance) {
     await db.transaction.create({
       data: {

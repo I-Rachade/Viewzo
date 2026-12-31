@@ -1,5 +1,6 @@
 import { auditStatement } from "./audit";
 import { dbDate, prismaFor, type Db } from "./db";
+import { releaseAllStatement } from "./directory";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sendMail } from "./mail";
@@ -234,6 +235,8 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
     run(`DELETE FROM "LiveCreatorStanding" WHERE "userId" = ? AND "bannedAt" IS NULL`, userId),
     run(`UPDATE "TermsAcceptance" SET "ip" = NULL, "userAgent" = NULL WHERE "userId" = ?`, userId),
     run(`DELETE FROM "OtpChallenge" WHERE "target" IN (?, ?)`, user.phone ?? "", user.email ?? ""),
+    // Its e-mail and phone become free for a new account (src/directory.ts).
+    releaseAllStatement(env, userId),
     run(
       `UPDATE "User" SET "firstName" = NULL, "phone" = NULL, "email" = NULL, "phoneVerifiedAt" = NULL, "emailVerifiedAt" = NULL,
          "passwordHash" = NULL, "tokenVersion" = "tokenVersion" + 1, "failedLogins" = 0, "lockedUntil" = NULL,
