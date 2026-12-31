@@ -102,6 +102,12 @@ jobs:
           npx wrangler d1 migrations apply viewzo --remote --env production
           bash scripts/d1-bases.sh production tables
 
+      - name: Queues viewzo-jobs and its queue of failures
+        run: |
+          for q in viewzo-jobs viewzo-jobs-echecs; do
+            npx wrangler queues info "$q" > /dev/null 2>&1 || npx wrangler queues create "$q"
+          done
+
       - name: api.viewzo.app
         run: npx wrangler deploy --env production > /dev/null
 
