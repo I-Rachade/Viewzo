@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { report, setAlertWriteEvery } from "../src/alerts";
 import { backupBases } from "../src/backup";
+import { createLead, recordComment } from "../src/live-sales";
 import { notify } from "../src/notifications";
 import { issueCode } from "../src/otp";
 import { setSessionMemoryMs } from "../src/sessions";
-import { ACCOUNT_BASES, accountBinding, accountD1, accountDb, allAccountD1s, bucketOf, commonDb } from "../src/shards";
+import { ACCOUNT_BASES, accountBinding, accountD1, accountDb, allAccountD1s, bucketOf, commonDb, feedDb } from "../src/shards";
 
 // With SHARDS on (src/shards.ts), an account lives in its own base: the whole
 // User row, its sessions, codes and messages. The common base keeps its card.
@@ -46,6 +48,7 @@ const countIn = async (d1: D1Database, table: string, userId: string) =>
 
 beforeAll(async () => {
   for (let n = 0; n < ACCOUNT_BASES; n++) await applyD1Migrations(env[accountBinding(n)]!, env.TEST_ACCOUNT_MIGRATIONS);
+  await applyD1Migrations(env.FEED!, env.TEST_FEED_MIGRATIONS);
   await commonDb(env).allowedCountry.upsert({ where: { code: "TG" }, create: { code: "TG" }, update: { enabled: true } });
   setSessionMemoryMs(0);
 });
@@ -204,6 +207,30 @@ describe("an account in its own base (SHARDS=on)", () => {
     expect(await countIn(env.DB, "UserProfile", id)).toBe(0);
     // The address is free again: someone can sign up with it.
     expect((await signUp(email)).status).toBe(201);
+  });
+
+  it("keeps the comments and buyers of a live, and the alerts, in the feed base; deletes them with the seller", async () => {
+    const { body } = await signUp(`vendeur-${crypto.randomUUID().slice(0, 8)}@viewzo.test`);
+    const sellerId = body.user.id as string;
+    const live = await commonDb(env).liveSale.create({ data: { sellerId, title: "Live test", startsAt: new Date() } });
+    const ref = { id: crypto.randomUUID(), liveId: live.id };
+    const feed = feedDb(on);
+    expect(await recordComment(feed, ref, { id: "c1", user: "ama", nickname: "Ama", text: "Je prends 2", at: Date.now() })).toBeTruthy();
+    await createLead(feed, ref, { tiktokUser: "ama", nickname: "Ama", intent: "achat" });
+    const inFeed = async (d1: D1Database, table: string) =>
+      (await d1.prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE "liveId" = ?`).bind(live.id).first<{ n: number }>())!.n;
+    expect([await inFeed(env.FEED!, "LiveComment"), await inFeed(env.FEED!, "LiveLead")]).toEqual([1, 1]);
+    expect([await inFeed(env.DB, "LiveComment"), await inFeed(env.DB, "LiveLead")]).toEqual([0, 0]);
+
+    setAlertWriteEvery(0);
+    const key = `test.flux.${crypto.randomUUID().slice(0, 8)}`;
+    await report(on, key, "Problème de test");
+    const alert = (d1: D1Database) => d1.prepare(`SELECT "count" FROM "OpsAlert" WHERE "key" = ?`).bind(key).first<{ count: number }>();
+    expect((await alert(env.FEED!))?.count).toBe(1);
+    expect(await alert(env.DB)).toBeNull();
+
+    expect((await call("/me/deletion", { body: { password: "Mot-de-passe-2026" }, token: body.accessToken })).status).toBe(204);
+    expect([await inFeed(env.FEED!, "LiveComment"), await inFeed(env.FEED!, "LiveLead")]).toEqual([0, 0]);
   });
 
   it("copies each account base and the feed base, one per run", async () => {

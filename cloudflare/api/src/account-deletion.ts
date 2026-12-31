@@ -4,7 +4,7 @@ import { releaseAllStatement } from "./directory";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sendMail } from "./mail";
-import { accountD1, accountDb, shardsOn } from "./shards";
+import { accountD1, accountDb, feedD1, shardsOn } from "./shards";
 import { balance, currentMinWithdrawal } from "./wallet";
 import { fcfa } from "./french";
 
@@ -196,8 +196,14 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
 
     // As a seller. A shop with Zedeka deliveries keeps its orders' money
     // (cash Zedeka owes Viewzo), under no name.
-    run(`DELETE FROM "LiveComment" WHERE "liveId" IN (${myLives})`, userId),
-    run(`DELETE FROM "LiveLead" WHERE "liveId" IN (${myLives})`, userId),
+    // The comments and buyers of their lives: in the feed base when there are
+    // several (below), here otherwise.
+    ...(shardsOn(env)
+      ? []
+      : [
+          run(`DELETE FROM "LiveComment" WHERE "liveId" IN (${myLives})`, userId),
+          run(`DELETE FROM "LiveLead" WHERE "liveId" IN (${myLives})`, userId),
+        ]),
     run(`DELETE FROM "LiveSale" WHERE "sellerId" = ? AND "fundedAt" IS NULL AND "serviceFee" IS NULL`, userId),
     run(`UPDATE "LiveSale" SET "whatsapp" = NULL, "public" = 0, "updatedAt" = ? WHERE "sellerId" = ?`, at, userId),
     run(`DELETE FROM "MarketInquiry" WHERE "shopId" IN (${myShop}) AND "id" NOT IN (${delivered})`, userId),
@@ -271,6 +277,17 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
       audit,
     ]);
   } else {
+    // The feed base before the common one, while the lives are still listed there.
+    const lives = (await env.DB.prepare(myLives).bind(userId).all<{ id: string }>()).results.map((l) => l.id);
+    const feed = feedD1(env);
+    for (let i = 0; i < lives.length; i += 90) {
+      const ids = lives.slice(i, i + 90);
+      const list = ids.map(() => "?").join(",");
+      await feed.batch([
+        feed.prepare(`DELETE FROM "LiveComment" WHERE "liveId" IN (${list})`).bind(...ids),
+        feed.prepare(`DELETE FROM "LiveLead" WHERE "liveId" IN (${list})`).bind(...ids),
+      ]);
+    }
     // The common base first, with the card and the journal row: if the base of
     // the account then fails, asking again finishes it (every statement can run twice).
     await env.DB.batch([

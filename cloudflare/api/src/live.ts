@@ -10,6 +10,7 @@ import {
   WebcastRoomUserSeqMessage,
 } from "tiktok-live-proto/v3";
 import { prismaFor } from "./db";
+import { feedDb } from "./shards";
 import type { Env } from "./env";
 import { isViewerSpike } from "./live-billing";
 import { IntentClassifier, type LiveCommentIn } from "./live-intent";
@@ -223,14 +224,15 @@ export class LiveReader extends DurableObject<Env> {
   private getClassifier(run: Run) {
     if (this.classifier) return this.classifier;
     const db = prismaFor(this.env);
+    const feed = feedDb(this.env);
     const ref = { id: run.id, liveId: run.liveId };
     this.classifier = new IntentClassifier({
       client: this.env.ANTHROPIC_API_KEY ? new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }) : null,
       model: this.env.LIVE_AI_MODEL ?? "claude-opus-5-5",
-      getCatalog: () => catalogForAi(db, run.liveId),
-      getCustomers: (users) => customersForAi(db, run.id, users),
+      getCatalog: () => catalogForAi(db, feed, run.liveId),
+      getCustomers: (users) => customersForAi(feed, run.id, users),
       onResult: async (comment, result) => {
-        await recordIntent(db, ref, comment, result, this.phoneSeen.delete(comment.id));
+        await recordIntent(db, feed, ref, comment, result, this.phoneSeen.delete(comment.id));
       },
       onError: (err) => console.warn(`Live ${run.id}: ${(err as Error).message}`),
     });
@@ -240,7 +242,7 @@ export class LiveReader extends DurableObject<Env> {
   private async onComment(c: LiveCommentIn) {
     const run = this.run;
     if (!run) return;
-    const saved = await recordComment(prismaFor(this.env), { id: run.id, liveId: run.liveId }, c);
+    const saved = await recordComment(feedDb(this.env), { id: run.id, liveId: run.liveId }, c);
     if (!saved) return;
     if (saved.phoneSeen) this.phoneSeen.add(c.id);
     this.getClassifier(run).add(saved.comment);
