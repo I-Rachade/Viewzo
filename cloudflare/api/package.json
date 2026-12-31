@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "postinstall": "prisma generate",
+    "postinstall": "prisma generate && npm run db:bases",
+    "db:bases": "node scripts/split-schema.mjs && prisma generate --schema prisma/bases/comptes.prisma && prisma generate --schema prisma/bases/commune.prisma && prisma generate --schema prisma/bases/flux.prisma",
     "db:new": "node scripts/new-migration.mjs",
     "db:check": "node scripts/new-migration.mjs --check",
     "restore:rehearse": "bash scripts/restore-rehearsal.sh",
