@@ -115,6 +115,14 @@ jobs:
             | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+/<mail>/g; s/[0-9]{3,}/<n>/g' \
             | tee -a "$GITHUB_STEP_SUMMARY" || true
 
+      - name: Heaviest queries (D1 insights)
+        if: always()
+        # Query shapes only: D1 stores them with ? in place of every value.
+        run: |
+          npx wrangler d1 insights viewzo-beta --env beta --timePeriod 1d --sort-by time --sort-direction DESC --limit 12 --json 2> /dev/null \
+            | jq -r '.[] | "\(.totalDurationMs|floor) ms total, \(.numberOfTimesRun) runs, \(.avgRowsRead|floor) rows read/run, \(.avgDurationMs*100|floor/100) ms/run: \(.query[0:180])"' \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
+
       - name: Remove the simulated accounts
         if: always() && inputs.cleanup
         run: npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file ../loadtest/cleanup.sql > /dev/null
