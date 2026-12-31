@@ -1,5 +1,6 @@
-import type { Db } from "./db";
+import type { Env } from "./env";
 import type { ClientInfo } from "./sessions";
+import { accountDb } from "./shards";
 
 /**
  * The version of the terms people agree to, the date shown on
@@ -20,8 +21,9 @@ export function acceptedTerms(client: ClientInfo, now = new Date()) {
 }
 
 /** For accounts from before the terms, or after a new version. Safe to repeat. */
-export async function acceptTerms(db: Db, userId: string, client: ClientInfo) {
+export async function acceptTerms(env: Env, userId: string, client: ClientInfo) {
   const now = new Date();
+  const db = accountDb(env, userId);
   await db.termsAcceptance.upsert({
     where: { userId_version: { userId, version: TERMS_VERSION } },
     create: { userId, ...acceptedTerms(client, now).termsAcceptances.create },

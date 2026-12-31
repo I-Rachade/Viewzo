@@ -102,5 +102,5 @@ audit.get("/journal", async (c) => {
     orderBy: { createdAt: "desc" },
     take: JOURNAL_PAGE + 1,
   });
-  return c.json({ items: await describe(db, rows.slice(0, JOURNAL_PAGE)), more: rows.length > JOURNAL_PAGE });
+  return c.json({ items: await describe(c.env, rows.slice(0, JOURNAL_PAGE)), more: rows.length > JOURNAL_PAGE });
 });

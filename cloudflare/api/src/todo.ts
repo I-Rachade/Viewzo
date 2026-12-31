@@ -3,6 +3,7 @@ import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { isModuleEnabled } from "./modules";
 import { proofPlan } from "./proof-views";
+import { accountDb } from "./shards";
 import { balance, currentMinWithdrawal } from "./wallet";
 import { fcfa } from "./french";
 
@@ -177,7 +178,7 @@ async function creatorTodo(env: Env, creatorId: string, level: number, livesOn: 
   }
 
   if (level < 2 && available >= (await currentMinWithdrawal(env))) {
-    const waiting = await db.identityCheck.count({ where: { userId: creatorId, status: "IN_REVIEW" } });
+    const waiting = await accountDb(env, creatorId).identityCheck.count({ where: { userId: creatorId, status: "IN_REVIEW" } });
     if (!waiting) {
       add({
         id: "identity",

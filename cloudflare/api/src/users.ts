@@ -3,6 +3,8 @@ import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { Prisma, type ProfileType, type User, type UserProfile } from "./generated/prisma/client";
+import type { Prisma as Accounts } from "./generated/comptes/client";
+import { createAccount, readAccount, updateAccountAndRead } from "./accounts";
 import { claimOrRepair, ownerOf, release, type Contact } from "./directory";
 import type { Identifier } from "./otp";
 import { accountDb } from "./shards";
@@ -154,10 +156,11 @@ const releaseAll = async (env: Pick<Env, "DB">, userId: string, contacts: Contac
   for (const c of contacts) await release(env, userId, c);
 };
 
-export async function getById(db: Db, id: string) {
-  const user = await db.user.findUnique({ where: { id }, include: { profiles: true } });
+/** The whole account with its profiles, read in its own base. */
+export async function getById(env: Pick<Env, "DB">, id: string) {
+  const user = await readAccount(env, id);
   if (!user) fail(404, "Not Found");
-  return user;
+  return user as UserWithProfiles;
 }
 
 /**
@@ -168,25 +171,24 @@ export async function getById(db: Db, id: string) {
  * same moment), the rank stays unused: a gap, never a duplicate.
  */
 async function createRanked(
-  db: Db,
+  env: Pick<Env, "DB">,
   country: string,
-  data: Omit<Prisma.UserCreateInput, "country" | "priorityRank"> & { id: string },
+  data: Omit<Accounts.UserCreateInput, "country" | "priorityRank" | "profiles"> & { id: string },
+  role: ProfileType,
 ) {
+  const db = prismaFor(env as Env);
   await assertCountriesAllowed(db, country, SIGNUP_CLOSED);
+  // The counter is in the common base, the account in its own (src/accounts.ts).
   const counter = await db.countryCounter.upsert({
     where: { country },
     create: { country, lastRank: 1 },
     update: { lastRank: { increment: 1 } },
   });
-  return db.user.create({
-    data: { ...data, country, priorityRank: counter.lastRank },
-    include: { profiles: true },
-  });
+  return (await createAccount(env, { ...data, country, priorityRank: counter.lastRank }, { type: role })) as UserWithProfiles;
 }
 
 export async function register(
   env: Pick<Env, "DB">,
-  db: Db,
   input: {
     contact: { kind: "email" | "phone"; value: string };
     country: string;
@@ -208,7 +210,7 @@ export async function register(
   const keys = await claimAll(env, id, contacts);
   if (!keys) fail(409, ALREADY_REGISTERED);
   try {
-    return await createRanked(db, input.country, {
+    return await createRanked(env, input.country, {
       id,
       ...(input.contact.kind === "email"
         ? { email: input.contact.value, emailVerifiedAt: now }
@@ -216,8 +218,7 @@ export async function register(
       passwordHash: input.passwordHash,
       firstName: cleanFirstName(input.firstName),
       ...(input.termsFrom ? acceptedTerms(input.termsFrom, now) : {}),
-      profiles: { create: { type: input.role } },
-    });
+    }, input.role);
   } catch (e) {
     await releaseAll(env, id, keys);
     if (isUniqueViolation(e)) fail(409, ALREADY_REGISTERED);
@@ -225,7 +226,7 @@ export async function register(
   }
 }
 
-export async function findOrCreateByPhone(env: Pick<Env, "DB">, db: Db, phone: string, country: string) {
+export async function findOrCreateByPhone(env: Pick<Env, "DB">, phone: string, country: string) {
   const contact: Contact = { kind: "phone", value: phone };
   const existing = await findByContact(env, contact);
   if (existing) return { user: existing, isNew: false };
@@ -237,7 +238,7 @@ export async function findOrCreateByPhone(env: Pick<Env, "DB">, db: Db, phone: s
     fail(409, ALREADY_REGISTERED);
   }
   try {
-    const user = await createRanked(db, country, { id, phone, phoneVerifiedAt: new Date() });
+    const user = await createRanked(env, country, { id, phone, phoneVerifiedAt: new Date() }, "CREATOR");
     return { user, isNew: true };
   } catch (e) {
     await release(env, id, contact);
@@ -245,21 +246,18 @@ export async function findOrCreateByPhone(env: Pick<Env, "DB">, db: Db, phone: s
   }
 }
 
-export async function setContact(env: Pick<Env, "DB">, db: Db, userId: string, contact: Contact) {
+export async function setContact(env: Pick<Env, "DB">, userId: string, contact: Contact) {
   const now = new Date();
   if (contact.kind === "email") await releaseUnverifiedEmail(env, contact.value, userId);
-  const before = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, phone: true } });
+  const before = await accountDb(env, userId).user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, phone: true } });
   const old = contact.kind === "email" ? before.email : before.phone;
   if (!(await claim(env, userId, contact))) fail(409, CONTACT_TAKEN);
   try {
-    const user = await db.user.update({
-      where: { id: userId },
-      data:
-        contact.kind === "email"
-          ? { email: contact.value, emailVerifiedAt: now }
-          : { phone: contact.value, phoneVerifiedAt: now },
-      include: { profiles: true },
-    });
+    const user = (await updateAccountAndRead(
+      env,
+      userId,
+      contact.kind === "email" ? { email: contact.value, emailVerifiedAt: now } : { phone: contact.value, phoneVerifiedAt: now },
+    )) as UserWithProfiles;
     if (old && old !== contact.value) await release(env, userId, { kind: contact.kind, value: old });
     return user;
   } catch (e) {

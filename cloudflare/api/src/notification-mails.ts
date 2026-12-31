@@ -1,6 +1,6 @@
-import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { sendMail } from "./mail";
+import { accountDbOf, allAccountD1s, type AccountDb } from "./shards";
 
 // Notifications that also go out by e-mail. notify() only marks them, so an
 // action never waits for the mail provider; the Cron Trigger sends them here
@@ -26,14 +26,22 @@ export function notificationMail(webUrl: string, n: { title: string; body: strin
 }
 
 export async function sendNotificationMails(env: Env, now = new Date()) {
-  const db = prismaFor(env);
+  const webUrl = (env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();
+  let sent = 0;
+  // Messages are in the base of each account (src/shards.ts).
+  for (const d1 of allAccountD1s(env)) {
+    sent += await sendFrom(env, accountDbOf(d1), webUrl, now);
+  }
+  return sent;
+}
+
+async function sendFrom(env: Env, db: AccountDb, webUrl: string, now: Date) {
   const due = await db.notification.findMany({
     where: { emailDue: true },
     orderBy: { createdAt: "asc" },
     take: PER_RUN,
     include: { user: { select: { email: true, emailVerifiedAt: true, deletedAt: true } } },
   });
-  const webUrl = (env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();
   let sent = 0;
   let failed: unknown;
   for (const n of due) {

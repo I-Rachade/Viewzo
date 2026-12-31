@@ -24,6 +24,7 @@ import {
 import type { LiveRunner } from "./live-runner";
 import { assertSeller, catalog, checkProducts, liveBoard, markEnded, ownLive, SESSION_SELECT } from "./live-sales";
 import { imageIds, imageUrl } from "./market-rules";
+import { feedDb, type FeedDb } from "./shards";
 import { notify, notifyMany } from "./notifications";
 import { assertCountry, assertNotSelf, countryScope, type StaffActor } from "./staff";
 import { isUniqueViolation, jsonList } from "./users";
@@ -707,7 +708,7 @@ export async function creatorHome(env: Env, userId: string) {
     ratePer100: live.demo ? 0 : r.creatorPer100,
     // Most a creator can earn on this offer.
     maxEarning: live.demo ? 0 : Math.floor((slotCap(live.budget, live.slots) * r.creatorPer100) / r.advertiserPer100),
-    products: (await catalog(db, live.id)).map((p) => ({
+    products: (await catalog(db, feedDb(env), live.id)).map((p) => ({
       name: p.name,
       price: p.price,
       imageUrl: imageUrl(env, imageIds(p.images)[0]),
@@ -1197,8 +1198,8 @@ async function payCreator(
 // --- Lives booked by the hour: reading and pay ---------------------------------
 
 /** Last sign of a live on TikTok: viewers, connection or a comment. */
-async function lastSign(db: Db, sessionId: string, lastSeenAt: Date | null) {
-  const comment = await db.liveComment.findFirst({ where: { sessionId }, orderBy: { at: "desc" }, select: { at: true } });
+async function lastSign(feed: FeedDb, sessionId: string, lastSeenAt: Date | null) {
+  const comment = await feed.liveComment.findFirst({ where: { sessionId }, orderBy: { at: "desc" }, select: { at: true } });
   const times = [lastSeenAt, comment?.at]
     .filter((d): d is Date => Boolean(d))
     .map((d) => Math.min(d.getTime(), Date.now()));
@@ -1206,12 +1207,13 @@ async function lastSign(db: Db, sessionId: string, lastSeenAt: Date | null) {
 }
 
 /** Minutes of a booked live seen on TikTok, for the session as it is now. */
-export async function bookingReadMinutes(db: Db, sessionId: string) {
+export async function bookingReadMinutes(env: Env, sessionId: string) {
+  const db = prismaFor(env);
   const s = await db.liveSession.findUniqueOrThrow({
     where: { id: sessionId },
     select: { startedAt: true, endedAt: true, lastSeenAt: true },
   });
-  return readMinutes({ startedAt: s.startedAt, endedAt: s.endedAt, lastSeenAt: await lastSign(db, sessionId, s.lastSeenAt) });
+  return readMinutes({ startedAt: s.startedAt, endedAt: s.endedAt, lastSeenAt: await lastSign(feedDb(env), sessionId, s.lastSeenAt) });
 }
 
 /**
@@ -1224,8 +1226,8 @@ async function settleBooking(env: Env, sessionId: string) {
   const session = await db.liveSession.findUniqueOrThrow({ where: { id: sessionId }, include: { live: true } });
   const { live } = session;
   const creatorId = session.creatorId!;
-  const read = await bookingReadMinutes(db, sessionId);
-  const sign = await lastSign(db, sessionId, session.lastSeenAt);
+  const read = await bookingReadMinutes(env, sessionId);
+  const sign = await lastSign(feedDb(env), sessionId, session.lastSeenAt);
   if (read >= MIN_PAID_MINUTES) await clearStreak(db, creatorId);
   const flag = audienceFlag({ peakViewers: session.peakViewers, followers: session.followers, spike: Boolean(session.flag) });
   const unread = !sign && minutesOf(session) >= MIN_PAID_MINUTES;
@@ -1890,7 +1892,7 @@ export async function decidePayout(env: Env, actor: StaffActor, sessionId: strin
   const booking = session.live.mode === "BOOKING";
   let earned = 0;
   if (dto.decision === "PAY" && booking) {
-    ({ earned } = await payBooking(env, sessionId, dto.minutes ?? (await bookingReadMinutes(db, sessionId)), actor, reason));
+    ({ earned } = await payBooking(env, sessionId, dto.minutes ?? (await bookingReadMinutes(env, sessionId)), actor, reason));
   } else if (dto.decision === "PAY") {
     earned = await payCreator(env, sessionId, dto.peakViewers ?? session.peakViewers, actor, reason);
   } else {

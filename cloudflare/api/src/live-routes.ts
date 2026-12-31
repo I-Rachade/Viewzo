@@ -3,7 +3,8 @@ import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
-import type { LiveLeadStatus, LivePayoutStatus, LiveSaleStatus } from "./generated/prisma/client";
+import type { LiveLeadStatus } from "./generated/flux/client";
+import type { LivePayoutStatus, LiveSaleStatus } from "./generated/prisma/client";
 import { availability, setAvailability } from "./live-bookings";
 import {
   accept,
@@ -44,6 +45,7 @@ import {
   updateProduct,
 } from "./live-sales";
 import { requireModule } from "./modules";
+import { feedDb } from "./shards";
 import { MODERATION, requireStaff, type StaffVars } from "./staff";
 import {
   arrayMaxSize,
@@ -215,14 +217,14 @@ sellerLive.post("/sales/:id/leads", async (c) => {
       items: { optional: true, rules: [manualItems] },
     },
   );
-  return c.json(await addManualLead(prismaFor(c.env), c.var.userId, id, dto), 201);
+  return c.json(await addManualLead(prismaFor(c.env), feedDb(c.env), c.var.userId, id, dto), 201);
 });
 
 sellerLive.patch("/sales/:id/leads/:leadId", async (c) => {
   const id = uuidParam(c.req.param("id"));
   const leadId = uuidParam(c.req.param("leadId"));
   const dto = await body<{ status: LiveLeadStatus }>(c, { status: { rules: [isEnum(LEAD_STATUSES)] } });
-  return c.json(await setLeadStatus(prismaFor(c.env), c.var.userId, id, leadId, dto.status));
+  return c.json(await setLeadStatus(prismaFor(c.env), feedDb(c.env), c.var.userId, id, leadId, dto.status));
 });
 
 // --- Creator: /me/live-tasks -------------------------------------------------------

@@ -2,6 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
 import { isSupportedCountry } from "libphonenumber-js";
+import { updateAccount, updateAccountAndRead } from "./accounts";
 import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
@@ -35,6 +36,7 @@ import {
   toView,
   type UserWithProfiles,
 } from "./users";
+import { accountD1, accountDb } from "./shards";
 import { body, identifier, isBoolean, isString, length, matches, oneOf, password, sixDigits } from "./validate";
 
 // Same rules as backend/src/auth: 5 wrong passwords lock the account for
@@ -73,7 +75,7 @@ export const requireAuth: MiddlewareHandler<App> = async (c, next) => {
   }
   // Registration tickets are signed with the same key but are not sessions.
   if (payload.purpose || !payload.sub || !payload.sid) fail(401, "Unauthorized");
-  if (!(await isSessionActive(c.env.DB, payload.sid, payload.sub, payload.ver ?? 0))) {
+  if (!(await isSessionActive(accountD1(c.env, payload.sub), payload.sid, payload.sub, payload.ver ?? 0))) {
     fail(401, "Unauthorized");
   }
   c.set("userId", payload.sub);
@@ -85,7 +87,7 @@ export const PHONE_REQUIRED = { code: "PHONE_REQUIRED", message: "Ajoute ton num
 
 /** After requireAuth on creator actions: a verified phone number first. */
 export const requirePhone: MiddlewareHandler<App> = async (c, next) => {
-  const user = await prismaFor(c.env).user.findUnique({
+  const user = await accountDb(c.env, c.var.userId).user.findUnique({
     where: { id: c.var.userId },
     select: { phoneVerifiedAt: true, profiles: { select: { type: true } } },
   });
@@ -120,7 +122,7 @@ function refreshTokenFrom(c: Context, bodyToken?: string) {
 }
 
 async function session(c: Context<App>, user: UserWithProfiles) {
-  const issued = await issueSession(prismaFor(c.env), c.env, user, client(c));
+  const issued = await issueSession(c.env, user, client(c));
   return { ...issued, user: toView(c.env, user) };
 }
 
@@ -147,7 +149,7 @@ async function readTicket(env: Env, token: string): Promise<RegisterTicket> {
  * The account's password, at login and before a sensitive change: five wrong
  * ones lock the account for 15 minutes.
  */
-export async function assertPassword(db: Db, user: User, given: string, wrong = "Mot de passe incorrect", status: 401 | 403 = 403) {
+export async function assertPassword(env: Env, user: User, given: string, wrong = "Mot de passe incorrect", status: 401 | 403 = 403) {
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
     fail(429, `Trop de tentatives, réessaie dans ${minutes} min ou réinitialise ton mot de passe`);
@@ -157,38 +159,31 @@ export async function assertPassword(db: Db, user: User, given: string, wrong = 
   }
   if (!(await verifyPassword(given, user.passwordHash))) {
     // One UPDATE ... RETURNING: parallel attempts all count.
-    const { failedLogins } = await db.user.update({
+    const { failedLogins } = await accountDb(env, user.id).user.update({
       where: { id: user.id },
       data: { failedLogins: { increment: 1 } },
       select: { failedLogins: true },
     });
     if (failedLogins >= MAX_FAILED_LOGINS) {
-      await db.user.update({
-        where: { id: user.id },
-        data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MS) },
-      });
+      await updateAccount(env, user.id, { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MS) });
     }
     fail(status, wrong);
   }
   if (user.failedLogins > 0 || user.lockedUntil) {
-    await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
+    await updateAccount(env, user.id, { failedLogins: 0, lockedUntil: null });
   }
 }
 
 /** New password: every open session ends, the caller gets a fresh one. */
-async function setPassword(db: Db, userId: string, next: string) {
-  const updated = await db.user.update({
-    where: { id: userId },
-    data: {
-      passwordHash: await hashPassword(next),
-      // Logs out every other session.
-      tokenVersion: { increment: 1 },
-      failedLogins: 0,
-      lockedUntil: null,
-    },
-    include: { profiles: true },
-  });
-  await revokeAllSessions(db, userId);
+async function setPassword(env: Env, userId: string, next: string) {
+  const updated = (await updateAccountAndRead(env, userId, {
+    passwordHash: await hashPassword(next),
+    // Logs out every other session.
+    tokenVersion: { increment: 1 },
+    failedLogins: 0,
+    lockedUntil: null,
+  })) as UserWithProfiles;
+  await revokeAllSessions(env, userId);
   return updated;
 }
 
@@ -262,7 +257,6 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
   const ticket = await readTicket(c.env, dto.ticket);
   const country = ticket.kind === "phone" ? parsePhone(ticket.value, c.env.DEFAULT_REGION).country : dto.country;
   if (!country || !isSupportedCountry(country)) fail(400, "Choisis ton pays");
-  const db = prismaFor(c.env);
   let pendingEmail: string | undefined;
   if (ticket.kind === "phone" && dto.email) {
     const id = parseIdentifier(dto.email, c.env.DEFAULT_REGION);
@@ -270,7 +264,7 @@ auth.post("/register/complete", limit("CHECK_LIMIT"), async (c) => {
     if (await findByContact(c.env, id)) fail(409, EMAIL_TAKEN);
     pendingEmail = id.value;
   }
-  const user = await register(c.env, db, {
+  const user = await register(c.env, {
     contact: { kind: ticket.kind, value: ticket.value },
     country,
     passwordHash: await hashPassword(dto.password),
@@ -289,14 +283,13 @@ auth.post("/login", limit("CHECK_LIMIT"), async (c) => {
     identifier,
     password: { rules: [isString, length(1, 128)] },
   });
-  const db = prismaFor(c.env);
   const user = await findByContact(c.env, parseIdentifier(dto.identifier, c.env.DEFAULT_REGION));
   if (!user) {
     decoyHash ??= hashPassword("decoy-password-1");
     await verifyPassword(dto.password, await decoyHash);
     fail(401, WRONG_CREDENTIALS);
   }
-  await assertPassword(db, user, dto.password, WRONG_CREDENTIALS, 401);
+  await assertPassword(c.env, user, dto.password, WRONG_CREDENTIALS, 401);
   return sendSession(c, await session(c, user));
 });
 
@@ -338,10 +331,9 @@ auth.post("/refresh", limit("REFRESH_LIMIT"), async (c) => {
   const dto = await body<{ refreshToken?: string }>(c, refreshSpec);
   const token = refreshTokenFrom(c, dto.refreshToken);
   if (!token) fail(401, "Reconnecte-toi");
-  const db = prismaFor(c.env);
   try {
-    const { user, session: issued } = await refreshSession(db, c.env, token, client(c));
-    const full = await db.user.findUniqueOrThrow({ where: { id: user.id }, include: { profiles: true } });
+    const { user, session: issued } = await refreshSession(c.env, token, client(c));
+    const full = await getById(c.env, user.id);
     return sendSession(c, { ...issued, user: toView(c.env, full) });
   } catch (e) {
     clearSession(c);
@@ -353,7 +345,7 @@ auth.post("/refresh", limit("REFRESH_LIMIT"), async (c) => {
 auth.post("/logout", async (c) => {
   const dto = await body<{ refreshToken?: string }>(c, refreshSpec);
   const token = refreshTokenFrom(c, dto.refreshToken);
-  if (token) await revokeSession(prismaFor(c.env), token);
+  if (token) await revokeSession(c.env, token);
   clearSession(c);
   return c.body(null, 204);
 });
@@ -374,12 +366,11 @@ auth.post("/password/reset", limit("CHECK_LIMIT"), async (c) => {
     code: sixDigits("Le code contient 6 chiffres"),
     password: { rules: password },
   });
-  const db = prismaFor(c.env);
   const id = parseIdentifier(dto.identifier, c.env.DEFAULT_REGION);
   const user = await findByContact(c.env, id);
   if (!user) fail(401, "Code expiré, demande un nouveau code");
   await verifyCode(c.env, id, dto.code);
-  return sendSession(c, await session(c, await setPassword(db, user.id, dto.password)));
+  return sendSession(c, await session(c, await setPassword(c.env, user.id, dto.password)));
 });
 
 // From the profile: the current password, then a new session for this device.
@@ -388,10 +379,9 @@ auth.post("/password/change", limit("CHECK_LIMIT"), requireAuth, async (c) => {
     current: { rules: [isString, length(1, 128)] },
     password: { rules: password },
   });
-  const db = prismaFor(c.env);
-  const user = await getById(db, c.var.userId);
-  await assertPassword(db, user, dto.current);
-  const issued = await session(c, await setPassword(db, user.id, dto.password));
+  const user = await getById(c.env, c.var.userId);
+  await assertPassword(c.env, user, dto.current);
+  const issued = await session(c, await setPassword(c.env, user.id, dto.password));
   if (user.email && user.emailVerifiedAt) {
     c.executionCtx.waitUntil(tellOwner(c.env, user.email, "Ton mot de passe Viewzo a changé"));
   }
@@ -412,7 +402,7 @@ async function tellOwner(env: Env, to: string, subject: string) {
 // open. Checked before the SMS goes out.
 async function parseContact(c: Context<App>, raw: string) {
   const db = prismaFor(c.env);
-  const user = await getById(db, c.var.userId);
+  const user = await getById(c.env, c.var.userId);
   const id = parseIdentifier(raw, user.country);
   if (id.kind === "phone") {
     const { country } = parsePhone(id.value, user.country);
@@ -450,9 +440,8 @@ auth.post("/contact/verify", limit("CHECK_LIMIT"), requireAuth, async (c) => {
   });
   const id = await parseContact(c, dto.identifier);
   await verifyCode(c.env, id, dto.code);
-  const db = prismaFor(c.env);
-  const before = await getById(db, c.var.userId);
-  const updated = await setContact(c.env, db, c.var.userId, id);
+  const before = await getById(c.env, c.var.userId);
+  const updated = await setContact(c.env, c.var.userId, id);
   // To the address the account had until now: the new one could be a thief's.
   if (before.email && before.emailVerifiedAt) {
     c.executionCtx.waitUntil(
@@ -481,7 +470,7 @@ auth.post("/otp/verify", limit("CHECK_LIMIT"), async (c) => {
   const dto = await body<{ phone: string; code: string }>(c, { ...phoneSpec, code: sixDigits() });
   const { e164, country } = parsePhone(dto.phone, c.env.DEFAULT_REGION);
   await verifyPhoneCode(c.env, e164, dto.code);
-  const { user, isNew } = await findOrCreateByPhone(c.env, prismaFor(c.env), e164, country);
+  const { user, isNew } = await findOrCreateByPhone(c.env, e164, country);
   // An account with a password signs in with it: a code alone is not enough.
   if (user.passwordHash) fail(403, "Connecte-toi avec ton mot de passe", "PASSWORD_LOGIN_REQUIRED");
   return sendSession(c, { ...(await session(c, user)), isNew });

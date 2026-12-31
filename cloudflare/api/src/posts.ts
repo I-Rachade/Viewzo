@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
+import { fillContacts } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth, type AuthVars } from "./auth";
 import { onlineCheckDue } from "./captures";
@@ -10,6 +11,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { DisputeOutcome, DisputeStatus, PostReviewAction, PostReviewStatus, Prisma, SocialNetwork } from "./generated/prisma/client";
 import { parseHandle, profileUrl } from "./handle";
+import { accountDb } from "./shards";
 import { balance } from "./wallet";
 import { verifiedNames } from "./identity";
 import { peopleNames } from "./journal";
@@ -130,6 +132,7 @@ staffPosts.get("/posts", requireAuth, requireStaff(), async (c) => {
       _count: { select: { proofs: true } },
     },
   });
+  await fillContacts(c.env, rows.map((r) => r.creator));
   const [counts, onlineChecks] = await Promise.all([
     db.taskAssignment.groupBy({ by: ["reviewStatus"], where: { status: "SUBMITTED", ...inScope }, _count: true }),
     db.taskAssignment.count({ where: { AND: [inScope, onlineCheckDue()], status: "SUBMITTED" } }),
@@ -177,13 +180,14 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
   });
   if (!a) fail(404, "Not Found");
   assertCountry(actor, a.creator.country);
+  await fillContacts(env, [a.creator]);
   const { task, creator } = a;
   const campaign = task.campaign;
   const [risk, account, history, reviewers, due] = await Promise.all([
     refreshRisk(env, a.id),
     db.socialAccount.findUnique({ where: { userId_network: { userId: a.creatorId, network: task.network } } }),
     db.taskAssignment.groupBy({ by: ["reviewStatus"], where: { creatorId: a.creatorId, status: "SUBMITTED" }, _count: true }),
-    contacts(db, [
+    contacts(env, [
       ...a.reviews.map((r) => r.reviewerId),
       ...a.disputes.flatMap((d) => (d.decidedById ? [d.openedById, d.decidedById] : [d.openedById])),
       ...a.snapshots.map((s) => s.recordedById).filter((x): x is string => !!x),
@@ -193,6 +197,7 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
   const shared = risk.sharedCreatorIds.length
     ? await db.user.findMany({ where: { id: { in: risk.sharedCreatorIds } }, select: CONTACT })
     : [];
+  await fillContacts(env, shared);
   const latest = a.snapshots.at(-1)?.views ?? 0;
   const name = account ? parseHandle(task.network, account.handle)?.name : null;
   const count = (s: PostReviewStatus) => history.find((h) => h.reviewStatus === s)?._count ?? 0;
@@ -576,6 +581,7 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
   });
   if (!user || user.deletedAt) fail(404, "Not Found");
   assertCountry(c.var.staff, user.country);
+  await fillContacts(c.env, [user]);
   const [posts, accountReviews, earnings, payouts, identityChecks, disputes, campaigns, reviews, available, names, notes] =
     await Promise.all([
     db.taskAssignment.findMany({
@@ -595,7 +601,7 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
       take: 50,
       select: { id: true, amount: true, status: true, operator: true, phone: true, failureReason: true, createdAt: true },
     }),
-    db.identityCheck.findMany({
+    accountDb(c.env, userId).identityCheck.findMany({
       where: { userId, status: { not: "STARTED" } },
       orderBy: { createdAt: "desc" },
       take: 20,
@@ -629,8 +635,8 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
       select: { id: true, action: true, reason: true, reviewerId: true, assignmentId: true, createdAt: true },
     }),
     balance(db, userId),
-    verifiedNames(db, [userId]),
-    notesOf(db, userId),
+    verifiedNames(c.env, [userId]),
+    notesOf(c.env, userId),
   ]);
   const devices = await db.postProof.findMany({
     where: { assignment: { creatorId: userId }, deviceId: { not: null } },
@@ -645,8 +651,9 @@ staffPosts.get("/creators/:id", requireAuth, requireStaff(), async (c) => {
         take: 50,
       })
     : [];
+  await fillContacts(c.env, sharedWith.map((s) => s.assignment?.creator));
   const reviewers = await contacts(
-    db,
+    c.env,
     [...accountReviews, ...reviews].map((r) => r.reviewerId).filter((x): x is string => !!x),
   );
   const sharedById = new Map(sharedWith.flatMap((s) => (s.assignment ? [[s.assignment.creator.id, s.assignment.creator] as const] : [])));
@@ -797,6 +804,7 @@ staffDisputes.get("/", requireStaff(), async (c) => {
     db.dispute.count({ where: { ...inScope, status: "OPEN" } }),
     db.dispute.count({ where: { ...inScope, status: "OPEN", createdAt: { lte: overdueBefore } } }),
   ]);
+  await fillContacts(c.env, rows.map((r) => r.assignment.creator));
   return c.json({
     open,
     overdue,

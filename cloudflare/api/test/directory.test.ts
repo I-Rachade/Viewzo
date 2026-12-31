@@ -15,7 +15,7 @@ const email = () => ({ kind: "email" as const, value: `dir-${crypto.randomUUID()
 let n = 0;
 const phone = () => ({ kind: "phone" as const, value: `+22891${String(++n).padStart(6, "0")}` });
 const signUp = (contact: { kind: "email" | "phone"; value: string }, pendingEmail?: string) =>
-  register(env, db(), { contact, country: "TG", passwordHash: "x", role: "CREATOR", pendingEmail });
+  register(env, { contact, country: "TG", passwordHash: "x", role: "CREATOR", pendingEmail });
 const keys = async (userId: string) =>
   (await db().accountKey.findMany({ where: { userId }, orderBy: { key: "asc" } })).map((k) => k.key);
 
@@ -52,8 +52,8 @@ describe("directory of e-mails and phones", () => {
   it("creates one account for two simultaneous verifications of the same new phone", async () => {
     const tel = phone();
     const both = await Promise.all([
-      findOrCreateByPhone(env, db(), tel.value, "TG"),
-      findOrCreateByPhone(env, db(), tel.value, "TG"),
+      findOrCreateByPhone(env, tel.value, "TG"),
+      findOrCreateByPhone(env, tel.value, "TG"),
     ]);
     expect(both[0].user.id).toBe(both[1].user.id);
     expect(both.filter((r) => r.isNew)).toHaveLength(1);
@@ -65,10 +65,10 @@ describe("directory of e-mails and phones", () => {
     const b = await signUp(phone());
     const old = { kind: "phone" as const, value: a.phone! };
     const next = phone();
-    await setContact(env, db(), a.id, next);
+    await setContact(env, a.id, next);
     expect(await ownerOf(env, next)).toBe(a.id);
     expect(await ownerOf(env, old)).toBeNull();
-    await expect(setContact(env, db(), a.id, { kind: "phone", value: b.phone! })).rejects.toThrow();
+    await expect(setContact(env, a.id, { kind: "phone", value: b.phone! })).rejects.toThrow();
     expect(await ownerOf(env, { kind: "phone", value: b.phone! })).toBe(b.id);
     expect((await db().user.findUniqueOrThrow({ where: { id: a.id } })).phone).toBe(next.value);
   });

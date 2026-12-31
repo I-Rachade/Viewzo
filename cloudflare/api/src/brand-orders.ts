@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { randomUUID } from "node:crypto";
+import { fillContacts } from "./accounts";
 import { requireAuth, type AuthVars } from "./auth";
 import { brandVerificationCode, loginEmailFor, requireBrandPermission } from "./brand-accounts";
 import { BRAND_CONTRACT_TEXT, BRAND_CONTRACT_TITLE, BRAND_CONTRACT_VERSION } from "./brand-contract";
@@ -831,6 +832,7 @@ myBrandOrders.get("/invoices/:number", async (c) => {
     db.user.findUniqueOrThrow({ where: { id: invoice.advertiserId }, select: { firstName: true, email: true, phone: true, country: true } }),
     invoice.paymentId ? db.payment.findUnique({ where: { id: invoice.paymentId }, select: { reference: true } }) : null,
   ]);
+  await fillContacts(c.env, [buyer], () => invoice.advertiserId);
   let lines: { label: string; amount: number }[] = [];
   try {
     lines = JSON.parse(invoice.lines);
@@ -877,6 +879,7 @@ staffBrandOrders.get("/", requireBrandPermission("read"), requireModule("COMPTES
     orderBy: { fundedAt: "asc" },
     take: 100,
   });
+  await fillContacts(c.env, rows.map((o) => o.advertiser));
   return c.json(
     rows.map((o) => ({
       ...orderView(o),

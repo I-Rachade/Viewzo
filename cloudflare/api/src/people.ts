@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { accountThenCommon, fillContacts, searchAccounts } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
 import { accountReviewStatement } from "./creators";
@@ -7,9 +8,10 @@ import { dbDate, insertStatement, prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import type { IdentityCheckStatus, Prisma } from "./generated/prisma/client";
-import { verifiedNames } from "./identity";
+import { checkStatuses, verifiedNames } from "./identity";
 import { peopleNames } from "./journal";
 import { notify } from "./notifications";
+import { accountDb, shardsOn } from "./shards";
 import { assertCountry, assertNotSelf, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { body, check, isEnum, isString, length, matches, maxLength, uuidParam } from "./validate";
 
@@ -47,7 +49,7 @@ people.get("/", requireStaff(), async (c) => {
     deletedAt: null,
     ...(scope ? { country: { in: scope } } : {}),
     AND: [
-      q ? matching(q) : {},
+      q ? matching(q, shardsOn(c.env) ? await searchAccounts(c.env, q, q.replace(/\D/g, "").replace(/^00/, "")) : null) : {},
       kind === "SUSPENDED" ? suspended : kind === "ALL" ? {} : { profiles: { some: { type: kind } } },
     ],
   };
@@ -73,8 +75,9 @@ people.get("/", requireStaff(), async (c) => {
     }),
     page ? [] : byCode(db, q, scope),
   ]);
+  await fillContacts(c.env, rows);
   const ids = rows.map((r) => r.id);
-  const facts = await factsFor(db, ids);
+  const facts = await factsFor(c.env, ids);
   return c.json({
     total,
     more: total > (page + 1) * PAGE,
@@ -93,8 +96,21 @@ people.get("/", requireStaff(), async (c) => {
   });
 });
 
-function matching(q: string): Prisma.UserWhereInput {
+function matching(q: string, inAccounts: string[] | null): Prisma.UserWhereInput {
   const digits = q.replace(/\D/g, "").replace(/^00/, "");
+  // With SHARDS on, e-mail, phone and verified name are in the base of each
+  // account: searched there first (src/accounts.ts), found by id here.
+  if (inAccounts) {
+    return {
+      OR: [
+        { firstName: { contains: q } },
+        { id: { in: inAccounts } },
+        { shop: { name: { contains: q } } },
+        { accounts: { some: { OR: [{ handle: { contains: q } }, { verificationCode: q.toUpperCase() }] } } },
+        { campaigns: { some: { code: q.replace(/^#/, "").toUpperCase() } } },
+      ],
+    };
+  }
   return {
     OR: [
       { firstName: { contains: q } },
@@ -134,15 +150,13 @@ async function byCode(db: Db, q: string, scope: string[] | null) {
 }
 
 /** What the list says about each person, in one round of queries. */
-async function factsFor(db: Db, ids: string[]) {
+async function factsFor(env: Env, ids: string[]) {
+  const db = prismaFor(env);
   const mine = { userId: { in: ids } };
   const [names, checks, money, accounts, posts, withdrawals, campaigns, disputes] = await Promise.all([
-    verifiedNames(db, ids),
-    db.identityCheck.findMany({
-      where: { ...mine, status: { in: ["APPROVED", "IN_REVIEW", "DECLINED"] } },
-      orderBy: { createdAt: "asc" },
-      select: { userId: true, status: true },
-    }),
+    verifiedNames(env, ids),
+    // In the base of each account (src/shards.ts).
+    checkStatuses(env, ids, ["APPROVED", "IN_REVIEW", "DECLINED"]),
     db.transaction.groupBy({
       by: ["userId"],
       where: { ...mine, OR: [{ status: "COMPLETED" }, { status: "PENDING", amount: { lt: 0 } }] },
@@ -195,9 +209,9 @@ async function person(db: Db, actor: StaffActor, id: string) {
 }
 
 /** The notes of a file, newest first, with who wrote them. */
-export async function notesOf(db: Db, userId: string) {
-  const notes = await db.staffNote.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 50 });
-  const names = await peopleNames(db, notes.map((n) => n.authorId));
+export async function notesOf(env: Env, userId: string) {
+  const notes = await accountDb(env, userId).staffNote.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 50 });
+  const names = await peopleNames(env, notes.map((n) => n.authorId));
   return notes.map((n) => ({ id: n.id, body: n.body, at: n.createdAt, by: n.authorId ? (names.get(n.authorId) ?? null) : null }));
 }
 
@@ -210,18 +224,15 @@ people.post("/:id/notes", requireStaff(), async (c) => {
   const db = prismaFor(c.env);
   await person(db, c.var.staff, id);
   const now = new Date();
-  await c.env.DB.batch([
-    insertStatement(c.env, "StaffNote", {
-      id: randomUUID(),
-      userId: id,
-      authorId: c.var.staff.userId,
-      body: dto.text.trim(),
-      createdAt: now,
-    }),
+  // The note is in the base of the account, the journal row in the common one.
+  await accountThenCommon(
+    c.env,
+    id,
+    (d1) => [insertStatement(d1, "StaffNote", { id: randomUUID(), userId: id, authorId: c.var.staff.userId, body: dto.text.trim(), createdAt: now })],
     // The text stays in the note, which goes with the account.
-    auditStatement(c.env, { actor: c.var.staff, action: "user.note", entity: "User", entityId: id }, {}, now),
-  ]);
-  return c.json(await notesOf(db, id), 201);
+    [auditStatement(c.env, { actor: c.var.staff, action: "user.note", entity: "User", entityId: id }, {}, now)],
+  );
+  return c.json(await notesOf(c.env, id), 201);
 });
 
 /** A message in the person's notifications, signed by the team. */

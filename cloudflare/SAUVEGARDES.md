@@ -7,6 +7,7 @@ Chaque jour après 2 h UTC, l'API (`api/src/backup.ts`) écrit dans un second st
 | Quoi | Où | Gardé |
 | --- | --- | --- |
 | Toute la base, en un seul instant | `db/AAAA-MM-JJ.sql.gz`, avec le nombre de lignes par table dans `db/AAAA-MM-JJ.json` | 35 jours. Pendant 30 jours, personne ne peut l'effacer ni la modifier |
+| Avec plusieurs bases (`SHARDS=on`) : chaque base de comptes et la base du flux | `db/AAAA-MM-JJ.accounts-0.sql.gz` … `accounts-7`, `db/AAAA-MM-JJ.flux.sql.gz`, chacune avec son `.json` | comme la base commune |
 | Tous les fichiers (captures, vidéos de campagne, photos des boutiques) | `files/…` | tant que le fichier existe, puis 30 jours après sa suppression |
 
 Une copie manquée est refaite toute seule 10 minutes plus tard.

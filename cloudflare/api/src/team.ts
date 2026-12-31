@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cardToAccount, fillContacts } from "./accounts";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
 import { checkBooks, moneyHeld } from "./books";
@@ -7,8 +8,10 @@ import { ownerOf } from "./directory";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import type { Prisma, StaffRole } from "./generated/prisma/client";
+import { inReview } from "./identity";
 import { lastDecisions } from "./journal";
 import { isModuleEnabled } from "./modules";
+import { revokeAllSessions } from "./sessions";
 import { countryScope, FINANCE, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { assertCountriesAllowed, jsonList, parsePhone } from "./users";
 import { arrayMaxSize, body, each, isArray, isEnum, isString, length, maxLength, uuidParam } from "./validate";
@@ -63,7 +66,8 @@ team.get("/overview", requireAuth, requireStaff(), async (c) => {
     db.taskAssignment.count({ where: toReview }),
     // Posts to review that the fraud rules flag.
     db.taskAssignment.count({ where: { ...toReview, riskScore: { gte: ALERT_SCORE } } }),
-    db.identityCheck.count({ where: { status: "IN_REVIEW", user } }),
+    // In the base of each account (src/shards.ts).
+    inReview(c.env, user).then((r) => r.count),
     db.dispute.count({ where: { status: "OPEN", assignment: { creator: user } } }),
     // Open for more than 72 h: shown in red.
     db.dispute.count({ where: { status: "OPEN", createdAt: { lte: overdueBefore }, assignment: { creator: user } } }),
@@ -102,11 +106,7 @@ team.get("/home", requireAuth, requireStaff(), async (c) => {
       isModuleEnabled(db, "MARKETPLACE"),
       db.taskAssignment.findFirst({ where: toReview, orderBy: { submittedAt: "asc" }, select: { submittedAt: true } }),
       db.socialAccount.findFirst({ where: { status: "PENDING", user }, orderBy: { submittedAt: "asc" }, select: { submittedAt: true } }),
-      db.identityCheck.findFirst({
-        where: { status: "IN_REVIEW", user },
-        orderBy: { updatedAt: "asc" },
-        select: { updatedAt: true, livenessScore: true, faceMatchScore: true },
-      }),
+      inReview(env, user).then((r) => r.oldest),
       firstCampaign(env, scope),
       db.dispute.findFirst({ where: { status: "OPEN", assignment: { creator: user } }, ...oldest }),
       db.transaction.aggregate({ where: { frozen: true, status: "COMPLETED", type: "EARNING", user }, _sum: { amount: true } }),
@@ -120,7 +120,7 @@ team.get("/home", requireAuth, requireStaff(), async (c) => {
   const [money, checks, decisions] = await Promise.all([
     finance ? moneyHeld(env, actor) : null,
     finance ? checkBooks(env) : null,
-    lastDecisions(db, actor),
+    lastDecisions(c.env, actor),
   ]);
   return c.json({
     posts: { oldest: post?.submittedAt ?? null, views: declared },
@@ -182,10 +182,11 @@ team.get("/assignments", requireAuth, requireStaff(MODERATION), async (c) => {
     orderBy: { submittedAt: "asc" },
     take: 100,
     include: {
-      creator: { select: { phone: true, email: true, country: true } },
+      creator: { select: { id: true, phone: true, email: true, country: true } },
       task: { include: { campaign: { select: { id: true, code: true, title: true } } } },
     },
   });
+  await fillContacts(c.env, rows.map((a) => a.creator));
   return c.json(
     rows.map((a) => ({
       id: a.id,
@@ -209,6 +210,7 @@ team.get("/members", requireAuth, requireStaff(["SUPER_ADMIN"]), async (c) => {
     orderBy: { createdAt: "asc" },
     select: MEMBER_SELECT,
   });
+  await fillContacts(c.env, rows);
   return c.json(rows.map(memberView));
 });
 
@@ -256,8 +258,6 @@ team.delete("/members/:id", requireAuth, requireStaff(["SUPER_ADMIN"]), async (c
     c.env.DB.prepare(
       `UPDATE "User" SET "role" = 'USER', "staffRole" = NULL, "staffCountries" = '[]', "updatedAt" = ? WHERE "id" = ?`,
     ).bind(now, id),
-    // Their open back-office sessions end now, not when the token expires.
-    c.env.DB.prepare(`UPDATE "Session" SET "revokedAt" = ? WHERE "userId" = ? AND "revokedAt" IS NULL`).bind(now, id),
     auditStatement(c.env, {
       actor,
       action: "STAFF_REMOVE",
@@ -266,6 +266,10 @@ team.delete("/members/:id", requireAuth, requireStaff(["SUPER_ADMIN"]), async (c
       before: { staffRole: user.staffRole, countries: jsonList(user.staffCountries) },
     }),
   ]);
+  // The account in its base follows the card (src/accounts.ts), and its open
+  // back-office sessions end now, not when the token expires.
+  await cardToAccount(c.env, id);
+  await revokeAllSessions(c.env, id);
   return c.body(null, 204);
 });
 
@@ -291,6 +295,8 @@ async function setRights(env: Env, actor: StaffActor, id: string, action: string
       after: { staffRole: rights.staffRole, countries },
     }),
   ]);
+  await cardToAccount(env, id);
   const updated = await db.user.findUniqueOrThrow({ where: { id }, select: MEMBER_SELECT });
+  await fillContacts(env, [updated]);
   return memberView(updated);
 }

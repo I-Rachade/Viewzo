@@ -1,3 +1,4 @@
+import { fillContacts } from "./accounts";
 import { isModuleEnabled } from "./modules";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -19,7 +20,7 @@ import { notify } from "./notifications";
 import { paymentRouter } from "./payment-router";
 import { limit } from "./ratelimit";
 import { assertCountry, assertNotSelf, countryScope, FINANCE, requireStaff, type StaffActor, type StaffVars } from "./staff";
-import { parsePhone } from "./users";
+import { getById, parsePhone } from "./users";
 import {
   arrayMaxSize,
   body,
@@ -103,11 +104,8 @@ function toPaymentView(p: Payment) {
   };
 }
 
-async function loadUser(db: Db, userId: string) {
-  const user = await db.user.findUnique({ where: { id: userId }, include: { profiles: true } });
-  if (!user) fail(404, "Not Found");
-  return user;
-}
+// The whole account, phone included, from its own base (src/accounts.ts).
+const loadUser = (env: Env, userId: string) => getById(env, userId);
 
 function payPhone(user: { phone: string | null; country: string }, input?: string) {
   if (input) return parsePhone(input, user.country);
@@ -200,7 +198,7 @@ async function startPayin(
   brandOrder?: { id: string; code: string },
 ) {
   const db = prismaFor(env);
-  const user = await loadUser(db, userId);
+  const user = await loadUser(env, userId);
   const phone = payPhone(user, phoneInput);
   const router = paymentRouter(env);
   const provider = router.providerFor(phone.country);
@@ -547,7 +545,7 @@ async function walletSums(d1: D1Database, userId: string, now: Date) {
 wallet.get("/", async (c) => {
   const db = prismaFor(c.env);
   const userId = c.var.userId;
-  const user = await loadUser(db, userId);
+  const user = await loadUser(c.env, userId);
   const now = new Date();
   const [{ available, held, frozen, pendingWithdrawals }, campaigns, next, names] = await Promise.all([
     walletSums(c.env.DB, userId, now),
@@ -568,7 +566,7 @@ wallet.get("/", async (c) => {
       orderBy: { availableAt: "asc" },
       take: 1,
     }),
-    verifiedNames(db, [userId]),
+    verifiedNames(c.env, [userId]),
   ]);
   const brandOrders = await db.brandAccountOrder.findMany({
     where: { advertiserId: userId, fundedAt: { not: null }, status: { in: ["PENDING_REVIEW", "ACTIVE"] } },
@@ -680,7 +678,7 @@ wallet.post("/withdrawals", requirePhone, async (c) => {
   const env = c.env;
   const db = prismaFor(env);
   const userId = c.var.userId;
-  const user = await loadUser(db, userId);
+  const user = await loadUser(env, userId);
   if (maxLevel(user) < 2) fail(403, "Les retraits s’ouvrent au niveau 2, après vérification de ton identité");
   const minimum = await currentMinWithdrawal(env);
   if (dto.amount < minimum) fail(400, `Retrait minimum : ${minimum} FCFA`);
@@ -933,12 +931,13 @@ staffWallet.get("/withdrawals", requireAuth, requireStaff(FINANCE), async (c) =>
     // The queue starts with who has waited longest, the history with the last one.
     orderBy: status === "REQUESTED" && !raw?.match(/DONE|REFUSED/) ? { createdAt: "asc" } : { updatedAt: "desc" },
     take: from ? 1000 : 100,
-    include: { user: { select: { firstName: true, phone: true, country: true, profiles: { select: { type: true, level: true } } } } },
+    include: { user: { select: { id: true, firstName: true, phone: true, country: true, profiles: { select: { type: true, level: true } } } } },
   });
+  await fillContacts(env, rows.map((p) => p.user));
   const [verified, facts, approvers] = await Promise.all([
-    verifiedNames(db, [...new Set(rows.map((p) => p.userId))]),
+    verifiedNames(env, [...new Set(rows.map((p) => p.userId))]),
     withdrawalFacts(db, rows),
-    peopleNames(db, rows.flatMap((p) => [p.firstApprovedById, p.reviewedById])),
+    peopleNames(env, rows.flatMap((p) => [p.firstApprovedById, p.reviewedById])),
   ]);
   return c.json(
     rows.map((p) => ({
@@ -1002,7 +1001,7 @@ async function withdrawalFacts(db: Db, rows: Payment[]) {
 /** Any check that did not pass keeps a withdrawal out of a group. */
 async function hasAlert(env: Env, p: Payment) {
   const db = prismaFor(env);
-  const [names, facts] = await Promise.all([verifiedNames(db, [p.userId]), withdrawalFacts(db, [p])]);
+  const [names, facts] = await Promise.all([verifiedNames(env, [p.userId]), withdrawalFacts(db, [p])]);
   const name = names.get(p.userId);
   const f = facts(p);
   return !name || !p.beneficiaryName || !namesMatch(name, p.beneficiaryName) || f.usualAmount === false || !f.enoughBalance || f.openDisputes.length > 0;

@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { fillContacts } from "./accounts";
 import { prismaFor, type Db } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
-import type { LiveLeadStatus, LiveSaleStatus, Prisma } from "./generated/prisma/client";
+import type { LiveLeadStatus, Prisma as Flux } from "./generated/flux/client";
+import type { LiveSaleStatus } from "./generated/prisma/client";
+import { feedDb, type FeedDb } from "./shards";
 import { contactLine, whatsappLink } from "./live-billing";
 import { cartTotal, guessQuantity, matchProduct, newLeadCode, toItems, type CartItem } from "./live-cart";
 import {
@@ -203,6 +206,8 @@ export async function dashboard(env: Env, sellerId: string, id: string) {
  */
 export async function liveBoard(env: Env, liveId: string, whatsapp: string | null, sessionId?: string) {
   const db = prismaFor(env);
+  // Comments and buyers are in the feed base (src/shards.ts).
+  const feed = feedDb(env);
   const where = sessionId ? { sessionId } : { liveId };
   const [sessions, leads, comments, commentCount, products] = await Promise.all([
     db.liveSession.findMany({
@@ -210,20 +215,20 @@ export async function liveBoard(env: Env, liveId: string, whatsapp: string | nul
       select: SESSION_SELECT,
       orderBy: { createdAt: "asc" },
     }),
-    db.liveLead.findMany({
+    feed.liveLead.findMany({
       where,
       // Their last words, quoted beside the cart.
       select: { ...LEAD_SELECT, comments: { select: { text: true }, orderBy: { at: "desc" }, take: 1 } },
       orderBy: { lastAt: "desc" },
     }),
-    db.liveComment.findMany({
+    feed.liveComment.findMany({
       where,
       select: { id: true, sessionId: true, tiktokUser: true, nickname: true, text: true, intent: true, by: true, at: true },
       orderBy: { at: "desc" },
       take: 40,
     }),
-    db.liveComment.count({ where }),
-    catalog(db, liveId),
+    feed.liveComment.count({ where }),
+    catalog(db, feed, liveId),
   ]);
   const open = leads.filter((l) => l.status !== "CANCELLED");
   const buyers = open.filter((l) => asItems(l.items).length > 0);
@@ -259,7 +264,7 @@ export async function liveBoard(env: Env, liveId: string, whatsapp: string | nul
 }
 
 /** The products of a live, with what is left once the carts are counted. */
-export async function catalog(db: Db, liveId: string) {
+export async function catalog(db: Db, feed: FeedDb, liveId: string) {
   const live = await db.liveSale.findUniqueOrThrow({ where: { id: liveId }, select: { sellerId: true, productIds: true } });
   const productIds = jsonList(live.productIds);
   const [products, leads] = await Promise.all([
@@ -268,7 +273,7 @@ export async function catalog(db: Db, liveId: string) {
       select: { ...PRODUCT_SELECT, images: true },
       orderBy: { createdAt: "asc" },
     }),
-    db.liveLead.findMany({ where: { liveId, status: { not: "CANCELLED" } }, select: { items: true } }),
+    feed.liveLead.findMany({ where: { liveId, status: { not: "CANCELLED" } }, select: { items: true } }),
   ]);
   const reserved = new Map<string, number>();
   for (const l of leads) {
@@ -282,8 +287,8 @@ export async function catalog(db: Db, liveId: string) {
   }));
 }
 
-export async function catalogForAi(db: Db, liveId: string): Promise<CatalogEntry[]> {
-  return (await catalog(db, liveId)).map((p) => ({
+export async function catalogForAi(db: Db, feed: FeedDb, liveId: string): Promise<CatalogEntry[]> {
+  return (await catalog(db, feed, liveId)).map((p) => ({
     id: p.id,
     nom: p.name,
     prix: p.price,
@@ -291,8 +296,8 @@ export async function catalogForAi(db: Db, liveId: string): Promise<CatalogEntry
   }));
 }
 
-export async function customersForAi(db: Db, sessionId: string, users: string[]): Promise<CustomerContext[]> {
-  const leads = await db.liveLead.findMany({
+export async function customersForAi(feed: FeedDb, sessionId: string, users: string[]): Promise<CustomerContext[]> {
+  const leads = await feed.liveLead.findMany({
     where: { sessionId, tiktokUser: { in: users } },
     select: {
       tiktokUser: true,
@@ -319,9 +324,9 @@ export async function customersForAi(db: Db, sessionId: string, users: string[])
 
 /** Creates a lead with a fresh code, trying again on the rare collision. */
 export async function createLead(
-  db: Db,
+  db: FeedDb,
   session: SessionRef,
-  data: Omit<Prisma.LiveLeadUncheckedCreateInput, "liveId" | "sessionId" | "code">,
+  data: Omit<Flux.LiveLeadUncheckedCreateInput, "liveId" | "sessionId" | "code">,
 ) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -344,6 +349,7 @@ export async function createLead(
 /** Manual mode: the seller adds a customer the AI missed. */
 export async function addManualLead(
   db: Db,
+  feed: FeedDb,
   sellerId: string,
   liveId: string,
   dto: { sessionId?: string; tiktokUser: string; items?: { productId: string; quantity: number; variant?: string }[] },
@@ -357,12 +363,12 @@ export async function addManualLead(
   if (running.length > 1) fail(400, "Choisis le live du client");
   const session = running[0];
   const user = dto.tiktokUser.replace(/^@/, "").trim();
-  const exists = await db.liveLead.findUnique({
+  const exists = await feed.liveLead.findUnique({
     where: { sessionId_tiktokUser: { sessionId: session.id, tiktokUser: user } },
     select: { id: true },
   });
   if (exists) fail(409, "Ce client a déjà une carte");
-  const products = await catalog(db, liveId);
+  const products = await catalog(db, feed, liveId);
   const items: CartItem[] = [];
   for (const line of dto.items ?? []) {
     const p = products.find((x) => x.id === line.productId);
@@ -375,22 +381,29 @@ export async function addManualLead(
       unitPrice: p.price,
     });
   }
-  const id = await createLead(db, session, {
+  const id = await createLead(feed, session, {
     tiktokUser: user,
     nickname: user,
     intent: "achat",
-    items: items as unknown as Prisma.InputJsonValue,
+    items: items as unknown as Flux.InputJsonValue,
     total: cartTotal(items),
   });
-  return db.liveLead.findUniqueOrThrow({ where: { id }, select: LEAD_SELECT });
+  return feed.liveLead.findUniqueOrThrow({ where: { id }, select: LEAD_SELECT });
 }
 
-export async function setLeadStatus(db: Db, sellerId: string, liveId: string, leadId: string, status: LiveLeadStatus) {
+export async function setLeadStatus(
+  db: Db,
+  feed: FeedDb,
+  sellerId: string,
+  liveId: string,
+  leadId: string,
+  status: LiveLeadStatus,
+) {
   await ownLive(db, sellerId, liveId);
   if (!SELLER_LEAD_STATUSES.includes(status)) fail(400, "Statut inconnu");
-  const lead = await db.liveLead.findFirst({ where: { id: leadId, liveId }, select: { id: true } });
+  const lead = await feed.liveLead.findFirst({ where: { id: leadId, liveId }, select: { id: true } });
   if (!lead) fail(404, "Client introuvable");
-  return db.liveLead.update({ where: { id: leadId }, data: { status }, select: LEAD_SELECT });
+  return feed.liveLead.update({ where: { id: leadId }, data: { status }, select: LEAD_SELECT });
 }
 
 // --- While a session runs (the live reader, src/live.ts) ----------------------
@@ -401,7 +414,7 @@ const isUnique = (e: unknown) => isUniqueViolation(e) || /UNIQUE constraint fail
  * Saves a comment with its phone numbers masked. Returns the masked comment,
  * or null when TikTok sent the same message twice.
  */
-export async function recordComment(db: Db, session: SessionRef, c: LiveCommentIn) {
+export async function recordComment(db: FeedDb, session: SessionRef, c: LiveCommentIn) {
   const { text, found } = maskPhones(c.text.slice(0, 500));
   try {
     await db.liveComment.create({
@@ -430,6 +443,7 @@ export async function recordComment(db: Db, session: SessionRef, c: LiveCommentI
  */
 export async function recordIntent(
   db: Db,
+  feed: FeedDb,
   session: SessionRef,
   c: LiveCommentIn,
   result: IntentResult,
@@ -437,18 +451,18 @@ export async function recordIntent(
 ) {
   const sessionId = session.id;
   const externalId = c.id.slice(0, 100);
-  const comment = await db.liveComment.update({
+  const comment = await feed.liveComment.update({
     where: { sessionId_externalId: { sessionId, externalId } },
     data: { intent: result.intent, by: result.by },
     select: { id: true },
   });
-  const existing = await db.liveLead.findUnique({
+  const existing = await feed.liveLead.findUnique({
     where: { sessionId_tiktokUser: { sessionId, tiktokUser: c.user.slice(0, 100) } },
     select: { id: true, intent: true, items: true, status: true },
   });
   if (!existing && !isInterested(result.intent)) return null;
 
-  const products = (await catalog(db, session.liveId)).filter((p) => p.left == null || p.left > 0);
+  const products = (await catalog(db, feed, session.liveId)).filter((p) => p.left == null || p.left > 0);
   let items = asItems(existing?.items ?? []);
   if (result.cart) {
     items = toItems(result.cart, products);
@@ -478,7 +492,7 @@ export async function recordIntent(
   else if (result.intent === "achat" && status === "CANCELLED") status = "NEW";
   const data = {
     intent,
-    items: items as unknown as Prisma.InputJsonValue,
+    items: items as unknown as Flux.InputJsonValue,
     total: cartTotal(items),
     reply: result.reply?.trim().slice(0, 300) || null,
     status,
@@ -489,16 +503,16 @@ export async function recordIntent(
   let leadId: string;
   if (existing) {
     leadId = existing.id;
-    await db.liveLead.update({ where: { id: leadId }, data });
+    await feed.liveLead.update({ where: { id: leadId }, data });
   } else {
-    leadId = await createLead(db, session, {
+    leadId = await createLead(feed, session, {
       ...data,
       tiktokUser: c.user.slice(0, 100),
       nickname: c.nickname.slice(0, 100),
       firstAt: new Date(c.at),
     });
   }
-  await db.liveComment.update({ where: { id: comment.id }, data: { leadId } });
+  await feed.liveComment.update({ where: { id: comment.id }, data: { leadId } });
   return leadId;
 }
 
@@ -551,5 +565,6 @@ export async function staffList(env: Env, actor: StaffActor, status?: LiveSaleSt
     orderBy: { startsAt: "desc" },
     take: 200,
   });
+  await fillContacts(env, lives.map((l) => l.seller));
   return lives.map(liveView);
 }

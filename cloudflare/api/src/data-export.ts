@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { readSettings } from "./notification-settings";
 import { proofView } from "./proof-views";
 import { deviceOf } from "./devices";
+import { accountDb } from "./shards";
 import { getById, jsonList, toView } from "./users";
 
 /**
@@ -14,16 +15,18 @@ import { getById, jsonList, toView } from "./users";
  */
 export async function exportData(env: Env, userId: string, now = new Date()) {
   const db = prismaFor(env);
+  // What is about the person alone is in the base of the account (src/shards.ts).
+  const own = accountDb(env, userId);
   const mine = { where: { userId }, orderBy: { createdAt: "asc" } } as const;
   // A few at a time: a Worker opens at most six connections at once anyway.
   const [user, terms, sessions, identity, accounts, skills, connections] = await Promise.all([
-    getById(db, userId),
-    db.termsAcceptance.findMany({ where: { userId }, orderBy: { acceptedAt: "asc" } }),
-    db.session.findMany(mine),
-    db.identityCheck.findMany(mine),
+    getById(env, userId),
+    own.termsAcceptance.findMany({ where: { userId }, orderBy: { acceptedAt: "asc" } }),
+    own.session.findMany(mine),
+    own.identityCheck.findMany(mine),
     db.socialAccount.findMany(mine),
     db.creatorSkills.findUnique({ where: { userId } }),
-    db.socialConnection.findMany(mine),
+    own.socialConnection.findMany(mine),
   ]);
   const [campaigns, files, assignments, disputes, transactions, payments, notifications, notes] = await Promise.all([
     db.campaign.findMany({ where: { advertiserId: userId }, orderBy: { createdAt: "asc" }, include: { tasks: true } }),
@@ -40,8 +43,8 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     db.dispute.findMany({ where: { openedById: userId }, orderBy: { createdAt: "asc" } }),
     db.transaction.findMany(mine),
     db.payment.findMany(mine),
-    db.notification.findMany(mine),
-    db.staffNote.findMany(mine),
+    own.notification.findMany(mine),
+    own.staffNote.findMany(mine),
   ]);
   const [brandOrders, invoices] = await Promise.all([
     db.brandAccountOrder.findMany({
@@ -58,7 +61,7 @@ export async function exportData(env: Env, userId: string, now = new Date()) {
     db.liveSession.findMany({ where: { creatorId: userId }, orderBy: { createdAt: "asc" } }),
     db.marketInquiry.findMany({ where: { buyerId: userId }, orderBy: { createdAt: "asc" } }),
     db.liveAvailability.findUnique({ where: { userId } }),
-    db.liveReminder.findMany(mine),
+    own.liveReminder.findMany(mine),
   ]);
 
   return {

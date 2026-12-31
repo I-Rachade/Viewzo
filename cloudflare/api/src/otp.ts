@@ -1,8 +1,8 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
-import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sendMail } from "./mail";
+import { accountDb } from "./shards";
 
 // Same rules as backend/src/auth/otp-store.ts.
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -18,7 +18,8 @@ export function codeHash(env: Pick<Env, "OTP_SECRET">, target: string, code: str
 
 /** Codes generated and checked here, for a phone number or an email. */
 export async function issueCode(env: Env, target: string) {
-  const db = prismaFor(env);
+  // Codes are in an account base chosen by the e-mail or phone (src/shards.ts).
+  const db = accountDb(env, target);
   const last = await db.otpChallenge.findFirst({ where: { target }, orderBy: { createdAt: "desc" } });
   if (last && Date.now() - last.createdAt.getTime() < RESEND_COOLDOWN_MS) {
     fail(429, "Patiente une minute avant de redemander un code");
@@ -31,7 +32,7 @@ export async function issueCode(env: Env, target: string) {
 }
 
 export async function checkCode(env: Env, target: string, code: string) {
-  const db = prismaFor(env);
+  const db = accountDb(env, target);
   // Wrong codes over all recent challenges: new codes don't give new guesses.
   const recent = await db.otpChallenge.aggregate({
     where: { target, createdAt: { gt: new Date(Date.now() - FAILURE_WINDOW_MS) } },

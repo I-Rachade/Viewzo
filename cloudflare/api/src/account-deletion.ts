@@ -4,6 +4,7 @@ import { releaseAllStatement } from "./directory";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sendMail } from "./mail";
+import { accountD1, accountDb, feedD1, shardsOn } from "./shards";
 import { balance, currentMinWithdrawal } from "./wallet";
 import { fcfa } from "./french";
 
@@ -129,7 +130,7 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
   const db = prismaFor(env);
   const { blockers, forfeited } = await deletionState(env, db, userId, now);
   if (blockers.length) fail(409, blockers[0].message, { code: "DELETION_BLOCKED", blockers });
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await accountDb(env, userId).user.findUniqueOrThrow({ where: { id: userId } });
   const at = dbDate(now);
 
   // Somebody the team shut out must not come back with a new account: the
@@ -195,8 +196,14 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
 
     // As a seller. A shop with Zedeka deliveries keeps its orders' money
     // (cash Zedeka owes Viewzo), under no name.
-    run(`DELETE FROM "LiveComment" WHERE "liveId" IN (${myLives})`, userId),
-    run(`DELETE FROM "LiveLead" WHERE "liveId" IN (${myLives})`, userId),
+    // The comments and buyers of their lives: in the feed base when there are
+    // several (below), here otherwise.
+    ...(shardsOn(env)
+      ? []
+      : [
+          run(`DELETE FROM "LiveComment" WHERE "liveId" IN (${myLives})`, userId),
+          run(`DELETE FROM "LiveLead" WHERE "liveId" IN (${myLives})`, userId),
+        ]),
     run(`DELETE FROM "LiveSale" WHERE "sellerId" = ? AND "fundedAt" IS NULL AND "serviceFee" IS NULL`, userId),
     run(`UPDATE "LiveSale" SET "whatsapp" = NULL, "public" = 0, "updatedAt" = ? WHERE "sellerId" = ?`, at, userId),
     run(`DELETE FROM "MarketInquiry" WHERE "shopId" IN (${myShop}) AND "id" NOT IN (${delivered})`, userId),
@@ -219,46 +226,85 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
     ),
     run(`UPDATE "MarketReport" SET "reporterId" = NULL WHERE "reporterId" = ?`, userId),
 
-    // The person.
-    excluded
-      ? run(
-          `UPDATE "IdentityCheck" SET "fullName" = NULL, "dateOfBirth" = NULL, "documentType" = NULL, "documentNumberLast4" = NULL,
-             "sessionId" = NULL, "url" = NULL, "reason" = NULL, "updatedAt" = ? WHERE "userId" = ?`,
-          at,
-          userId,
-        )
-      : run(`DELETE FROM "IdentityCheck" WHERE "userId" = ?`, userId),
     run(`DELETE FROM "SocialAccount" WHERE "userId" = ? AND "status" <> 'SUSPENDED'`, userId),
-    ...["SocialConnection", "CreatorSkills", "Notification", "StaffNote", "LiveReminder", "LiveAvailability", "Session", "UserProfile"].map(
-      (t) => run(`DELETE FROM "${t}" WHERE "userId" = ?`, userId),
-    ),
+    ...["CreatorSkills", "LiveAvailability"].map((t) => run(`DELETE FROM "${t}" WHERE "userId" = ?`, userId)),
     run(`DELETE FROM "LiveCreatorStanding" WHERE "userId" = ? AND "bannedAt" IS NULL`, userId),
-    run(`UPDATE "TermsAcceptance" SET "ip" = NULL, "userAgent" = NULL WHERE "userId" = ?`, userId),
-    run(`DELETE FROM "OtpChallenge" WHERE "target" IN (?, ?)`, user.phone ?? "", user.email ?? ""),
     // Its e-mail and phone become free for a new account (src/directory.ts).
     releaseAllStatement(env, userId),
-    run(
-      `UPDATE "User" SET "firstName" = NULL, "phone" = NULL, "email" = NULL, "phoneVerifiedAt" = NULL, "emailVerifiedAt" = NULL,
-         "passwordHash" = NULL, "tokenVersion" = "tokenVersion" + 1, "failedLogins" = 0, "lockedUntil" = NULL,
-         "notificationSettings" = NULL, "deletedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "deletedAt" IS NULL`,
-      at,
-      at,
-      userId,
-    ),
-    auditStatement(
-      env,
-      {
-        actor: { userId },
-        action: "ACCOUNT_DELETE",
-        entity: "User",
-        entityId: userId,
-        after: { forfeited },
-      },
-      { onlyIfChanged: true },
-      now,
-    ),
   ];
-  await env.DB.batch(statements);
+
+  // The person, in the base of the account (src/shards.ts).
+  const inAccount = (d1: D1Database) => {
+    const own = (sql: string, ...params: unknown[]) => d1.prepare(sql).bind(...params);
+    return [
+      excluded
+        ? own(
+            `UPDATE "IdentityCheck" SET "fullName" = NULL, "dateOfBirth" = NULL, "documentType" = NULL, "documentNumberLast4" = NULL,
+               "sessionId" = NULL, "url" = NULL, "reason" = NULL, "updatedAt" = ? WHERE "userId" = ?`,
+            at,
+            userId,
+          )
+        : own(`DELETE FROM "IdentityCheck" WHERE "userId" = ?`, userId),
+      ...["SocialConnection", "Notification", "StaffNote", "LiveReminder", "Session", "UserProfile"].map((t) =>
+        own(`DELETE FROM "${t}" WHERE "userId" = ?`, userId),
+      ),
+      own(`UPDATE "TermsAcceptance" SET "ip" = NULL, "userAgent" = NULL WHERE "userId" = ?`, userId),
+      own(
+        `UPDATE "User" SET "firstName" = NULL, "phone" = NULL, "email" = NULL, "phoneVerifiedAt" = NULL, "emailVerifiedAt" = NULL,
+           "passwordHash" = NULL, "tokenVersion" = "tokenVersion" + 1, "failedLogins" = 0, "lockedUntil" = NULL,
+           "notificationSettings" = NULL, "deletedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "deletedAt" IS NULL`,
+        at,
+        at,
+        userId,
+      ),
+    ];
+  };
+  // Codes are in a base chosen by the phone or e-mail (src/otp.ts).
+  const codes = [user.phone, user.email].filter((t): t is string => !!t);
+  const audit = auditStatement(
+    env,
+    { actor: { userId }, action: "ACCOUNT_DELETE", entity: "User", entityId: userId, after: { forfeited } },
+    { onlyIfChanged: true },
+    now,
+  );
+
+  if (!shardsOn(env)) {
+    // One base: one batch, all or nothing, the journal row right after the account.
+    await env.DB.batch([
+      ...statements,
+      run(`DELETE FROM "OtpChallenge" WHERE "target" IN (?, ?)`, user.phone ?? "", user.email ?? ""),
+      ...inAccount(env.DB),
+      audit,
+    ]);
+  } else {
+    // The feed base before the common one, while the lives are still listed there.
+    const lives = (await env.DB.prepare(myLives).bind(userId).all<{ id: string }>()).results.map((l) => l.id);
+    const feed = feedD1(env);
+    for (let i = 0; i < lives.length; i += 90) {
+      const ids = lives.slice(i, i + 90);
+      const list = ids.map(() => "?").join(",");
+      await feed.batch([
+        feed.prepare(`DELETE FROM "LiveComment" WHERE "liveId" IN (${list})`).bind(...ids),
+        feed.prepare(`DELETE FROM "LiveLead" WHERE "liveId" IN (${list})`).bind(...ids),
+      ]);
+    }
+    // The common base first, with the card and the journal row: if the base of
+    // the account then fails, asking again finishes it (every statement can run twice).
+    await env.DB.batch([
+      ...statements,
+      run(`DELETE FROM "UserProfile" WHERE "userId" = ?`, userId),
+      run(
+        `UPDATE "User" SET "firstName" = NULL, "lockedUntil" = NULL, "deletedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "deletedAt" IS NULL`,
+        at,
+        at,
+        userId,
+      ),
+      audit,
+    ]);
+    const d1 = accountD1(env, userId);
+    await d1.batch(inAccount(d1));
+    for (const t of codes) await accountD1(env, t).prepare(`DELETE FROM "OtpChallenge" WHERE "target" = ?`).bind(t).run();
+  }
   return { email: user.emailVerifiedAt ? user.email : null };
 }
 

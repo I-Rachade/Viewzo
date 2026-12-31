@@ -3,15 +3,16 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
-import { dbDate, prismaFor, type Db } from "./db";
+import { dbDate } from "./db";
 import { DiditIdentityProvider } from "./didit-identity.provider";
 import type { Env } from "./env";
 import { fail } from "./errors";
 import { sniffFile } from "./file-types";
-import type { IdentityCheck, IdentityCheckStatus, ProfileType } from "./generated/prisma/client";
+import type { IdentityCheck, IdentityCheckStatus, Prisma, ProfileType } from "./generated/comptes/client";
 import type { IdentityDecision, IdentityImage, IdentityImages, IdentityProvider } from "./identity-provider";
 import { ConfigService } from "./nest-shim";
 import { notify } from "./notifications";
+import { accountD1, accountDb, accountDbOf, allAccountD1s, byAccountBase, shardsOn, type AccountDb } from "./shards";
 import { assertCountry, assertNotSelf, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { cleanFirstName } from "./users";
 import { body, isEnum, isString, maxLength, uuidParam } from "./validate";
@@ -76,10 +77,10 @@ const toView = (c: IdentityCheck) => ({
   reviewedAt: c.reviewedAt,
 });
 
-const latest = (db: Db, userId: string) =>
+const latest = (db: AccountDb, userId: string) =>
   db.identityCheck.findFirst({ where: { userId }, orderBy: { createdAt: "desc" } });
 
-async function retryAfter(db: Db, userId: string) {
+async function retryAfter(db: AccountDb, userId: string) {
   const declined = await db.identityCheck.findMany({
     where: { userId, status: "DECLINED", updatedAt: { gte: new Date(Date.now() - DECLINED_WINDOW_MS) } },
     orderBy: { updatedAt: "asc" },
@@ -131,9 +132,66 @@ export function isMinor(dateOfBirth: string | null, now = new Date()) {
   return `${year + ADULT_AGE}${rest}` > now.toISOString().slice(0, 10);
 }
 
+/**
+ * Records a decision on a check: the claim (first of `forAccount`, a
+ * compare-and-set) and what follows it in the base of the account, the
+ * journal row in the common base. While SHARDS is off it is one batch, the
+ * journal row right after the claim, as before. With SHARDS on, the journal
+ * row and `mirror` (the same changes on the card and the profiles kept in the
+ * common base, src/accounts.ts) are written only if the claim went through.
+ */
+async function decide(
+  env: Env,
+  userId: string,
+  forAccount: (d1: D1Database) => D1PreparedStatement[],
+  audit: (onlyIfChanged: boolean) => D1PreparedStatement,
+  mirror: D1PreparedStatement[],
+) {
+  if (!shardsOn(env)) {
+    const [claim, ...rest] = forAccount(env.DB);
+    const [claimed] = await env.DB.batch([claim, audit(true), ...rest]);
+    return claimed.meta.changes === 1;
+  }
+  const d1 = accountD1(env, userId);
+  const [claimed] = await d1.batch(forAccount(d1));
+  if (claimed.meta.changes !== 1) return false;
+  await env.DB.batch([audit(false), ...mirror]);
+  return true;
+}
+
+/** The same level and first name, on the profiles and the card of the common base. */
+function approvedMirror(env: Env, userId: string, firstName: string | null, now: string) {
+  return [
+    env.DB.prepare(
+      `UPDATE "UserProfile" SET "level" = 2 WHERE "userId" = ? AND "type" IN (${IDENTITY_PROFILES_SQL}) AND "level" < 2`,
+    ).bind(userId),
+    ...(firstName
+      ? [
+          env.DB.prepare(`UPDATE "User" SET "firstName" = ?, "updatedAt" = ? WHERE "id" = ? AND "firstName" IS NULL`).bind(
+            firstName,
+            now,
+            userId,
+          ),
+        ]
+      : []),
+  ];
+}
+
+/** Checks with this document number held by other accounts, in every base. */
+async function sameDocumentElsewhere(env: Env, hash: string, userId: string) {
+  for (const d1 of allAccountD1s(env)) {
+    const found = await accountDbOf(d1).identityCheck.findFirst({
+      where: { documentNumberHash: hash, userId: { not: userId }, status: { in: ["APPROVED", "IN_REVIEW"] } },
+      select: { id: true },
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
 /** Applies the provider's answer to a check just sent. */
 async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision): Promise<IdentityCheck> {
-  const db = prismaFor(env);
+  const db = accountDb(env, check.userId);
   const data = facts(env, decision);
   let status: IdentityCheckStatus;
   let reason: string | null;
@@ -147,16 +205,7 @@ async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision)
       reason = decision.warnings.join(" · ") || null;
       break;
     case "APPROVED": {
-      const duplicate =
-        data.documentNumberHash &&
-        (await db.identityCheck.findFirst({
-          where: {
-            documentNumberHash: data.documentNumberHash,
-            userId: { not: check.userId },
-            status: { in: ["APPROVED", "IN_REVIEW"] },
-          },
-          select: { id: true },
-        }));
+      const duplicate = data.documentNumberHash && (await sameDocumentElsewhere(env, data.documentNumberHash, check.userId));
       if (duplicate) {
         status = "IN_REVIEW";
         reason = DUPLICATE_DOCUMENT;
@@ -176,8 +225,9 @@ async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision)
     reason = MINOR;
   }
   const now = dbDate(new Date());
-  const statements = [
-    env.DB.prepare(
+  const firstName = status === "APPROVED" ? cleanFirstName(decision.firstName) : null;
+  const forAccount = (d1: D1Database) => [
+    d1.prepare(
       `UPDATE "IdentityCheck" SET "providerStatus" = ?, "fullName" = ?, "dateOfBirth" = ?, "documentType" = ?,
          "documentCountry" = ?, "documentNumberLast4" = ?, "documentNumberHash" = ?, "livenessScore" = ?,
          "faceMatchScore" = ?, "status" = ?, "reason" = ?, "checkedAt" = ?, "updatedAt" = ?
@@ -199,6 +249,27 @@ async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision)
       now,
       check.id,
     ),
+    // Both run only if the claim went through.
+    ...(status === "APPROVED"
+      ? [
+          d1.prepare(
+            `UPDATE "UserProfile" SET "level" = 2
+             WHERE "userId" = ? AND "type" IN (${IDENTITY_PROFILES_SQL}) AND "level" < 2
+               AND EXISTS (SELECT 1 FROM "IdentityCheck" WHERE "id" = ? AND "status" = 'APPROVED' AND "checkedAt" = ?)`,
+          ).bind(check.userId, check.id, now),
+        ]
+      : []),
+    // Greets the person by the first name on the ID, unless they gave one.
+    ...(firstName
+      ? [
+          d1.prepare(
+            `UPDATE "User" SET "firstName" = ?, "updatedAt" = ? WHERE "id" = ? AND "firstName" IS NULL
+               AND EXISTS (SELECT 1 FROM "IdentityCheck" WHERE "id" = ? AND "status" = 'APPROVED' AND "checkedAt" = ?)`,
+          ).bind(firstName, now, check.userId, check.id, now),
+        ]
+      : []),
+  ];
+  const audit = (onlyIfChanged: boolean) =>
     auditStatement(
       env,
       {
@@ -210,32 +281,12 @@ async function apply(env: Env, check: IdentityCheck, decision: IdentityDecision)
         after: { status, providerStatus: decision.providerStatus },
         reason,
       },
-      { onlyIfChanged: true },
-    ),
-  ];
-  if (status === "APPROVED") {
-    // Both run only if the claim and its journal row went through.
-    statements.push(
-      env.DB.prepare(
-        `UPDATE "UserProfile" SET "level" = 2
-         WHERE "userId" = ? AND "type" IN (${IDENTITY_PROFILES_SQL}) AND "level" < 2
-           AND EXISTS (SELECT 1 FROM "IdentityCheck" WHERE "id" = ? AND "status" = 'APPROVED' AND "checkedAt" = ?)`,
-      ).bind(check.userId, check.id, now),
+      { onlyIfChanged },
     );
-    // Greets the person by the first name on the ID, unless they gave one.
-    const firstName = cleanFirstName(decision.firstName);
-    if (firstName) {
-      statements.push(
-        env.DB.prepare(
-          `UPDATE "User" SET "firstName" = ?, "updatedAt" = ? WHERE "id" = ? AND "firstName" IS NULL
-             AND EXISTS (SELECT 1 FROM "IdentityCheck" WHERE "id" = ? AND "status" = 'APPROVED' AND "checkedAt" = ?)`,
-        ).bind(firstName, now, check.userId, check.id, now),
-      );
-    }
-  }
-  const [claimed] = await env.DB.batch(statements);
+  const mirror = status === "APPROVED" ? approvedMirror(env, check.userId, firstName, now) : [];
+  const claimed = await decide(env, check.userId, forAccount, audit, mirror);
   const updated = await db.identityCheck.findUniqueOrThrow({ where: { id: check.id } });
-  if (claimed.meta.changes === 1 && updated.status !== check.status) await notifyDecision(env, updated);
+  if (claimed && updated.status !== check.status) await notifyDecision(env, updated);
   return updated;
 }
 
@@ -256,8 +307,8 @@ identity.use("*", requireAuth);
 
 /** What the identity screen shows. */
 identity.get("/", async (c) => {
-  const db = prismaFor(c.env);
   const userId = c.var.userId;
+  const db = accountDb(c.env, userId);
   const [user, last] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: userId }, include: { profiles: true } }),
     latest(db, userId),
@@ -286,8 +337,8 @@ identity.post("/", requirePhone, async (c) => {
   const env = c.env;
   const provider = identityProvider(env);
   if (!provider.enabled) fail(503, "La vérification d’identité ouvre bientôt", { code: "IDENTITY_CLOSED" });
-  const db = prismaFor(env);
   const userId = c.var.userId;
+  const db = accountDb(env, userId);
   const user = await db.user.findUniqueOrThrow({ where: { id: userId }, include: { profiles: true } });
   if (!user.profiles.some((p) => IDENTITY_PROFILES.includes(p.type))) {
     fail(400, "Active d’abord ton profil créateur ou annonceur");
@@ -327,24 +378,41 @@ staffIdentity.get("/", requireStaff(), async (c) => {
     fail(400, "Validation failed (enum string is expected)");
   }
   const status = (raw as IdentityCheckStatus | undefined) ?? "IN_REVIEW";
-  const db = prismaFor(c.env);
   const scope = countryScope(c.var.staff);
-  const checks = await db.identityCheck.findMany({
-    where: { status, ...(scope ? { user: { country: { in: scope } } } : {}) },
-    orderBy: { updatedAt: status === "IN_REVIEW" ? "asc" : "desc" },
-    take: 100,
-    include: {
-      user: {
-        select: { firstName: true, phone: true, email: true, country: true, profiles: { select: { type: true, level: true } } },
-      },
-    },
-  });
+  const order = status === "IN_REVIEW" ? 1 : -1;
+  // Checks are in the base of each account (src/shards.ts): the first 100 of
+  // each base, then the first 100 of all.
+  const checks = (
+    await Promise.all(
+      allAccountD1s(c.env).map((d1) =>
+        accountDbOf(d1).identityCheck.findMany({
+          where: { status, ...(scope ? { user: { country: { in: scope } } } : {}) },
+          orderBy: { updatedAt: status === "IN_REVIEW" ? "asc" : "desc" },
+          take: 100,
+          include: {
+            user: {
+              select: { firstName: true, phone: true, email: true, country: true, profiles: { select: { type: true, level: true } } },
+            },
+          },
+        }),
+      ),
+    )
+  )
+    .flat()
+    .sort((a, b) => order * (a.updatedAt.getTime() - b.updatedAt.getTime()))
+    .slice(0, 100);
   const hashes = checks.map((ch) => ch.documentNumberHash).filter((h): h is string => Boolean(h));
   const sameDocument = hashes.length
-    ? await db.identityCheck.findMany({
-        where: { documentNumberHash: { in: hashes } },
-        select: { userId: true, documentNumberHash: true },
-      })
+    ? (
+        await Promise.all(
+          allAccountD1s(c.env).map((d1) =>
+            accountDbOf(d1).identityCheck.findMany({
+              where: { documentNumberHash: { in: hashes } },
+              select: { userId: true, documentNumberHash: true },
+            }),
+          ),
+        )
+      ).flat()
     : [];
   return c.json(
     checks.map((ch) => ({
@@ -382,10 +450,18 @@ staffIdentity.post("/:id/review", requireStaff(MODERATION), async (c) => {
 
 type Decision = "APPROVE" | "DECLINE" | "RETRY";
 
+/** A check by its id, in whichever base holds it, with that base. */
+async function findCheck(env: Env, id: string) {
+  for (const d1 of allAccountD1s(env)) {
+    const db = accountDbOf(d1);
+    const check = await db.identityCheck.findUnique({ where: { id }, include: { user: { select: { country: true } } } });
+    if (check) return { db, check };
+  }
+  fail(404, "Not Found");
+}
+
 async function review(env: Env, actor: StaffActor, id: string, decision: Decision, reason?: string) {
-  const db = prismaFor(env);
-  const check = await db.identityCheck.findUnique({ where: { id }, include: { user: { select: { country: true } } } });
-  if (!check) fail(404, "Not Found");
+  const { db, check } = await findCheck(env, id);
   assertCountry(actor, check.user.country);
   assertNotSelf(actor, check.userId);
   const note = reason?.trim() || null;
@@ -394,11 +470,26 @@ async function review(env: Env, actor: StaffActor, id: string, decision: Decisio
   const status = { APPROVE: "APPROVED", DECLINE: "DECLINED", RETRY: "ABANDONED" }[decision];
   const now = dbDate(new Date());
   // Claim the check so two members can't decide on it twice.
-  const statements = [
-    env.DB.prepare(
-      `UPDATE "IdentityCheck" SET "status" = ?, "reason" = ?, "reviewerId" = ?, "reviewedAt" = ?, "updatedAt" = ?
-       WHERE "id" = ? AND "status" = 'IN_REVIEW'`,
-    ).bind(status, note, actor.userId, now, now, id),
+  const forAccount = (d1: D1Database) => [
+    d1
+      .prepare(
+        `UPDATE "IdentityCheck" SET "status" = ?, "reason" = ?, "reviewerId" = ?, "reviewedAt" = ?, "updatedAt" = ?
+         WHERE "id" = ? AND "status" = 'IN_REVIEW'`,
+      )
+      .bind(status, note, actor.userId, now, now, id),
+    ...(decision === "APPROVE"
+      ? [
+          d1
+            .prepare(
+              `UPDATE "UserProfile" SET "level" = 2
+               WHERE "userId" = ? AND "type" IN (${IDENTITY_PROFILES_SQL}) AND "level" < 2
+                 AND EXISTS (SELECT 1 FROM "IdentityCheck" WHERE "id" = ? AND "status" = 'APPROVED' AND "reviewerId" = ? AND "reviewedAt" = ?)`,
+            )
+            .bind(check.userId, id, actor.userId, now),
+        ]
+      : []),
+  ];
+  const audit = (onlyIfChanged: boolean) =>
     auditStatement(
       env,
       {
@@ -410,34 +501,66 @@ async function review(env: Env, actor: StaffActor, id: string, decision: Decisio
         after: { status },
         reason: note,
       },
-      { onlyIfChanged: true },
-    ),
-  ];
-  if (decision === "APPROVE") {
-    statements.push(
-      env.DB.prepare(
-        `UPDATE "UserProfile" SET "level" = 2
-         WHERE "userId" = ? AND "type" IN (${IDENTITY_PROFILES_SQL}) AND "level" < 2
-           AND EXISTS (SELECT 1 FROM "IdentityCheck" WHERE "id" = ? AND "status" = 'APPROVED' AND "reviewerId" = ? AND "reviewedAt" = ?)`,
-      ).bind(check.userId, id, actor.userId, now),
+      { onlyIfChanged },
     );
-  }
-  const [claimed] = await env.DB.batch(statements);
-  if (claimed.meta.changes !== 1) fail(409, "Cette vérification n’attend plus de décision");
+  const mirror = decision === "APPROVE" ? approvedMirror(env, check.userId, null, now) : [];
+  if (!(await decide(env, check.userId, forAccount, audit, mirror))) fail(409, "Cette vérification n’attend plus de décision");
   const updated = await db.identityCheck.findUniqueOrThrow({ where: { id } });
   await notifyDecision(env, updated);
   return toView(updated);
 }
 
 /** Latest approved ID name per user, for the finance team's withdrawal checks. */
-export async function verifiedNames(db: Db, userIds: string[]) {
+export async function verifiedNames(env: Env, userIds: string[]) {
   const names = new Map<string, string>();
   if (!userIds.length) return names;
-  const checks = await db.identityCheck.findMany({
-    where: { userId: { in: userIds }, status: "APPROVED", fullName: { not: null } },
-    orderBy: { reviewedAt: "desc" },
-    select: { userId: true, fullName: true },
-  });
-  for (const ch of checks) if (!names.has(ch.userId)) names.set(ch.userId, ch.fullName!);
+  // In the base of each account (src/shards.ts).
+  for (const [d1, ids] of byAccountBase(env, [...new Set(userIds)])) {
+    const checks = await accountDbOf(d1).identityCheck.findMany({
+      where: { userId: { in: ids }, status: "APPROVED", fullName: { not: null } },
+      orderBy: { reviewedAt: "desc" },
+      select: { userId: true, fullName: true },
+    });
+    for (const ch of checks) if (!names.has(ch.userId)) names.set(ch.userId, ch.fullName!);
+  }
   return names;
+}
+
+/** Statuses of the checks of these accounts, oldest first, from the base of each. */
+export async function checkStatuses(env: Env, userIds: string[], statuses: IdentityCheckStatus[]) {
+  const rows: { userId: string; status: IdentityCheckStatus; createdAt: Date }[] = [];
+  for (const [d1, ids] of byAccountBase(env, [...new Set(userIds)])) {
+    rows.push(
+      ...(await accountDbOf(d1).identityCheck.findMany({
+        where: { userId: { in: ids }, status: { in: statuses } },
+        orderBy: { createdAt: "asc" },
+        select: { userId: true, status: true, createdAt: true },
+      })),
+    );
+  }
+  return rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+/** Checks waiting for the team, in every account base: how many, and the oldest. */
+export async function inReview(env: Env, user: Prisma.UserWhereInput | undefined) {
+  const found = await Promise.all(
+    allAccountD1s(env).map(async (d1) => {
+      const db = accountDbOf(d1);
+      const where = { status: "IN_REVIEW" as const, ...(user ? { user } : {}) };
+      const [count, oldest] = await Promise.all([
+        db.identityCheck.count({ where }),
+        db.identityCheck.findFirst({
+          where,
+          orderBy: { updatedAt: "asc" },
+          select: { updatedAt: true, livenessScore: true, faceMatchScore: true },
+        }),
+      ]);
+      return { count, oldest };
+    }),
+  );
+  const oldest = found
+    .map((f) => f.oldest)
+    .filter((o) => !!o)
+    .sort((a, b) => a!.updatedAt.getTime() - b!.updatedAt.getTime())[0];
+  return { count: found.reduce((n, f) => n + f.count, 0), oldest: oldest ?? null };
 }
