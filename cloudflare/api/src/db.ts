@@ -48,8 +48,16 @@ function d1Adapter(db: D1Database) {
   return factory;
 }
 
+// The PostgreSQL trial (src/pg-trial.ts, step 5 of the audit) swaps in its own
+// client; the API on D1 never sets it.
+let otherClient: ((env: Pick<Env, "DB">) => PrismaClient) | undefined;
+export function usePrismaClient(make: (env: Pick<Env, "DB">) => PrismaClient) {
+  otherClient = make;
+}
+
 /** Prisma on D1, for one request. Creating it is cheap: no connection pool. */
 export function prismaFor(env: Pick<Env, "DB">) {
+  if (otherClient) return otherClient(env);
   return new PrismaClient({ adapter: d1Adapter(env.DB) });
 }
 

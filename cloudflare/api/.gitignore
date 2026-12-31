@@ -4,3 +4,6 @@ src/generated/
 .scratch.db*
 .dev.vars
 build/
+
+# PostgreSQL trial (scripts/pg-trial-schema.mjs)
+prisma/schema.pg.prisma

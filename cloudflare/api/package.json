@@ -16,6 +16,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
     "@prisma/adapter-d1": "^7.10.1",
+    "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "hono": "^4.13.28",
     "libphonenumber-js": "^1.13.15",
