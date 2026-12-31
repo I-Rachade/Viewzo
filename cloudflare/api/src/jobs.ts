@@ -6,7 +6,7 @@ import { isModuleEnabled } from "./modules";
 import { prismaFor } from "./db";
 import { warmupJobs } from "./brand-missions";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
-import { backupDatabase, backupFiles } from "./backup";
+import { backupBases, backupDatabase, backupFiles } from "./backup";
 import { checkDatabaseSize } from "./db-health";
 import type { Env } from "./env";
 import { purgeOrphanFiles } from "./campaign-files";
@@ -81,6 +81,8 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["oldCaptures", () => eraseOldCaptures(env, now)],
     ["filesToErase", () => eraseFiles(env)],
     ["backupDatabase", () => backupDatabase(env, now)],
+    // The account and feed bases, with SHARDS on (src/shards.ts).
+    ["backupBases", () => backupBases(env, now)],
     ["backupFiles", () => backupFiles(env, now)],
     ["books", () => nightlyBooks(env, now)],
     ["databaseSize", () => checkDatabaseSize(env, now)],

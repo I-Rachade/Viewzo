@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { backupBases } from "../src/backup";
 import { notify } from "../src/notifications";
 import { issueCode } from "../src/otp";
 import { setSessionMemoryMs } from "../src/sessions";
@@ -179,5 +180,40 @@ describe("an account in its own base (SHARDS=on)", () => {
     const members = await call("/staff/members", { token: staff.body.accessToken });
     const self = members.body.find((m: { id: string }) => m.id === staffId);
     expect(self.email).toMatch(/^staff-/);
+  });
+  it("exports, then deletes an account across its base and the common base", async () => {
+    const email = `fin-${crypto.randomUUID().slice(0, 8)}@viewzo.test`;
+    const { body } = await signUp(email);
+    const id = body.user.id as string;
+    await notify(on, id, { type: "NEW_TASK", title: "Bonjour", body: "Message" });
+    const exported = await call("/me/export", { token: body.accessToken });
+    expect(exported.status).toBe(200);
+    expect(exported.body.account.email).toBe(email);
+    expect(exported.body.devices.length).toBe(1);
+    expect(exported.body.notifications).toHaveLength(1);
+
+    const gone = await call("/me/deletion", { body: { password: "Mot-de-passe-2026" }, token: body.accessToken });
+    expect(gone.status).toBe(204);
+    const row = await accountD1(on, id).prepare(`SELECT "email", "passwordHash", "deletedAt" FROM "User" WHERE "id" = ?`).bind(id).first<any>();
+    expect(row.deletedAt).toBeTruthy();
+    expect(row.email).not.toBe(email);
+    const card = await env.DB.prepare(`SELECT "deletedAt", "firstName" FROM "User" WHERE "id" = ?`).bind(id).first<any>();
+    expect(card.deletedAt).toBeTruthy();
+    expect(card.firstName).toBeNull();
+    for (const table of ["Session", "Notification", "UserProfile"]) expect(await countIn(accountD1(on, id), table, id)).toBe(0);
+    expect(await countIn(env.DB, "UserProfile", id)).toBe(0);
+    // The address is free again: someone can sign up with it.
+    expect((await signUp(email)).status).toBe(201);
+  });
+
+  it("copies each account base and the feed base, one per run", async () => {
+    const at = new Date("2027-01-02T03:00:00Z");
+    const names: unknown[] = [];
+    for (let i = 0; i < ACCOUNT_BASES + 2; i++) names.push(await backupBases(on, at));
+    expect(names.slice(0, ACCOUNT_BASES + 1)).toEqual([...Array.from({ length: ACCOUNT_BASES }, (_, n) => `accounts-${n}`), "flux"]);
+    expect(names.at(-1)).toBe("done");
+    const copy = await (await on.BACKUPS.get("db/2027-01-02.accounts-0.json"))!.json<any>();
+    expect(copy.tables.User).toBeGreaterThanOrEqual(0);
+    expect(await backupBases(env, at)).toBe("later");
   });
 });

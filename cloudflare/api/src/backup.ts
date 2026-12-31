@@ -1,5 +1,6 @@
 import { report } from "./alerts";
 import type { Env } from "./env";
+import { ACCOUNT_BASES, accountBinding, shardsOn } from "./shards";
 
 // Daily copies in a second, private R2 bucket (BACKUPS), made by the Worker
 // itself, so no data goes through GitHub:
@@ -69,6 +70,8 @@ export async function dumpDatabase(db: D1Database): Promise<Dump> {
     )
     .all<{ type: string; name: string; sql: string }>();
   const tables = objects.filter((o) => o.type === "table");
+  // A base not yet migrated: an empty copy, as D1 refuses an empty batch.
+  if (!tables.length) return { sql: "PRAGMA defer_foreign_keys = on;\n", tables: {}, databaseSize: 0 };
   const details = await db.batch<Record<string, string>>(
     tables.flatMap((t) => [
       db.prepare(`PRAGMA table_info(${name(t.name)})`),
@@ -154,6 +157,41 @@ export async function backupDatabase(env: Env, now = new Date()) {
     );
   }
   return { rows: Object.values(tables).reduce((a, b) => a + b, 0), packed: packed.byteLength };
+}
+
+/**
+ * With SHARDS on (src/shards.ts), the copies of the other bases, next to the
+ * common one and with the same rules: db/<day>.accounts-<n>.sql.gz and .json
+ * for each account base, db/<day>.flux.sql.gz and .json for the feed. Built in
+ * the Worker's memory: an account base holds an eighth of the accounts. One
+ * base per run at most beside the common copy; the next runs do the rest.
+ */
+export async function backupBases(env: Env, now = new Date()) {
+  if (!shardsOn(env) || now.getUTCHours() < FROM_HOUR) return "later";
+  const today = dayOf(now);
+  const bases: [string, D1Database | undefined][] = [
+    ...Array.from({ length: ACCOUNT_BASES }, (_, n) => [`accounts-${n}`, env[accountBinding(n)]] as [string, D1Database | undefined]),
+    ["flux", env.FEED],
+  ];
+  for (const [name, d1] of bases) {
+    if (!d1) throw new Error(`SHARDS=on but the base ${name} is not bound`);
+    if (await env.BACKUPS.head(`db/${today}.${name}.json`)) continue;
+    const { sql, tables, databaseSize } = await dumpDatabase(d1);
+    const bytes = new TextEncoder().encode(sql);
+    const packed = await gzip(bytes);
+    const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+    const base = `db/${today}.${name}`;
+    const key = (await env.BACKUPS.head(`${base}.sql.gz`)) ? `${base}-${now.getTime()}.sql.gz` : `${base}.sql.gz`;
+    await env.BACKUPS.put(key, packed, { httpMetadata: { contentType: "application/gzip" } });
+    await env.BACKUPS.put(`${base}.json`, JSON.stringify({ key, at: now.toISOString(), sha256, bytes: bytes.length, tables, base: name }), {
+      httpMetadata: { contentType: "application/json" },
+    });
+    if (databaseSize > LARGE_DATABASE) {
+      await report(env, `backup.size.${name}`, `La base ${name} devient grande pour une copie faite en mémoire (cloudflare/SAUVEGARDES.md).`);
+    }
+    return name;
+  }
+  return "done";
 }
 
 interface ExportAnswer {
