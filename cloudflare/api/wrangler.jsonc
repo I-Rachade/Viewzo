@@ -64,7 +64,9 @@
         "API_PUBLIC_URL": "https://api-beta.viewzo.app",
         "DEFAULT_REGION": "TG",
         "FOUNDER_BADGE_LIMIT": "1000",
-        "MIN_WITHDRAWAL": "1000"
+        "MIN_WITHDRAWAL": "1000",
+        // For the daily copy through the export of D1 (src/backup.ts).
+        "D1_DATABASE_ID": "BETA_D1_DATABASE_ID"
       },
       // Per-visitor limits, as the backend's @Throttle (src/ratelimit.ts).
       "ratelimits": [
@@ -106,7 +108,7 @@
       "observability": { "enabled": true },
       // The other settings (WEB_ORIGIN, payment keys...) are secrets copied
       // from the server by .github/workflows/cloudflare-production.yml.
-      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app" },
+      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID" },
       "ratelimits": [
         { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
@@ -144,7 +146,7 @@
       "observability": { "enabled": true },
       // The other settings (WEB_ORIGIN, payment keys...) are secrets copied
       // from the server by .github/workflows/cloudflare-production.yml.
-      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app" },
+      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID" },
       "ratelimits": [
         { "name": "SEND_CODE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
         { "name": "CHECK_LIMIT", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },

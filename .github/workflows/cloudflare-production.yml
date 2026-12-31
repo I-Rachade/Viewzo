@@ -122,6 +122,16 @@ jobs:
             printf %s "$ALERT_EMAIL" | npx wrangler secret put ALERT_EMAIL --env production > /dev/null
           fi
 
+      # Daily copy through Cloudflare's export of D1 (src/backup.ts); optional,
+      # without it the Worker makes the copy in its own memory.
+      - name: Token for the export of D1
+        env:
+          D1_EXPORT_TOKEN: ${{ secrets.D1_EXPORT_TOKEN }}
+        run: |
+          if [ -n "$D1_EXPORT_TOKEN" ]; then
+            printf %s "$D1_EXPORT_TOKEN" | npx wrangler secret put D1_EXPORT_TOKEN --env production > /dev/null
+          fi
+
       - name: viewzo.app
         working-directory: cloudflare/web/.build
         run: npx wrangler deploy --env production > /dev/null

@@ -9,6 +9,17 @@ import type { Env } from "./env";
 //   files/<key>            a copy of every file of the FILES bucket
 //   gone/2026-12-25/<key>  since when a copied file is missing in FILES
 //   state/files.json       last day on which every file was compared
+//   state/export.json      an export of D1 still being prepared (see below)
+//
+// Two ways to make db/<day>.sql.gz:
+// - with D1_EXPORT_TOKEN, CLOUDFLARE_ACCOUNT_ID and D1_DATABASE_ID set, the
+//   Worker asks Cloudflare's own export (REST API) and streams the result into
+//   the bucket: no size limit from the Worker's memory. The export locks the
+//   database while it runs, hence the quiet hours below. It can take longer
+//   than one run: the next run (10 minutes later) asks again with the bookmark
+//   kept in state/export.json.
+// - without them, dumpDatabase() below, in the Worker's memory (128 MB), which
+//   only suits a small database.
 //
 // How to restore: cloudflare/SAUVEGARDES.md. The bucket itself keeps db/ for
 // 30 days whatever the Worker does (lock rule) and deletes it after 35 days
@@ -112,6 +123,7 @@ export async function backupDatabase(env: Env, now = new Date()) {
   const today = dayOf(now);
   // The description is written last: with it, the copy is complete.
   if (await env.BACKUPS.head(`db/${today}.json`)) return "done";
+  if (env.D1_EXPORT_TOKEN && env.CLOUDFLARE_ACCOUNT_ID && env.D1_DATABASE_ID) return exportDatabase(env, now);
 
   const { sql, tables, databaseSize } = await dumpDatabase(env.DB);
   const bytes = new TextEncoder().encode(sql);
@@ -128,7 +140,11 @@ export async function backupDatabase(env: Env, now = new Date()) {
     { httpMetadata: { contentType: "application/json" } },
   );
   if (databaseSize > LARGE_DATABASE) {
-    await report(env, "backup.size", "La base devient grande : la sauvegarde doit passer à l’export de Cloudflare.");
+    await report(
+      env,
+      "backup.size",
+      "La base devient grande : pose D1_EXPORT_TOKEN et D1_DATABASE_ID pour passer à l’export de Cloudflare (cloudflare/SAUVEGARDES.md).",
+    );
   }
   if (first) {
     await report(
@@ -138,6 +154,137 @@ export async function backupDatabase(env: Env, now = new Date()) {
     );
   }
   return { rows: Object.values(tables).reduce((a, b) => a + b, 0), packed: packed.byteLength };
+}
+
+interface ExportAnswer {
+  success?: boolean;
+  errors?: { message?: string }[];
+  result?: { at_bookmark?: string; status?: string; signed_url?: string; error?: string };
+}
+
+const EXPORT_STATE = "state/export.json";
+// R2 wants every part but the last at least 5 MiB.
+const PART_BYTES = 10 * 1024 * 1024;
+
+/** Counts the INSERT lines of each table and the bytes, as they stream by. */
+function counter() {
+  const tables: Record<string, number> = {};
+  let bytes = 0;
+  let rest = "";
+  const decoder = new TextDecoder();
+  const count = (line: string) => {
+    const m = /^INSERT INTO (?:"((?:[^"]|"")+)"|([A-Za-z_][\w]*))/.exec(line);
+    if (m) {
+      const t = m[1]?.replaceAll('""', '"') ?? m[2];
+      tables[t] = (tables[t] ?? 0) + 1;
+    }
+  };
+  const stream = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop() ?? "";
+      lines.forEach(count);
+      controller.enqueue(chunk);
+    },
+    flush() {
+      count(rest + decoder.decode());
+    },
+  });
+  return { stream, tables, bytes: () => bytes };
+}
+
+/** Streams a body into the bucket, gzipped, in parts: never whole in memory. */
+async function putGzipped(bucket: R2Bucket, key: string, body: ReadableStream<Uint8Array>) {
+  const upload = await bucket.createMultipartUpload(key, { httpMetadata: { contentType: "application/gzip" } });
+  try {
+    const parts: R2UploadedPart[] = [];
+    const reader = body.pipeThrough(new CompressionStream("gzip")).getReader();
+    let chunks: Uint8Array[] = [];
+    let size = 0;
+    const send = async () => {
+      const part = new Uint8Array(size);
+      let at = 0;
+      for (const c of chunks) {
+        part.set(c, at);
+        at += c.byteLength;
+      }
+      parts.push(await upload.uploadPart(parts.length + 1, part));
+      chunks = [];
+      size = 0;
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+      if (size >= PART_BYTES) await send();
+    }
+    if (size || !parts.length) await send();
+    await upload.complete(parts);
+    return parts.length;
+  } catch (e) {
+    await upload.abort().catch(() => undefined);
+    throw e;
+  }
+}
+
+/**
+ * Today's copy through Cloudflare's export of D1. Answers "exporting" while
+ * Cloudflare prepares the file; the next run picks it up.
+ */
+export async function exportDatabase(env: Env, now = new Date()) {
+  const today = dayOf(now);
+  const saved = await env.BACKUPS.get(EXPORT_STATE);
+  const state = saved ? await saved.json<{ day: string; bookmark: string }>() : undefined;
+  const bookmark = state?.day === today ? state.bookmark : undefined;
+
+  const url = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/d1/database/${env.D1_DATABASE_ID}/export`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.D1_EXPORT_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify(bookmark ? { output_format: "polling", current_bookmark: bookmark } : { output_format: "polling" }),
+  });
+  const answer = (await res.json().catch(() => ({}))) as ExportAnswer;
+  const result = answer.result;
+  if (!res.ok || answer.success === false || !result || result.status === "error") {
+    await env.BACKUPS.delete(EXPORT_STATE);
+    throw new Error(`D1 export ${res.status}: ${result?.error ?? answer.errors?.[0]?.message ?? "no answer"}`);
+  }
+  if (!result.signed_url) {
+    const next = result.at_bookmark ?? bookmark;
+    if (!next) throw new Error("D1 export: no bookmark to follow");
+    await env.BACKUPS.put(EXPORT_STATE, JSON.stringify({ day: today, bookmark: next }));
+    return "exporting";
+  }
+
+  const dump = await fetch(result.signed_url);
+  if (!dump.ok || !dump.body) throw new Error(`D1 export download ${dump.status}`);
+  const counted = counter();
+  const [toHash, toStore] = dump.body.pipeThrough(counted.stream).tee();
+  const digest = new crypto.DigestStream("SHA-256");
+  const hashing = toHash.pipeTo(digest);
+  // Not replaced when a run cut short already wrote it: the bucket's lock
+  // refuses that. This one then takes another name, given in the description.
+  const key = (await env.BACKUPS.head(`db/${today}.sql.gz`)) ? `db/${today}-${now.getTime()}.sql.gz` : `db/${today}.sql.gz`;
+  const parts = await putGzipped(env.BACKUPS, key, toStore);
+  await hashing;
+  const sha256 = hex(await digest.digest);
+  const first = (await env.BACKUPS.list({ prefix: "db/", limit: 10 })).objects.every((o) => !o.key.endsWith(".json"));
+  await env.BACKUPS.put(
+    `db/${today}.json`,
+    JSON.stringify({ key, at: now.toISOString(), sha256, bytes: counted.bytes(), tables: counted.tables, source: "d1-export" }),
+    { httpMetadata: { contentType: "application/json" } },
+  );
+  await env.BACKUPS.delete(EXPORT_STATE);
+  if (first) {
+    await report(
+      env,
+      "backup.first",
+      "Première sauvegarde réussie. Ce message montre aussi que les alertes arrivent bien : le prochain ne viendra qu’en cas de problème.",
+    );
+  }
+  return { rows: Object.values(counted.tables).reduce((a, b) => a + b, 0), parts };
 }
 
 /** Every object under a prefix, in the order of the keys, page by page. */

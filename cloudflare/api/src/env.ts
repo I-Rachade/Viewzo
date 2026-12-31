@@ -77,6 +77,11 @@ export interface Env {
   CHECK_IP_LIMIT?: RateLimit;
   REFRESH_IP_LIMIT?: RateLimit;
   GLOBAL_IP_LIMIT?: RateLimit;
+  // Daily copy through Cloudflare's export of D1 (src/backup.ts). Token with
+  // Account > D1 > Edit: an export locks the database while it runs.
+  // CLOUDFLARE_ACCOUNT_ID (above) is shared with the mails.
+  D1_EXPORT_TOKEN?: string;
+  D1_DATABASE_ID?: string;
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;

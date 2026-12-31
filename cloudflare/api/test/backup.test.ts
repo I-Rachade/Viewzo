@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backupDatabase, backupFiles, dumpDatabase } from "../src/backup";
+import type { Env } from "../src/env";
 import { prismaFor } from "../src/db";
 import { makeUser } from "./helpers";
 
@@ -85,6 +86,104 @@ describe("daily copy of the database", () => {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(await unpacked(key)));
     expect([...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")).toBe(sha256);
     expect((await keys(env.BACKUPS, "db/")).length).toBe(3);
+  });
+});
+
+describe("daily copy through the export of D1", () => {
+  const withExport = () => ({ ...env, D1_EXPORT_TOKEN: "d1-token", CLOUDFLARE_ACCOUNT_ID: "acc", D1_DATABASE_ID: "db-id" }) as Env;
+  const hexOf = async (bytes: Uint8Array) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  afterEach(() => vi.restoreAllMocks());
+
+  /** A fake Cloudflare: "active" on the first ask, then the file. */
+  function cloudflare(dump: Uint8Array, polls = 1) {
+    const asked: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url === "https://export.test/dump.sql") return new Response(dump);
+      expect(url).toBe("https://api.cloudflare.com/client/v4/accounts/acc/d1/database/db-id/export");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer d1-token");
+      asked.push(JSON.parse(String(init?.body)));
+      const ready = asked.length > polls;
+      return Response.json({
+        success: true,
+        result: ready
+          ? { at_bookmark: "b1", status: "complete", signed_url: "https://export.test/dump.sql" }
+          : { at_bookmark: "b1", status: "active" },
+      });
+    });
+    return asked;
+  }
+
+  it("asks Cloudflare, comes back for the file, and keeps it gzipped with its description", async () => {
+    const sql = [
+      'PRAGMA defer_foreign_keys=TRUE;',
+      'CREATE TABLE "User" ("id" TEXT);',
+      `INSERT INTO "User" VALUES('a');`,
+      `INSERT INTO "User" VALUES(replace('x\\ny','\\n',char(10)));`,
+      'CREATE TABLE "Transaction" ("id" TEXT);',
+      `INSERT INTO "Transaction" VALUES('t');`,
+      `INSERT INTO d1_migrations VALUES(1,'0001_init.sql','2026-12-13');`,
+      "",
+    ].join("\n");
+    const bytes = new TextEncoder().encode(sql);
+    const asked = cloudflare(bytes);
+
+    const e = withExport();
+    expect(await backupDatabase(e, at("2026-12-27"))).toBe("exporting");
+    expect(await env.BACKUPS.head("state/export.json")).not.toBeNull();
+    expect(await backupDatabase(e, at("2026-12-27", "03:10"))).toMatchObject({ rows: 4, parts: 1 });
+    expect(asked).toEqual([{ output_format: "polling" }, { output_format: "polling", current_bookmark: "b1" }]);
+
+    const description = await (await env.BACKUPS.get("db/2026-12-27.json"))!.json<Record<string, unknown>>();
+    expect(description).toMatchObject({
+      key: "db/2026-12-27.sql.gz",
+      bytes: bytes.length,
+      sha256: await hexOf(bytes),
+      tables: { User: 2, Transaction: 1, d1_migrations: 1 },
+      source: "d1-export",
+    });
+    expect(await unpacked("db/2026-12-27.sql.gz")).toBe(sql);
+    expect(await env.BACKUPS.head("state/export.json")).toBeNull();
+    expect(await backupDatabase(e, at("2026-12-27", "03:20"))).toBe("done");
+  });
+
+  it("sends a large file in several parts, never whole in memory", async () => {
+    // Random hex barely compresses: about 12 MB once gzipped, so two parts.
+    const line = (i: number) => {
+      const r = new Uint8Array(512);
+      crypto.getRandomValues(r);
+      return `INSERT INTO "Post" VALUES(${i},'${[...r].map((b) => b.toString(16).padStart(2, "0")).join("")}');\n`;
+    };
+    const lines: string[] = [];
+    for (let i = 0; i < 24_000; i++) lines.push(line(i));
+    const bytes = new TextEncoder().encode(lines.join(""));
+    cloudflare(bytes, 0);
+
+    const result = await backupDatabase(withExport(), at("2026-12-28"));
+    expect(result).toMatchObject({ rows: 24_000 });
+    expect((result as { parts: number }).parts).toBeGreaterThanOrEqual(2);
+    const description = await (await env.BACKUPS.get("db/2026-12-28.json"))!.json<{ sha256: string; tables: object }>();
+    expect(description.tables).toEqual({ Post: 24_000 });
+    expect(description.sha256).toBe(await hexOf(bytes));
+  });
+
+  it("starts over the next run when Cloudflare reports an error", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ success: true, result: { status: "error", error: "Database locked" } }),
+    );
+    await env.BACKUPS.put("state/export.json", JSON.stringify({ day: "2026-12-29", bookmark: "old" }));
+    await expect(backupDatabase(withExport(), at("2026-12-29"))).rejects.toThrow("Database locked");
+    expect(await env.BACKUPS.head("state/export.json")).toBeNull();
+    expect(await env.BACKUPS.head("db/2026-12-29.json")).toBeNull();
+  });
+
+  it("does not follow yesterday's bookmark", async () => {
+    await env.BACKUPS.put("state/export.json", JSON.stringify({ day: "2026-12-29", bookmark: "old" }));
+    const asked = cloudflare(new Uint8Array(), 5);
+    expect(await backupDatabase(withExport(), at("2026-12-30"))).toBe("exporting");
+    expect(asked).toEqual([{ output_format: "polling" }]);
   });
 });
 
