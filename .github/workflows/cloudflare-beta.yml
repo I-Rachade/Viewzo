@@ -95,6 +95,13 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         run: bash scripts/d1-bases.sh beta ids
 
+      - name: Queues viewzo-beta-jobs and its queue of failures
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          for q in viewzo-beta-jobs viewzo-beta-jobs-echecs; do
+            npx wrangler queues info "$q" > /dev/null 2>&1 || npx wrangler queues create "$q"
+          done
+
       - name: R2 bucket viewzo-beta-files (EU jurisdiction)
         if: steps.ready.outputs.ok == 'true'
         run: |

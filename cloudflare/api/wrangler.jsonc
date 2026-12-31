@@ -58,10 +58,31 @@
       // Phase 2: the Worker runs near D1 (EU) rather than near the visitor, so
       // the queries of one request no longer cross the sea one after another.
       "placement": { "mode": "smart" },
+      // Step 3: view counts through a queue (src/view-queue.ts). The beta
+      // workflow creates both queues; 3 tries, then the queue of failures.
+      // At most 10 consumers at once, to stay under the networks' API limits.
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "viewzo-beta-jobs" }],
+        "consumers": [
+          {
+            "queue": "viewzo-beta-jobs",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 3,
+            "max_concurrency": 10,
+            "dead_letter_queue": "viewzo-beta-jobs-echecs"
+          },
+          { "queue": "viewzo-beta-jobs-echecs", "max_batch_size": 100, "max_batch_timeout": 30 }
+        ]
+      },
       "vars": {
         "ENVIRONMENT": "beta",
         // Phase 2: reads from D1 read replicas (src/replicas.ts).
         "D1_REPLICAS": "on",
+        // Step 3: the cron claims the posts, the queue reads them.
+        "JOBS_QUEUE": "on",
+        // Load test of the queue: posts on loadtest.invalid get made-up views.
+        "FAKE_VIEW_COUNTER": "on",
         "WEB_ORIGIN": "https://beta.viewzo.app,http://localhost:3000",
         "STUDIO_ORIGIN": "https://studio-beta.viewzo.app",
         // No real money in the beta: every payment succeeds at once.

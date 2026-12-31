@@ -505,7 +505,40 @@ export const VIEW_COUNTERS = [
 ];
 
 /** The counters this Worker can run: those without a creator connection, plus the connected ones once connections exist. */
+/**
+ * Load test of the queue (beta only, FAKE_VIEW_COUNTER=on): posts whose link
+ * is on loadtest.invalid get made-up views after the time a real API takes;
+ * every other post goes to the real counter. config-check.ts refuses the
+ * setting in production.
+ */
+export const FAKE_HOST = "loadtest.invalid";
+const FAKE_DELAY_MS = 150;
+
+class WithFakePosts implements ViewCounter {
+  readonly network: SocialNetwork;
+  readonly enabled = true;
+  constructor(private readonly real: ViewCounter) {
+    this.network = real.network;
+  }
+  async count(posts: PostRef[]) {
+    const fake = posts.filter((p) => new URL(p.url).hostname === FAKE_HOST);
+    const real = posts.filter((p) => !fake.includes(p));
+    const result = real.length && this.real.enabled ? await this.real.count(real) : new Map<string, number>();
+    for (const p of fake) {
+      await new Promise((r) => setTimeout(r, FAKE_DELAY_MS));
+      result.set(p.assignmentId, 1000 + (p.assignmentId.charCodeAt(0) % 100));
+    }
+    return result;
+  }
+}
+
 export function viewCounters(env: Env, connections?: ConnectionsService): ViewCounter[] {
+  const counters = realCounters(env, connections);
+  if (env.FAKE_VIEW_COUNTER !== "on" || env.ENVIRONMENT === "production") return counters;
+  return counters.map((c) => new WithFakePosts(c));
+}
+
+function realCounters(env: Env, connections?: ConnectionsService): ViewCounter[] {
   const config = new ConfigService(env);
   const open: ViewCounter[] = [new YoutubeViewCounter(config), new XViewCounter(config), new TelegramViewCounter()];
   if (!connections) return open;

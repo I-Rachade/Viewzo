@@ -1,0 +1,101 @@
+name: View queue test (beta)
+
+# Step 3 of the audit: how long the queue takes to read the views of many
+# posts. Started by hand only, on the beta only.
+#
+# 1. Adds simulated posts (cloudflare/loadtest/seed-posts.mjs) on the
+#    simulated accounts of the load test; their links are on loadtest.invalid,
+#    whose views the beta makes up (FAKE_VIEW_COUNTER=on): no real network is
+#    called.
+# 2. Waits for the cron (every 10 minutes) to put them in the queue and for
+#    the consumers to read them; prints how many are read each minute.
+# 3. Removes the posts and what was written for them, even after a failure.
+# Only counts are printed: the log of a public repository.
+on:
+  workflow_dispatch:
+    inputs:
+      posts:
+        description: "Number of simulated posts"
+        default: "20000"
+      minutes:
+        description: "How long to wait for all of them at most"
+        default: "70"
+  # Only so that GitHub knows the workflow and lets it be started by hand.
+  push:
+    paths: [.github/workflows/views-queue-test.yml]
+
+concurrency:
+  group: loadtest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: cloudflare/api
+    shell: bash
+
+jobs:
+  views:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      POSTS: ${{ inputs.posts }}
+      MINUTES: ${{ inputs.minutes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+
+      - name: Beta D1 id
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
+          test -n "$id" || { echo "::error::viewzo-beta not found: run the Cloudflare beta workflow first"; exit 1; }
+          sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
+
+      - name: Simulated posts
+        run: |
+          db() { npx wrangler d1 execute viewzo-beta --env beta --remote --json "$@" 2> /dev/null; }
+          accounts=$(db --command 'SELECT COUNT(*) AS n FROM "User" WHERE "priorityRank" >= 1000000' | jq -r '.[0].results[0].n')
+          test "${accounts:-0}" -ge 1000 || { echo "::error::$accounts simulated accounts: run the Load test (beta) with seed first"; exit 1; }
+          node ../loadtest/seed-posts.mjs "$POSTS" > /tmp/posts.sql
+          npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file /tmp/posts.sql > /tmp/posts.log 2>&1 \
+            || { grep -iE 'error' /tmp/posts.log | cut -c1-200 | head; exit 1; }
+          echo "$POSTS simulated posts added at $(date -u +%H:%M:%S) UTC" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for the queue
+        run: |
+          db() { npx wrangler d1 execute viewzo-beta --env beta --remote --json "$@" 2> /dev/null; }
+          read_sql='SELECT COUNT(DISTINCT a."id") AS n FROM "TaskAssignment" a
+            JOIN "CampaignTask" t ON t."id" = a."taskId" JOIN "Campaign" c ON c."id" = t."campaignId"
+            JOIN "ViewSnapshot" s ON s."assignmentId" = a."id" AND s."source" = '"'API'"'
+            WHERE c."code" LIKE '"'CHARGE-F-%'"''
+          start=$(date +%s)
+          echo "| minute | posts read |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for m in $(seq 1 "$MINUTES"); do
+            sleep 60
+            n=$(db --command "$read_sql" | jq -r '.[0].results[0].n // 0')
+            echo "| $m | $n |" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$n" -ge "$POSTS" ]; then
+              echo "All $POSTS posts read in $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::warning::not all posts were read within $MINUTES min"
+
+      - name: Queue of failures
+        if: always()
+        run: npx wrangler queues info viewzo-beta-jobs-echecs 2>/dev/null | grep -iE "message|backlog" | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Remove the simulated posts
+        if: always()
+        run: npx wrangler d1 execute viewzo-beta --env beta --remote --yes --file ../loadtest/cleanup-posts.sql > /dev/null

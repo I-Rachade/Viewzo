@@ -4,6 +4,11 @@ export interface Env {
   DB: D1Database;
   // "on": accounts in ACCOUNTS_0 … ACCOUNTS_7, live comments in FEED (src/shards.ts).
   SHARDS?: string;
+  /** Step 3: the queue of background work (src/view-queue.ts), used when JOBS_QUEUE is "on". */
+  JOBS?: Queue<import("./view-queue").JobMessage>;
+  JOBS_QUEUE?: string;
+  /** Beta only (refused in production): posts on loadtest.invalid get made-up views. */
+  FAKE_VIEW_COUNTER?: string;
   // 64 base numbers, comma-separated: which account base each bucket uses.
   SHARD_MAP?: string;
   ACCOUNTS_0?: D1Database;

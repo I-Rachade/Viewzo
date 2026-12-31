@@ -9,6 +9,7 @@ import { STATUS_PROOF_STEPS } from "./proof-views";
 import { refreshRisk } from "./proofs";
 import { connectionsFor } from "./connections";
 import { viewCounters, type ViewCounter } from "./view-counters";
+import { queueOn, sendViewMessages, viewMessages } from "./view-queue";
 import { fcfa } from "./french";
 
 // The backend's posts.scheduler.ts and wallet.closeDueCampaigns, run by the
@@ -99,10 +100,14 @@ export async function sendCaptureReminders(env: Env, now = new Date()) {
 }
 
 /** Reads view counts from the platforms that allow it, at most hourly per post. */
+/** Posts claimed per run when the queue reads them (200 when the cron reads them itself). */
+export const QUEUE_TAKE = 10_000;
+
 export async function fetchViews(env: Env, now = new Date(), counters: ViewCounter[] = viewCounters(env, connectionsFor(env))) {
   const enabled = counters.filter((c) => c.enabled);
   if (!enabled.length) return 0;
   const db = prismaFor(env);
+  const queued = queueOn(env);
   const due = await db.taskAssignment.findMany({
     where: {
       status: "SUBMITTED",
@@ -116,9 +121,26 @@ export async function fetchViews(env: Env, now = new Date(), counters: ViewCount
     },
     select: { id: true, creatorId: true, postUrl: true, task: { select: { network: true } } },
     orderBy: { viewsFetchedAt: { sort: "asc", nulls: "first" } },
-    // A Worker run has a subrequest budget: fewer posts per run than the backend.
-    take: 200,
+    // A Worker run has a subrequest budget: fewer posts per run than the
+    // backend. With the queue, the run only claims and sends.
+    take: queued ? QUEUE_TAKE : 200,
   });
+  if (queued) {
+    if (!due.length) return 0;
+    // Claimed first, so the next run does not send them again.
+    await db.taskAssignment.updateMany({ where: { id: { in: due.map((a) => a.id) } }, data: { viewsFetchedAt: now } });
+    const messages = viewMessages(
+      due.map((a) => ({ assignmentId: a.id, creatorId: a.creatorId, url: a.postUrl!, network: a.task.network })),
+      now,
+    );
+    const unsent = await sendViewMessages(env.JOBS, messages);
+    if (unsent.length) {
+      // Given back: the next run sends them first.
+      await db.taskAssignment.updateMany({ where: { id: { in: unsent } }, data: { viewsFetchedAt: null } });
+      throw new Error(`${unsent.length} posts could not be put in the queue`);
+    }
+    return due.length;
+  }
   let read = 0;
   for (const counter of enabled) {
     const posts = due.filter((a) => a.task.network === counter.network);
