@@ -92,7 +92,18 @@
           // Replaced by the beta workflow (wrangler d1 create --jurisdiction eu).
           "database_id": "BETA_D1_DATABASE_ID",
           "migrations_dir": "migrations"
-        }
+        },
+        // Several D1 bases (src/shards.ts), used once the secret SHARDS is "on".
+        // Ids filled in by scripts/beta-bases.sh.
+        { "binding": "ACCOUNTS_0", "database_name": "viewzo-beta-accounts-0", "database_id": "BETA_ACCOUNTS_0_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_1", "database_name": "viewzo-beta-accounts-1", "database_id": "BETA_ACCOUNTS_1_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_2", "database_name": "viewzo-beta-accounts-2", "database_id": "BETA_ACCOUNTS_2_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_3", "database_name": "viewzo-beta-accounts-3", "database_id": "BETA_ACCOUNTS_3_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_4", "database_name": "viewzo-beta-accounts-4", "database_id": "BETA_ACCOUNTS_4_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_5", "database_name": "viewzo-beta-accounts-5", "database_id": "BETA_ACCOUNTS_5_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_6", "database_name": "viewzo-beta-accounts-6", "database_id": "BETA_ACCOUNTS_6_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "ACCOUNTS_7", "database_name": "viewzo-beta-accounts-7", "database_id": "BETA_ACCOUNTS_7_ID", "migrations_dir": "migrations-comptes" },
+        { "binding": "FEED", "database_name": "viewzo-beta-flux", "database_id": "BETA_FEED_ID", "migrations_dir": "migrations-flux" }
       ],
       "r2_buckets": [
         { "binding": "FILES", "bucket_name": "viewzo-beta-files", "jurisdiction": "eu" },
