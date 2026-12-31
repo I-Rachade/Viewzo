@@ -3,6 +3,7 @@
 //
 //   k6 run -e SCENARIO=journee viewzo.js     a busy hour for 100 000 accounts
 //   k6 run -e SCENARIO=montee viewzo.js      more and more requests until it breaks
+//   k6 run -e SCENARIO=palier viewzo.js      200 requests a second held for 5 minutes
 //
 // The simulated accounts come from seed.mjs (charge-N@loadtest.invalid).
 import http from "k6/http";
@@ -36,6 +37,19 @@ const scenarios = {
       { target: 250, duration: "1m" },
       { target: 250, duration: "2m" },
       { target: 0, duration: "30s" },
+    ],
+  },
+  // The goal of the plan: 200 requests a second held for 5 minutes.
+  palier: {
+    executor: "ramping-arrival-rate",
+    startRate: 20,
+    timeUnit: "1s",
+    preAllocatedVUs: 400,
+    maxVUs: 3000,
+    stages: [
+      { target: 200, duration: "1m" },
+      { target: 200, duration: "5m" },
+      { target: 0, duration: "15s" },
     ],
   },
   montee: {
