@@ -1,6 +1,6 @@
 # Deployment auf einem VPS
 
-> **Nicht mehr in Betrieb.** Der Server ist seit dem 13.12.2026 abgeschaltet, viewzo.app läuft auf Cloudflare (siehe [`../README.md`](../README.md#deployment)). Der Workflow „Deploy“ startet nur noch von Hand. Die Anleitung bleibt für den Fall einer Rückkehr.
+> **Nicht mehr in Betrieb.** API-Code (`backend/`) und Workflow „Deploy“ wurden nach Commit `599af22` entfernt; `git checkout 599af22 -- backend .github/workflows/deploy.yml` holt sie zurück. Der Server ist seit dem 13.12.2026 abgeschaltet, viewzo.app läuft auf Cloudflare (siehe [`../README.md`](../README.md#deployment)). Die Anleitung bleibt für den Fall einer Rückkehr.
 
 Die Web-App und die API laufen mit Docker Compose auf einem eigenen Server. Cloudflare steht davor (Domain, DNS, CDN, Angriffsschutz), Datenbank-Backups landen täglich in Cloudflare R2. Die Mobile-Apps laufen nicht auf dem Server, sie gehen in den App Store und Play Store und sprechen nur mit der API.
 
@@ -18,7 +18,7 @@ Browser / App ──▶ Cloudflare ──HTTPS──▶ Caddy ──▶ web (Nex
 | `backup/` | Image, das per Cron `pg_dump` nach R2 hochlädt |
 | `.env.example` | Alle Einstellungen und Secrets für den Server |
 | `setup-server.sh` | Einmalige Einrichtung eines frischen Ubuntu-Servers |
-| `../.github/workflows/deploy.yml` | Baut die Images und deployt per SSH |
+| `.github/workflows/deploy.yml` (entfernt nach Commit `599af22`, mit `backend/`) | Baute die Images und deployte per SSH |
 
 ## So läuft ein Deploy
 

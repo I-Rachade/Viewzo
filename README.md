@@ -2,6 +2,8 @@
 
 Plattform, auf der Annonceure Views kaufen und Creator die Inhalte auf ihren Netzwerken veröffentlichen. Grundlage ist das *Cahier des charges technique — Viewzo*.
 
+Das frühere NestJS-Backend (`backend/`, PostgreSQL) ist seit dem 13.12.2026 nicht mehr online und wurde nach Commit `599af22` entfernt; `git checkout 599af22 -- backend` holt es zurück. Das eingefrorene PostgreSQL-Schema liegt für alte Sicherungen in `cloudflare/api/scripts/legacy/`.
+
 Das Repository ist in unabhängige Bereiche getrennt. Jeder hat eigene Abhängigkeiten, eigene Tests und eine eigene CI. Sie sprechen nur über die REST-API miteinander.
 
 | Ordner | Inhalt | Stack |
@@ -10,7 +12,6 @@ Das Repository ist in unabhängige Bereiche getrennt. Jeder hat eigene Abhängig
 | [`frontend/web/`](frontend/web/README.md) | Creator-, Annonceur-Bereich und Back-Office | Next.js |
 | [`frontend/mobile/`](frontend/mobile/README.md) | App für Creator, Annonceur und Prestataire | Flutter (Android, iOS) |
 | [`studio/`](studio/build.sh) | Video-Studio (Modul `VIDEO_STUDIO`) auf studio.viewzo.app | OpenReel Video (MIT), statisch auf Cloudflare |
-| [`backend/`](backend/README.md) | altes Backend, eingefroren, nicht mehr online | NestJS, Prisma, PostgreSQL |
 
 ## Was schon funktioniert
 
