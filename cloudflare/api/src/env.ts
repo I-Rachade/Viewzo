@@ -72,6 +72,11 @@ export interface Env {
   RECEIPT_LIMIT?: RateLimit;
   REFRESH_LIMIT?: RateLimit;
   GLOBAL_LIMIT?: RateLimit;
+  // Wider nets per address, behind the limits per person above.
+  SEND_CODE_IP_LIMIT?: RateLimit;
+  CHECK_IP_LIMIT?: RateLimit;
+  REFRESH_IP_LIMIT?: RateLimit;
+  GLOBAL_IP_LIMIT?: RateLimit;
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;
