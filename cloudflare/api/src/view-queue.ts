@@ -16,8 +16,9 @@ import { viewCounters, type PostRef, type ViewCounter } from "./view-counters";
 
 /** Posts in one message: one consumer call reads them one after the other. */
 export const POSTS_PER_MESSAGE = 20;
-/** sendBatch takes at most 100 messages. */
+/** sendBatch takes at most 100 messages and 256 KB in all: we stay well under both. */
 const MESSAGES_PER_SEND = 100;
+const BYTES_PER_SEND = 200_000;
 
 export interface ViewsMessage {
   kind: "views";
@@ -48,10 +49,40 @@ export function viewMessages(posts: (PostRef & { network: string })[], takenAt: 
   return messages;
 }
 
-export async function sendViewMessages(queue: Queue<JobMessage>, messages: ViewsMessage[]) {
-  for (let i = 0; i < messages.length; i += MESSAGES_PER_SEND) {
-    await queue.sendBatch(messages.slice(i, i + MESSAGES_PER_SEND).map((body) => ({ body })));
+/** Groups of messages that each fit in one sendBatch call. */
+export function sendGroups(messages: ViewsMessage[]) {
+  const groups: ViewsMessage[][] = [];
+  let group: ViewsMessage[] = [];
+  let bytes = 0;
+  for (const m of messages) {
+    const size = JSON.stringify(m).length + 100;
+    if (group.length && (group.length >= MESSAGES_PER_SEND || bytes + size > BYTES_PER_SEND)) {
+      groups.push(group);
+      group = [];
+      bytes = 0;
+    }
+    group.push(m);
+    bytes += size;
   }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+/**
+ * Sends the messages; returns the posts of the messages that could not be
+ * sent (empty when all went), so the caller gives their claim back.
+ */
+export async function sendViewMessages(queue: Queue<JobMessage>, messages: ViewsMessage[]) {
+  const groups = sendGroups(messages);
+  for (const [i, group] of groups.entries()) {
+    try {
+      await queue.sendBatch(group.map((body) => ({ body })));
+    } catch (e) {
+      console.error(`jobs: sending views failed: ${(e as Error).message}`);
+      return groups.slice(i).flat().flatMap((m) => m.posts.map((p) => p.assignmentId));
+    }
+  }
+  return [];
 }
 
 /**

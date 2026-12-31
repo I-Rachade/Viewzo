@@ -133,7 +133,12 @@ export async function fetchViews(env: Env, now = new Date(), counters: ViewCount
       due.map((a) => ({ assignmentId: a.id, creatorId: a.creatorId, url: a.postUrl!, network: a.task.network })),
       now,
     );
-    await sendViewMessages(env.JOBS, messages);
+    const unsent = await sendViewMessages(env.JOBS, messages);
+    if (unsent.length) {
+      // Given back: the next run sends them first.
+      await db.taskAssignment.updateMany({ where: { id: { in: unsent } }, data: { viewsFetchedAt: null } });
+      throw new Error(`${unsent.length} posts could not be put in the queue`);
+    }
     return due.length;
   }
   let read = 0;

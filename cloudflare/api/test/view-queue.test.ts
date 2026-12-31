@@ -5,7 +5,7 @@ import { prismaFor } from "../src/db";
 import type { Env } from "../src/env";
 import { fetchViews } from "../src/post-jobs";
 import type { ViewCounter } from "../src/view-counters";
-import { consumeFailedJobs, consumeJobs, readViews, viewMessages, type JobMessage, type ViewsMessage } from "../src/view-queue";
+import { consumeFailedJobs, consumeJobs, readViews, sendGroups, sendViewMessages, viewMessages, type JobMessage, type ViewsMessage } from "../src/view-queue";
 import { makeUser } from "./helpers";
 
 // Step 3 of the audit: view counts through Cloudflare Queues.
@@ -135,6 +135,31 @@ describe("view counts through the queue", () => {
     expect(outcome).toEqual(["ackAll"]);
     const row = await env.DB.prepare(`SELECT "message" FROM "OpsAlert" WHERE "key" = 'file viewzo-jobs'`).first<{ message: string }>();
     expect(row?.message).toContain("TIKTOK");
+  });
+
+  it("keeps every sendBatch under 100 messages and 256 KB", () => {
+    const posts = Array.from({ length: 10_000 }, (_, i) => ({
+      assignmentId: crypto.randomUUID().replaceAll("-", ""),
+      creatorId: crypto.randomUUID(),
+      url: `https://loadtest.invalid/p/${crypto.randomUUID()}-${i}`,
+      network: "TELEGRAM",
+    }));
+    const groups = sendGroups(viewMessages(posts, new Date()));
+    expect(groups.flat().flatMap((m) => m.posts)).toHaveLength(10_000);
+    for (const g of groups) {
+      expect(g.length).toBeLessThanOrEqual(100);
+      expect(g.reduce((n, m) => n + JSON.stringify(m).length + 100, 0)).toBeLessThan(256_000);
+    }
+  });
+
+  it("gives the claim back when the queue refuses", async () => {
+    const [post] = await campaignWithPosts("YOUTUBE", 1, () => "https://www.youtube.com/watch?v=refused0001");
+    const refusing = { sendBatch: async () => { throw new Error("queue down"); } } as unknown as Queue<JobMessage>;
+    const on = { ...env, JOBS_QUEUE: "on", JOBS: refusing } as Env;
+    const counter: ViewCounter = { network: "YOUTUBE", enabled: true, count: async () => new Map() };
+    await expect(fetchViews(on, new Date(), [counter])).rejects.toThrow("could not be put in the queue");
+    expect((await db().taskAssignment.findUniqueOrThrow({ where: { id: post.id } })).viewsFetchedAt).toBeNull();
+    expect(await sendViewMessages(refusing, [])).toEqual([]);
   });
 
   it("never makes up views in production", () => {
