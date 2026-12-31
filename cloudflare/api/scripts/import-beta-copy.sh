@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Fills the beta (D1 viewzo-beta) with a daily copy of production, as made by
 # the Worker itself (src/backup.ts, bucket viewzo-copies). Since 13 December
-# 2026 production runs on D1 and no PostgreSQL backup is made any more: this
-# replaces import-beta.sh for the load tests of step 1.
+# 2026 production runs on D1 and no PostgreSQL backup is made any more.
 #
 #   bash scripts/import-beta-copy.sh                 newest copy (today or yesterday)
 #   bash scripts/import-beta-copy.sh 2026-12-30      that day's copy

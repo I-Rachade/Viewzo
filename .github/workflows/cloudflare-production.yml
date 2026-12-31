@@ -8,17 +8,11 @@ name: Cloudflare production
 #  restore-test  puts the newest daily copy of the database into an empty
 #            throwaway one and compares them (cloudflare/SAUVEGARDES.md).
 #            viewzo.app is not touched.
-#  purge-old-server  one-off, approved by Rachade on 31 December 2026: deletes
-#            the DNS records that still point to the deleted server (its
-#            addresses are read from the records kept at the cutover), then
-#            R2 viewzo-files/_phase5/, the old PostgreSQL backups
-#            (viewzo-backups/postgres/ and final/) and the bucket
-#            viewzo-backups once empty. Cannot be undone. To be removed
-#            from this file after its run.
 #
 # The migration steps from the old server (prepare, cutover, rollback,
 # retire) were removed after the server was deleted on 13 December 2026;
-# see cloudflare/PLAN-MIGRATION.md.
+# see cloudflare/PLAN-MIGRATION.md. The one-off purge-old-server action
+# (31 December 2026) is gone too.
 #
 # The repository is public and so are these logs: secrets, rows and amounts
 # are never printed, and nothing is kept as artifact.
@@ -28,7 +22,7 @@ on:
       action:
         description: "deploy (main to viewzo.app) or restore-test (check the daily copy)"
         type: choice
-        options: [deploy, restore-test, purge-old-server]
+        options: [deploy, restore-test]
         required: true
   # Only so that GitHub knows the workflow and lets it be started by hand
   # (the default branch of this repository is not main); does nothing.
@@ -158,85 +152,3 @@ jobs:
           cache-dependency-path: cloudflare/api/package-lock.json
       - run: npm ci
       - run: bash scripts/restore-test.sh viewzo-copies | tee -a "$GITHUB_STEP_SUMMARY"
-
-
-  purge-old-server:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'purge-old-server'
-    runs-on: ubuntu-latest
-    environment: production
-    defaults:
-      run:
-        working-directory: .
-    env:
-      ZONE: 20a37ab3c611936180152fc621a3d0dd
-    steps:
-      - name: Delete the traces of the old server
-        run: |
-          set -euo pipefail
-          api=https://api.cloudflare.com/client/v4
-          acc="$CLOUDFLARE_ACCOUNT_ID"
-          cf() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$@"; }
-          # Jurisdiction header of a bucket ("" or "eu"), or "none" if it does not exist.
-          juris() {
-            if [ "$(cf -o /dev/null -w '%{http_code}' "$api/accounts/$acc/r2/buckets/$1")" = 200 ]; then echo ""; return; fi
-            if [ "$(cf -o /dev/null -w '%{http_code}' -H 'cf-r2-jurisdiction: eu' "$api/accounts/$acc/r2/buckets/$1")" = 200 ]; then echo eu; return; fi
-            echo none
-          }
-          keys() { # bucket jurisdiction prefix
-            local cursor="" out
-            while :; do
-              out=$(cf -H "cf-r2-jurisdiction: ${2:-default}" "$api/accounts/$acc/r2/buckets/$1/objects?prefix=$3&per_page=1000${cursor:+&cursor=$cursor}")
-              echo "$out" | jq -e .success > /dev/null || { echo "::error::cannot list $1/$3"; echo "$out" | jq -c .errors; exit 1; }
-              echo "$out" | jq -r '.result[].key'
-              cursor=$(echo "$out" | jq -r '.result_info.cursor // empty')
-              [ "$(echo "$out" | jq -r '.result_info.is_truncated // false')" = true ] && [ -n "$cursor" ] || break
-            done
-          }
-          del() { # bucket jurisdiction key
-            local k; k=$(jq -rn --arg k "$3" '$k|@uri')
-            cf -X DELETE -H "cf-r2-jurisdiction: ${2:-default}" "$api/accounts/$acc/r2/buckets/$1/objects/$k" | jq -e .success > /dev/null || { echo "::error::cannot delete $1/$3"; exit 1; }
-          }
-
-          # 1. DNS records that still point to the server.
-          fj=$(juris viewzo-files)
-          [ "$fj" != none ] || { echo "::error::bucket viewzo-files not found"; exit 1; }
-          keys viewzo-files "$fj" _phase5/ > /tmp/k
-          if grep -qx _phase5/dns-records.json /tmp/k; then
-            cf -H "cf-r2-jurisdiction: ${fj:-default}" "$api/accounts/$acc/r2/buckets/viewzo-files/objects/_phase5%2Fdns-records.json" > /tmp/old.json
-            jq -r '.. | objects | select(.type? == "A" or .type? == "AAAA") | .content' /tmp/old.json | sort -u > /tmp/ips
-            while read -r ip; do echo "::add-mask::$ip"; done < /tmp/ips
-            echo "Server addresses found in the kept records: $(wc -l < /tmp/ips)"
-            n=0
-            while read -r ip; do
-              cf "$api/zones/$ZONE/dns_records?content=$ip&per_page=100" | jq -r '.result[] | "\(.id) \(.type) \(.name)"' > /tmp/recs
-              while read -r id type name; do
-                cf -X DELETE "$api/zones/$ZONE/dns_records/$id" | jq -e .success > /dev/null || { echo "::error::cannot delete DNS $type $name"; exit 1; }
-                echo "DNS deleted: $type $name" | tee -a "$GITHUB_STEP_SUMMARY"; n=$((n+1))
-              done < /tmp/recs
-            done < /tmp/ips
-            echo "DNS records deleted: $n" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No kept DNS records in R2; DNS not checked" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
-          # 2. R2 viewzo-files/_phase5/.
-          keys viewzo-files "$fj" _phase5/ > /tmp/k
-          n=0; while read -r k; do [ -n "$k" ] || continue; del viewzo-files "$fj" "$k"; n=$((n+1)); done < /tmp/k
-          echo "viewzo-files/_phase5/: $n objects deleted" | tee -a "$GITHUB_STEP_SUMMARY"
-
-          # 3. Old PostgreSQL backups, then the bucket once empty.
-          bj=$(juris viewzo-backups)
-          if [ "$bj" = none ]; then echo "Bucket viewzo-backups: already gone" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          for prefix in postgres/ final/; do
-            keys viewzo-backups "$bj" "$prefix" > /tmp/k
-            n=0; while read -r k; do [ -n "$k" ] || continue; del viewzo-backups "$bj" "$k"; n=$((n+1)); done < /tmp/k
-            echo "viewzo-backups/$prefix: $n objects deleted" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-          keys viewzo-backups "$bj" "" > /tmp/k
-          left=$(grep -c . /tmp/k || true)
-          if [ "$left" = 0 ]; then
-            cf -X DELETE -H "cf-r2-jurisdiction: ${bj:-default}" "$api/accounts/$acc/r2/buckets/viewzo-backups" | jq -e .success > /dev/null || { echo "::error::cannot delete bucket viewzo-backups"; exit 1; }
-            echo "Bucket viewzo-backups deleted" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Bucket viewzo-backups kept: $left other objects (prefixes: $(cut -d/ -f1 /tmp/k | sort -u | tr '\n' ' '))" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
