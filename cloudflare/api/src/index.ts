@@ -15,6 +15,7 @@ import { report } from "./report";
 import { connectionCallbacks, connections } from "./connections";
 import { report as reportProblem, routeOf } from "./alerts";
 import { scheduled } from "./jobs";
+import { consumeFailedJobs, consumeJobs, type JobMessage } from "./view-queue";
 import { me } from "./me";
 import { modules, staffModules } from "./modules";
 import { staffBrand } from "./brand-accounts";
@@ -162,4 +163,10 @@ app.onError((err, c) => {
   return c.json({ statusCode: 500, message: "Internal server error" }, 500);
 });
 
-export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;
+// Step 3: the queue viewzo-jobs and its queue of failures (src/view-queue.ts).
+async function queue(batch: MessageBatch<JobMessage>, env: Env) {
+  if (batch.queue.endsWith("-echecs")) return consumeFailedJobs(batch, env);
+  return consumeJobs(batch, env);
+}
+
+export default { fetch: app.fetch, scheduled, queue } satisfies ExportedHandler<Env, JobMessage>;

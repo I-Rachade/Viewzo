@@ -14,5 +14,6 @@ export function productionProblems(env: Env): string[] {
     if ((env[key] ?? "").length < 32) problems.push(`${key} must be at least 32 characters`);
   }
   if (env.RATE_LIMITS === "off") problems.push("RATE_LIMITS=off removes the limits on codes and passwords");
+  if (env.FAKE_VIEW_COUNTER) problems.push("FAKE_VIEW_COUNTER makes up views: load tests of the beta only");
   return problems;
 }
