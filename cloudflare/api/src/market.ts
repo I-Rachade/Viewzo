@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { publicCache } from "./public-cache";
 import { Hono } from "hono";
 import { fillContacts } from "./accounts";
 import { auditStatement } from "./audit";
@@ -601,7 +602,6 @@ async function product(env: Env, id: string) {
     },
   });
   if (!p) fail(404, "Produit introuvable");
-  await env.DB.prepare(`UPDATE "LiveProduct" SET "views" = "views" + 1 WHERE "id" = ?`).bind(id).run();
   const more = await db.liveProduct.findMany({
     where: { ...VISIBLE, sellerId: p.sellerId, id: { not: id } },
     orderBy: { createdAt: "desc" },
@@ -1275,10 +1275,21 @@ market.post("/orders/track", limit("CHECK_LIMIT"), async (c) => {
   return c.json(await trackOrder(prismaFor(c.env), dto.code, dto.phone));
 });
 
-market.get("/categories", async (c) => c.json(await categories(prismaFor(c.env))));
-market.get("/stats", async (c) => c.json(await stats(prismaFor(c.env))));
-market.get("/products", async (c) => c.json(await products(c.env, marketQuery(c.req.query()))));
-market.get("/products/:id", async (c) => c.json(await product(c.env, uuidParam(c.req.param("id")))));
+// Public reads: the same answer for everyone, kept a minute by Cloudflare (src/public-cache.ts).
+market.get("/categories", publicCache(60), async (c) => c.json(await categories(prismaFor(c.env))));
+market.get("/stats", publicCache(60), async (c) => c.json(await stats(prismaFor(c.env))));
+market.get("/products", publicCache(60), async (c) => c.json(await products(c.env, marketQuery(c.req.query()))));
+// Each visit of a product counts, even when the page comes from the cache.
+market.get(
+  "/products/:id",
+  async (c, next) => {
+    const id = uuidParam(c.req.param("id"));
+    await next();
+    if (c.res.status === 200) await c.env.DB.prepare(`UPDATE "LiveProduct" SET "views" = "views" + 1 WHERE "id" = ?`).bind(id).run();
+  },
+  publicCache(60),
+  async (c) => c.json(await product(c.env, uuidParam(c.req.param("id")))),
+);
 
 market.post("/products/:id/order", limit("CHECK_LIMIT"), async (c) => {
   const id = uuidParam(c.req.param("id"));
@@ -1291,12 +1302,12 @@ market.post("/products/:id/order", limit("CHECK_LIMIT"), async (c) => {
   return c.json(await order(c.env, id, dto, clientIp(c.req.raw)));
 });
 
-market.get("/shops", async (c) => {
+market.get("/shops", publicCache(60), async (c) => {
   const q = marketQuery(c.req.query());
   return c.json(await shops(c.env, { country: q.country, q: q.q, page: q.page }));
 });
 
-market.get("/shops/:slug", async (c) => c.json(await shop(c.env, c.req.param("slug").toLowerCase())));
+market.get("/shops/:slug", publicCache(60), async (c) => c.json(await shop(c.env, c.req.param("slug").toLowerCase())));
 
 market.post("/reports", limit("CHECK_LIMIT"), async (c) => {
   const dto = await body<{ productId?: string; shopId?: string; reason: string }>(c, {

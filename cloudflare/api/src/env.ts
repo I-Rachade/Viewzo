@@ -105,6 +105,8 @@ export interface Env {
   D1_DATABASE_ID?: string;
   /** "on": reads may come from D1 read replicas (src/replicas.ts). */
   D1_REPLICAS?: string;
+  /** "on": public reads go through Cloudflare's cache (src/public-cache.ts). */
+  PUBLIC_CACHE?: string;
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { publicCache } from "./public-cache";
 import { auditStatement } from "./audit";
 import { requireAuth, type AuthVars } from "./auth";
 import { dbDate, prismaFor, type Db } from "./db";
@@ -495,11 +496,12 @@ export async function setHidden(env: Env, actor: StaffActor, liveId: string, hid
 export const marketLives = new Hono<{ Bindings: Env }>();
 marketLives.use("*", requireModule("MARKETPLACE"));
 
-marketLives.get("/", async (c) => {
+// Lives start and end: the programme is kept 30 s only (src/public-cache.ts).
+marketLives.get("/", publicCache(30), async (c) => {
   const query = check<{ country?: string }>(c.req.query(), { country: { optional: true, rules: [matches(/^[A-Za-z]{2}$/)] } });
   return c.json(await programme(c.env, query));
 });
-marketLives.get("/:id", async (c) => c.json(await one(c.env, uuidParam(c.req.param("id")))));
+marketLives.get("/:id", publicCache(30), async (c) => c.json(await one(c.env, uuidParam(c.req.param("id")))));
 
 /** Under /me/market: reminders (any signed-in user), the seller's lives and bookings. */
 export const sellerLives = new Hono<{ Bindings: Env; Variables: AuthVars }>();
