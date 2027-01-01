@@ -17,6 +17,7 @@ import { sendLiveReminders } from "./market-lives";
 import { eraseFiles } from "./account-deletion";
 import { purgeStaleUploads } from "./campaign-uploads";
 import { sendNotificationMails } from "./notification-mails";
+import { sendPushes } from "./push";
 import { eraseOldCaptures, eraseOldIdentityChecks } from "./retention";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { allAccountD1s, shardsOn } from "./shards";
@@ -117,6 +118,7 @@ async function runMinuteJobs(env: Env, now: Date) {
     // Comptes Marque: posts released at the start of their window, late ones followed.
     ["brandQueue", () => brandQueueJobs(env, now)],
     ["notificationMails", () => sendNotificationMails(env, now)],
+    ["pushes", () => sendPushes(env, now)],
   ]);
 }
 

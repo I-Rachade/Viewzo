@@ -33,6 +33,10 @@ npm run dev          # http://localhost:8787
 
 Das CI prüft, dass Schema und Migrationen übereinstimmen (`npm run db:check`), dass keine Migration aus `main` nachträglich geändert wurde und dass eine Sicherung sich in eine leere Datenbank zurückspielen lässt (`npm run restore:rehearse`).
 
+## Push-Benachrichtigungen
+
+`src/push.ts` schickt Benachrichtigungen, deren Kanal „App“ an ist, per Firebase Cloud Messaging (HTTP v1) an die Android-App. `notify()` markiert sie nur (`pushDue`), der Minuten-Cron schickt bis zu 100 pro Kontobasis und Minute; älter als eine Stunde fallen sie weg (die Glocke hat sie trotzdem). Das Token des Geräts steht an der Sitzung (`Session.pushToken`), Firebase-Ablehnungen 400/404 löschen es. Eingeschaltet mit dem Secret `FCM_SERVICE_ACCOUNT` (JSON-Schlüssel eines Dienstkontos des Firebase-Projekts), zuerst auf der Beta: `npx wrangler secret put FCM_SERVICE_ACCOUNT --env beta`. Ohne das Secret wird nichts markiert und nichts geschickt.
+
 ## Online stellen
 
 Ein Merge auf `main` geht auf die Beta (beta.viewzo.app). Auf viewzo.app kommt er erst mit dem Workflow „Cloudflare production“, Aktion `deploy`.
