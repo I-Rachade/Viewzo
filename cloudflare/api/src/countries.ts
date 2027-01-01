@@ -61,6 +61,17 @@ countries.get("/coming", async (c) => {
   return c.json(rows.map((r) => r.code));
 });
 
+// Country of the visit, as Cloudflare sees it, so the home page can show the
+// visitor's own country first. Nothing is stored, nothing is cached.
+countries.get("/here", (c) => {
+  const cf = (c.req.raw as { cf?: { country?: unknown } }).cf;
+  const raw = typeof cf?.country === "string" ? cf.country : c.req.header("cf-ipcountry");
+  const code = raw?.toUpperCase();
+  c.header("Cache-Control", "private, no-store");
+  // XX: unknown, T1: Tor.
+  return c.json({ country: code && /^[A-Z]{2}$/.test(code) && code !== "XX" && code !== "T1" ? code : null });
+});
+
 // Someone from a country that is not open leaves a number (or an e-mail and
 // the country) to be told when it opens. Sending it twice changes nothing.
 countries.post("/waitlist", limit("CHECK_LIMIT"), async (c) => {
