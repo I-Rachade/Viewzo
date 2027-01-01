@@ -17,6 +17,10 @@ export default function BrandWatchPage() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const { ask, dialog } = useAsk();
+  // The views the team counted, per post. The AI's reading only fills the box:
+  // the team checks it on the network before validating.
+  const [counted, setCounted] = useState<Record<string, string>>({});
+  const suggested = (p: BrandWatch["posts"][number]) => String(p.check?.reading?.views ?? "");
 
   const load = useCallback(() => brandMeasureApi.watch().then(setData, (e) => setError((e as Error).message)), []);
   useEffect(() => {
@@ -34,10 +38,16 @@ export default function BrandWatchPage() {
   }
 
   async function verify(post: BrandWatch["posts"][number], approve: boolean) {
+    const typed = counted[post.id] ?? suggested(post);
+    const views = typed.trim() === "" ? NaN : Number(typed);
+    if (approve && (!Number.isInteger(views) || views < 0)) {
+      setToast("Indique les vues que tu as comptées sur la publication");
+      return;
+    }
     const reason = await ask({
       title: approve ? "Valider la publication" : "Refuser la publication",
       text: approve
-        ? `La paie de la publication est créditée au créateur maintenant, le bonus vues au bout de 30 jours. Vues actuelles : ${count(post.views)}.`
+        ? `La paie de la publication est créditée au créateur maintenant, le bonus vues au bout de 30 jours, sur les ${count(views)} vues que tu as comptées.`
         : "Rien n’est payé. Le créateur lit ta raison.",
       action: approve ? "Valider" : "Refuser",
       danger: !approve,
@@ -49,7 +59,7 @@ export default function BrandWatchPage() {
       },
     });
     if (reason === null) return;
-    await run(() => brandMeasureApi.verify(post.id, { approve, reason }), approve ? "Publication validée" : "Publication refusée");
+    await run(() => brandMeasureApi.verify(post.id, approve ? { approve, views, reason } : { approve, reason }), approve ? "Publication validée" : "Publication refusée");
   }
 
   async function resume(id: string) {
@@ -134,6 +144,19 @@ export default function BrandWatchPage() {
                           {c.message}
                         </small>
                       ))}
+                  </td>
+                  <td data-label="Vues comptées">
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      aria-label={`Vues comptées pour @${p.account.handle ?? ""}`}
+                      placeholder="Vues comptées"
+                      value={counted[p.id] ?? suggested(p)}
+                      onChange={(e) => setCounted((c) => ({ ...c, [p.id]: e.target.value }))}
+                      style={{ width: "8rem" }}
+                    />
+                    {p.check?.reading?.views != null && <small style={{ display: "block" }}>Lu par l’IA : {count(p.check.reading.views)}, à vérifier</small>}
                   </td>
                   <td className="end">
                     {p.url && (

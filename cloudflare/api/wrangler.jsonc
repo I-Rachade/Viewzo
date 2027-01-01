@@ -84,6 +84,8 @@
         "PUBLIC_CACHE": "on",
         // Step 3: the cron claims the posts, the queue reads them.
         "JOBS_QUEUE": "on",
+        // Monthly cap on the AI, in dollars (src/ai-budget.ts).
+        "AI_MONTHLY_CAP_USD": "300",
         // Load test of the queue: posts on loadtest.invalid get made-up views.
         "FAKE_VIEW_COUNTER": "on",
         // Load test of the mails: mails to loadtest.invalid are only waited for.
@@ -156,7 +158,7 @@
       // D1_REPLICAS: reads from D1 read replicas (src/replicas.ts); "off" here
       // and a deploy sends every query to the primary again, nothing lost.
       // PUBLIC_CACHE "off" here and a deploy: every public read goes to D1 again.
-      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID", "JOBS_QUEUE": "on", "D1_REPLICAS": "on", "PUBLIC_CACHE": "on" },
+      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID", "JOBS_QUEUE": "on", "D1_REPLICAS": "on", "PUBLIC_CACHE": "on", "AI_MONTHLY_CAP_USD": "300" },
       // The production workflow creates both queues; 3 tries, then the queue of
       // failures alerts the team. At most 10 consumers, for the networks' API limits.
       "queues": {

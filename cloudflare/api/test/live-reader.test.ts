@@ -279,8 +279,8 @@ describe("live reader", () => {
     const client = {
       beta: {
         messages: {
-          create: async (req: { messages: { content: string }[] }) => {
-            requests.push(req.messages[0]);
+          create: async (req: { messages: { content: { text: string }[] }[] }) => {
+            requests.push({ content: req.messages[0].content.map((b) => b.text).join("\n\n") });
             return answer;
           },
         },
@@ -331,5 +331,45 @@ describe("live reader", () => {
     classifier.add({ id: "c5", user: "afi", nickname: "Afi", text: "Moov Money ça marche ?", at: 5 });
     await classifier.stop();
     expect(results.slice(3).map((r) => r.intent)).toEqual(["question_livraison", "question_livraison"]);
+  });
+
+  it("counts what each batch used, and reads by keywords once the month's AI cap is reached", async () => {
+    let calls = 0;
+    const client = {
+      beta: {
+        messages: {
+          create: async () => {
+            calls++;
+            return {
+              stop_reason: "end_turn",
+              usage: { input_tokens: 3_000, output_tokens: 400 },
+              content: [{ type: "text", text: JSON.stringify({ results: [{ id: "c1", intent: "achat", cart_changed: false, cart: [], reply: null }] }) }],
+            };
+          },
+        },
+      },
+    };
+    let allowed = true;
+    const usages: unknown[] = [];
+    const results: IntentResult[] = [];
+    const classifier = new IntentClassifier({
+      client: client as never,
+      model: "claude-haiku-5-5",
+      getCatalog: async () => [],
+      getCustomers: async () => [],
+      onResult: async (_c, r) => {
+        results.push(r);
+      },
+      allowAi: async () => allowed,
+      onUsage: (u) => usages.push(u),
+    });
+    classifier.add({ id: "c1", user: "ama", nickname: "Ama", text: "je prends", at: 1 });
+    await classifier.stop();
+    expect(usages).toEqual([{ input_tokens: 3_000, output_tokens: 400 }]);
+    allowed = false;
+    classifier.add({ id: "c2", user: "kossi", nickname: "Kossi", text: "Je prends 2 pagnes", at: 2 });
+    await classifier.stop();
+    expect(calls).toBe(1);
+    expect(results.map((r) => r.by)).toEqual(["IA", "mots-clés"]);
   });
 });

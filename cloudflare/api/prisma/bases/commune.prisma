@@ -148,6 +148,7 @@ enum ViewSource {
   CREATOR // declared with a proof
   STAFF // entered by the team
   API // read from the platform
+  AI // read by the AI on a capture: a hint for the team, never counted for pay
 }
 
 enum PostReviewAction {

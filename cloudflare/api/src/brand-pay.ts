@@ -65,7 +65,8 @@ export function isEarningClosed(publishedAt: Date, now = new Date()) {
 
 /**
  * Views that count for a post: the highest verified reading taken inside its
- * 30 days. Readings after day 30 are ignored, so a late count cannot raise a
+ * 30 days (the team's count or the platform's, never the AI's reading of a
+ * capture). Readings after day 30 are ignored, so a late count cannot raise a
  * fixed pay, and a lower later reading cannot take money back.
  */
 export function countedViews(
@@ -79,6 +80,8 @@ export function countedViews(
   for (const r of readings) if (r.source === "STAFF" && r.takenAt.getTime() > staffAt) staffAt = r.takenAt.getTime();
   let best = 0;
   for (const r of readings) {
+    // A number the AI read on a capture is only a hint for the team: it never pays.
+    if (r.source === "AI") continue;
     const t = r.takenAt.getTime();
     if (t < staffAt) continue;
     if (t >= publishedAt.getTime() && t <= end && r.views > best) best = Math.floor(r.views);
