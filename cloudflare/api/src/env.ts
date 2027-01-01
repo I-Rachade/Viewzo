@@ -104,6 +104,14 @@ export interface Env {
   // Account > D1 > Edit: an export locks the database while it runs.
   // CLOUDFLARE_ACCOUNT_ID (above) is shared with the mails.
   D1_EXPORT_TOKEN?: string;
+  // Big files sent straight from the browser to R2 (src/direct-upload.ts):
+  // an R2 API token with Object Read & Write on the FILES bucket.
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
+  R2_FILES_BUCKET?: string;
+  R2_JURISDICTION?: string;
+  /** "off": every part through the Worker again, even with the token set. */
+  DIRECT_UPLOADS?: string;
   D1_DATABASE_ID?: string;
   /** "on": reads may come from D1 read replicas (src/replicas.ts). */
   D1_REPLICAS?: string;
@@ -114,6 +122,9 @@ export interface Env {
   EULER_API_KEY?: string;
   // Lives (src/live-*.ts): Claude reads the buyers in the comments.
   ANTHROPIC_API_KEY?: string;
+  // Push notifications to the app (src/push.ts): the JSON key of a Firebase
+  // service account. Without it, nothing is pushed.
+  FCM_SERVICE_ACCOUNT?: string;
   // Model reading brand post captures (Comptes marque), default claude-haiku-5-5.
   BRAND_CAPTURE_MODEL?: string;
   // Withdrawal minimum once Comptes marque is open (default 500 FCFA).

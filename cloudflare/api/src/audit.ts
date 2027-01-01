@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
+import { archivedMonths, monthArchive } from "./audit-archive";
 import { requireAuth } from "./auth";
+import { fail } from "./errors";
 import { prismaFor } from "./db";
 import type { Env } from "./env";
 import { actionsOf, describe, JOURNAL_GROUPS, type JournalGroup } from "./journal";
@@ -103,4 +105,22 @@ audit.get("/journal", async (c) => {
     take: JOURNAL_PAGE + 1,
   });
   return c.json({ items: await describe(c.env, rows.slice(0, JOURNAL_PAGE)), more: rows.length > JOURNAL_PAGE });
+});
+
+/** Months moved out of D1 (src/audit-archive.ts), newest first. */
+audit.get("/archives", async (c) => c.json(await archivedMonths(c.env)));
+
+/** One archived month as one .jsonl.gz: a line per journal row, as stored. */
+audit.get("/archives/:month", async (c) => {
+  const month = c.req.param("month");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) fail(400, "Mois attendu sous la forme 2026-06");
+  const stream = await monthArchive(c.env, month);
+  if (!stream) fail(404, "Aucune archive pour ce mois");
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/gzip",
+      "Content-Disposition": `attachment; filename="viewzo-journal-${month}.jsonl.gz"`,
+      "Cache-Control": "no-store",
+    },
+  });
 });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { JournalEntry, JournalGroup, staffApi } from "@/lib/api";
+import { JournalArchive, JournalEntry, JournalGroup, staffApi } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { dayTime } from "@/lib/format";
 import { Filters } from "../../_ui/filters";
@@ -179,6 +179,77 @@ function Journal() {
           Voir les précédentes
         </button>
       )}
+      <Archives />
     </div>
+  );
+}
+
+const MONTH = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthName = (m: string) => MONTH.format(new Date(`${m}-01T00:00:00Z`));
+
+/** The journal's months older than six, kept in the copies bucket for 10 years. */
+function Archives() {
+  const [months, setMonths] = useState<JournalArchive[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    staffApi.journalArchives().then(setMonths, (e) => setError((e as Error).message));
+  }, []);
+
+  async function download(month: string) {
+    setBusy(month);
+    setError(null);
+    try {
+      const blob = await staffApi.journalArchive(month);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `viewzo-journal-${month}.jsonl.gz`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (!months?.length && !error) return null;
+  return (
+    <section className="panel">
+      <h2>Archives</h2>
+      <p className="muted">
+        Après six mois, les actions quittent la base et sont rangées par mois, gardées
+        10 ans sans modification possible.
+      </p>
+      {error && (
+        <p className="note refused" role="alert">
+          {error}
+        </p>
+      )}
+      {!!months?.length && (
+        <table className="lines">
+          <tbody>
+            {months.map((m) => (
+              <tr key={m.month}>
+                <td>{monthName(m.month)}</td>
+                <td className="muted">{m.rows.toLocaleString("fr-FR")} actions</td>
+                <td>
+                  <button
+                    type="button"
+                    className="small secondary"
+                    disabled={busy !== null}
+                    onClick={() => download(m.month)}
+                  >
+                    {busy === m.month ? "Téléchargement…" : "Télécharger"}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

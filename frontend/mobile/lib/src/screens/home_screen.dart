@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../api_client.dart';
+import '../push.dart';
 import '../session.dart';
 import '../store.dart';
 import '../ui/links.dart';
@@ -64,6 +65,7 @@ class _HomeScreenState extends State<HomeScreen>
   UserView? _user;
   // Made once the person may use the app: terms accepted, number confirmed.
   AppStore? _store;
+  PushLink? _pushLink;
   bool _offline = false;
   _Tab _tab = _Tab.home;
   // Tabs are built the first time they are opened, then kept.
@@ -97,6 +99,7 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void dispose() {
     _lifecycle.dispose();
+    _pushLink?.stop();
     _fade.dispose();
     _store?.dispose();
     super.dispose();
@@ -109,6 +112,11 @@ class _HomeScreenState extends State<HomeScreen>
       ..go = _go
       ..addListener(_changed)
       ..refreshTodo();
+    _pushLink = PushLink.start(
+      _api,
+      open: _go,
+      onMessage: () => _store?.refreshTodo(),
+    );
   }
 
   void _changed() {

@@ -17,7 +17,9 @@ import { sendLiveReminders } from "./market-lives";
 import { eraseFiles } from "./account-deletion";
 import { purgeStaleUploads } from "./campaign-uploads";
 import { sendNotificationMails } from "./notification-mails";
+import { sendPushes } from "./push";
 import { eraseOldCaptures, eraseOldIdentityChecks } from "./retention";
+import { archiveAuditLog } from "./audit-archive";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { allAccountD1s, shardsOn } from "./shards";
 import { dbDate } from "./wallet";
@@ -63,7 +65,8 @@ export async function runJobs(env: Env, now = new Date()) {
  * every 5 minutes), Zedeka deliveries whose webhook was missed
  * (market-delivery.service.ts every 5 minutes), orphan campaign files, captures at the end
  * of their keeping time (src/retention.ts), files of deleted accounts, and the
- * daily backup (src/backup.ts), and the nightly check of the books (src/books.ts). One failing step does not stop the others; the
+ * daily backup (src/backup.ts), the nightly check of the books (src/books.ts), and the journal's old months
+ * sent to R2 (src/audit-archive.ts). One failing step does not stop the others; the
  * team is told (src/alerts.ts).
  */
 export async function runAllJobs(env: Env, now = new Date()) {
@@ -86,6 +89,8 @@ export async function runAllJobs(env: Env, now = new Date()) {
     // The account and feed bases, with SHARDS on (src/shards.ts).
     ["backupBases", () => backupBases(env, now)],
     ["backupFiles", () => backupFiles(env, now)],
+    // Journal rows older than 6 months, to R2, once the day's copy exists.
+    ["auditArchive", () => archiveAuditLog(env, now)],
     ["books", () => nightlyBooks(env, now)],
     ["databaseSize", () => checkDatabaseSize(env, now)],
     ["brandWarmups", async () => ((await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? warmupJobs(env, now) : "off")],
@@ -117,6 +122,7 @@ async function runMinuteJobs(env: Env, now: Date) {
     // Comptes Marque: posts released at the start of their window, late ones followed.
     ["brandQueue", () => brandQueueJobs(env, now)],
     ["notificationMails", () => sendNotificationMails(env, now)],
+    ["pushes", () => sendPushes(env, now)],
   ]);
 }
 
