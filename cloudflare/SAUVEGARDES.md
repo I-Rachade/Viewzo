@@ -9,8 +9,9 @@ Chaque jour après 2 h UTC, l'API (`api/src/backup.ts`) écrit dans un second st
 | Toute la base, en un seul instant | `db/AAAA-MM-JJ.sql.gz`, avec le nombre de lignes par table dans `db/AAAA-MM-JJ.json` | 35 jours. Pendant 30 jours, personne ne peut l'effacer ni la modifier |
 | Avec plusieurs bases (`SHARDS=on`) : chaque base de comptes et la base du flux | `db/AAAA-MM-JJ.accounts-0.sql.gz` … `accounts-7`, `db/AAAA-MM-JJ.flux.sql.gz`, chacune avec son `.json` | comme la base commune |
 | Tous les fichiers (captures, vidéos de campagne, photos des boutiques) | `files/…` | tant que le fichier existe, puis 30 jours après sa suppression |
+| Le journal d'audit de plus de 6 mois, qui quitte alors la base (`api/src/audit-archive.ts`) | `audit/AAAA-MM/….jsonl.gz`, une ligne par action telle qu'elle était dans la base ; page Journal › Archives pour télécharger un mois | 10 ans. Personne ne peut l'effacer ni le modifier pendant ce temps |
 
-Une copie manquée est refaite toute seule 10 minutes plus tard.
+Une copie manquée est refaite toute seule 10 minutes plus tard. L'archive du journal ne commence qu'une fois la copie du jour faite, et n'efface une ligne de la base qu'après avoir relu et vérifié son fichier.
 
 **Grande base : passer à l'export de Cloudflare.** Sans réglage, l'API construit la copie dans sa propre mémoire (128 Mo), ce qui ne convient qu'à une petite base : une alerte « backup.size » prévient quand il est temps. Avec le secret `D1_EXPORT_TOKEN`, elle demande l'export officiel de D1 et l'envoie par morceaux, compressé, dans le même stockage, au même format (`db/AAAA-MM-JJ.sql.gz` et `.json`). Pour l'activer, une fois :
 
