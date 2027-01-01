@@ -25,6 +25,8 @@ export interface RiskInput {
   audience: { followers: number | null; avgStatusViews: number | null } | null;
   // Screenshots of this post also sent for another post.
   duplicateImages: number;
+  // Screenshots nearly identical (visual fingerprint) to another post's.
+  nearDuplicateImages?: number;
   // Other creators who sent proofs from the same phone or connection.
   sharedDeviceCreators: number;
   history: { reviewed: number; rejected: number };
@@ -153,6 +155,13 @@ export function assessRisk(input: RiskInput) {
       'DUPLICATE_IMAGE',
       'HIGH',
       'Une capture identique a déjà été envoyée pour une autre publication',
+    );
+  }
+  if (!input.duplicateImages && input.nearDuplicateImages) {
+    add(
+      'NEAR_DUPLICATE_IMAGE',
+      'HIGH',
+      'Une capture quasi identique (réenregistrée ou recompressée) a déjà été envoyée pour une autre publication',
     );
   }
   if (

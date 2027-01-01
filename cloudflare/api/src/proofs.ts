@@ -10,6 +10,7 @@ import { fail } from "./errors";
 import { MAX_PROOFS_PER_POST, proofSignatureMatches } from "./proof-views";
 import { clientIp } from "./ratelimit";
 import { scheduleFraudRead, storedReading } from "./fraud-reading";
+import { hashBands, hashDistance, meaningfulHash, NEAR_DUPLICATE_BITS, visualHash } from "./image-hash";
 import { assessRisk, linkMatchesNetwork } from "./risk";
 import { body, check, isDateString, isInt, isUrl, max, maxLength, min, uuidParam } from "./validate";
 
@@ -92,6 +93,53 @@ async function explainRefused(env: Env, assignmentId: string): Promise<never> {
   fail(400, TOO_MANY);
 }
 
+const NEAR_WINDOW = 90 * 24 * HOUR;
+
+/** Proofs of other posts, of the last 90 days, whose image is nearly the same. */
+async function nearDuplicateProofs(env: Env, proofs: { id: string; visualHash: string | null }[], own: { assignmentId?: string; brandPostId?: string }) {
+  const hashes = proofs.map((p) => p.visualHash).filter((h): h is string => !!h && meaningfulHash(h));
+  if (!hashes.length) return [];
+  const db = prismaFor(env);
+  const bands = [...new Set(hashes.flatMap(hashBands))];
+  const found = await db.visualHashBand.findMany({
+    where: { value: { in: bands }, proofId: { notIn: proofs.map((p) => p.id) } },
+    select: { proofId: true },
+    distinct: ["proofId"],
+    take: 200,
+  });
+  if (!found.length) return [];
+  const candidates = await db.postProof.findMany({
+    where: {
+      id: { in: found.map((f) => f.proofId) },
+      uploadedAt: { gte: new Date(Date.now() - NEAR_WINDOW) },
+      NOT: own.assignmentId ? { assignmentId: own.assignmentId } : { brandPostId: own.brandPostId },
+    },
+    select: { id: true, assignmentId: true, visualHash: true },
+  });
+  return candidates.filter((c) => c.visualHash && hashes.some((h) => hashDistance(h, c.visualHash!) <= NEAR_DUPLICATE_BITS));
+}
+
+/**
+ * Stores a screenshot's visual fingerprint, then scores again its post and
+ * the posts whose screenshots look the same. Runs after the response.
+ */
+export async function fingerprintProof(env: Env, proofId: string, bytes: Uint8Array, mime: string) {
+  const hash = await visualHash(bytes, mime);
+  if (!hash) return;
+  const proof = await prismaFor(env).postProof.findUnique({ where: { id: proofId }, select: { assignmentId: true } });
+  if (!proof?.assignmentId) return;
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE "PostProof" SET "visualHash" = ? WHERE "id" = ?`).bind(hash, proofId),
+    ...hashBands(hash).map((band) =>
+      env.DB.prepare(`INSERT OR IGNORE INTO "VisualHashBand" ("value", "proofId") SELECT ?, ? WHERE EXISTS (SELECT 1 FROM "PostProof" WHERE "id" = ?)`).bind(band, proofId, proofId),
+    ),
+  ]);
+  if (!meaningfulHash(hash)) return;
+  const near = await nearDuplicateProofs(env, [{ id: proofId, visualHash: hash }], { assignmentId: proof.assignmentId });
+  await refreshRisk(env, proof.assignmentId);
+  for (const id of new Set(near.map((n) => n.assignmentId))) if (id) await refreshRisk(env, id);
+}
+
 /** Recomputes and stores the risk score; returns the signals too. */
 export async function refreshRisk(env: Env, assignmentId: string) {
   const db = prismaFor(env);
@@ -102,7 +150,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
   const hashes = a.proofs.map((p) => p.sha256).filter((h): h is string => !!h);
   const devices = a.proofs.map((p) => p.deviceId).filter((d): d is string => !!d);
   const ips = a.proofs.map((p) => p.ip).filter((d): d is string => !!d);
-  const [duplicateImages, shared, account, reviewed, rejected, past] = await Promise.all([
+  const [duplicateImages, shared, account, reviewed, rejected, past, near] = await Promise.all([
     hashes.length ? db.postProof.count({ where: { sha256: { in: hashes }, OR: [{ assignmentId: { not: a.id } }, { assignmentId: null }] } }) : 0,
     devices.length || ips.length
       ? db.postProof.findMany({
@@ -129,6 +177,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
       select: { validViews: true },
       take: 10,
     }),
+    nearDuplicateProofs(env, a.proofs, { assignmentId: a.id }),
   ]);
   const sharedCreators = new Set(shared.flatMap((s) => (s.assignment ? [s.assignment.creatorId] : [])));
   const result = assessRisk({
@@ -139,6 +188,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
     proofs: a.proofs,
     audience: account,
     duplicateImages,
+    nearDuplicateImages: near.length,
     sharedDeviceCreators: sharedCreators.size,
     history: { reviewed, rejected },
     aiReadings: a.proofs.flatMap((p) => {
@@ -273,6 +323,9 @@ proofs.post("/me/assignments/:id/proofs", requireAuth, requirePhone, async (c) =
     take: 20,
   });
   for (const o of others) if (o.assignmentId) await refreshRisk(env, o.assignmentId);
+  c.executionCtx.waitUntil(
+    fingerprintProof(env, proofId, bytes, type.mime).catch((e) => console.warn(`fingerprint failed: ${(e as Error).message}`)),
+  );
   await scheduleFraudRead(env, proofId, (p) => c.executionCtx.waitUntil(p));
   return c.json({ ok: true }, 201);
 });
