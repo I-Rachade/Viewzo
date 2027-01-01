@@ -5,6 +5,7 @@ import '../api_client.dart';
 import '../session.dart';
 import '../store.dart';
 import '../ui/links.dart';
+import '../ui/offline_banner.dart';
 import '../ui/parts.dart';
 import '../ui/tab_bar.dart';
 import '../ui/theme.dart';
@@ -74,7 +75,9 @@ class _HomeScreenState extends State<HomeScreen>
   );
   // What waits may have changed while the phone was put away.
   late final _lifecycle = AppLifecycleListener(
-    onResume: () => _store?.refreshTodo(),
+    onResume: () => _api.offline.value.isEmpty
+        ? _store?.refreshTodo()
+        : _store?.refreshAll(),
   );
 
   ApiClient get _api => widget.session.api;
@@ -316,19 +319,23 @@ class _HomeScreenState extends State<HomeScreen>
     final store = _store!;
     final tabs = _tabs(store);
     return Scaffold(
-      body: FadeTransition(
-        opacity: CurvedAnimation(parent: _fade, curve: VzMotion.easeOut),
-        child: IndexedStack(
-          index: tabs.indexOf(_tab),
-          children: [
-            for (final tab in tabs)
-              KeyedSubtree(
-                key: ValueKey('${store.mode.name} ${tab.name}'),
-                child: _opened.contains(tab)
-                    ? _build(store, tab)
-                    : const SizedBox.shrink(),
-              ),
-          ],
+      body: OfflineBanner(
+        api: _api,
+        onRetry: store.refreshAll,
+        child: FadeTransition(
+          opacity: CurvedAnimation(parent: _fade, curve: VzMotion.easeOut),
+          child: IndexedStack(
+            index: tabs.indexOf(_tab),
+            children: [
+              for (final tab in tabs)
+                KeyedSubtree(
+                  key: ValueKey('${store.mode.name} ${tab.name}'),
+                  child: _opened.contains(tab)
+                      ? _build(store, tab)
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: ListenableBuilder(
