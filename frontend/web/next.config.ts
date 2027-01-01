@@ -18,7 +18,9 @@ const SECURITY_HEADERS = [
       // Videos read with the member's token play from blob: links (warm-up
       // proofs, the live wall); campaign files come from the API.
       `media-src 'self' blob: ${API_URL}`,
-      `connect-src 'self' ${API_URL}`,
+      // Parts of big campaign files go straight to R2 (EU), with a URL the API
+      // signed for that part alone (cloudflare/api/src/direct-upload.ts).
+      `connect-src 'self' ${API_URL} https://*.eu.r2.cloudflarestorage.com`,
       "font-src 'self' data:",
       "frame-ancestors 'none'",
       "base-uri 'self'",
