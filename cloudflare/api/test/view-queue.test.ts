@@ -94,7 +94,7 @@ describe("view counts through the queue", () => {
     await fetchViews(on, new Date(), [counter]);
     const mine = (sent as ViewsMessage[]).map((m) => m.posts.filter((p) => ids.has(p.assignmentId))).filter((l) => l.length);
     expect(mine.flat()).toHaveLength(23);
-    expect(Math.max(...sent.map((m) => m.posts.length))).toBeLessThanOrEqual(20);
+    expect(Math.max(...(sent as ViewsMessage[]).map((m) => m.posts.length))).toBeLessThanOrEqual(20);
     // Claimed: the posts wait an hour before being sent again.
     const claimed = await db().taskAssignment.findMany({ where: { id: { in: [...ids] } } });
     expect(claimed.every((a) => a.viewsFetchedAt)).toBe(true);

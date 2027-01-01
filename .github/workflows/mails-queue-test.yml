@@ -1,0 +1,119 @@
+name: Mail queue test (beta)
+
+# Step 3 of the audit, lot B: how long the queue takes to send many
+# notification mails. Started by hand only, on the beta only.
+#
+# 1. Adds a notification waiting for its mail to simulated accounts of the
+#    load test, in each of the 8 account bases. Their addresses are on
+#    loadtest.invalid: with FAKE_MAIL=on the beta sends nothing, it only waits
+#    100 ms and marks the notification as read, so the test can count them.
+# 2. Waits for the cron (every minute) to put them in the queue and for the
+#    consumers to "send" them; prints how many are gone each minute.
+# 3. Removes the notifications, even after a failure.
+# Only counts are printed: the log of a public repository.
+on:
+  workflow_dispatch:
+    inputs:
+      mails:
+        description: "Number of simulated mails (split over the 8 account bases)"
+        default: "20000"
+      minutes:
+        description: "How long to wait for all of them at most"
+        default: "30"
+  # Only so that GitHub knows the workflow and lets it be started by hand.
+  push:
+    paths: [.github/workflows/mails-queue-test.yml]
+
+concurrency:
+  group: loadtest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: cloudflare/api
+    shell: bash
+
+jobs:
+  mails:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MAILS: ${{ inputs.mails }}
+      MINUTES: ${{ inputs.minutes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+
+      - name: Beta D1 ids
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
+          test -n "$id" || { echo "::error::viewzo-beta not found: run the Cloudflare beta workflow first"; exit 1; }
+          sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
+          bash scripts/d1-bases.sh beta ids
+
+      - name: Simulated mails
+        run: |
+          per=$(( MAILS / 8 ))
+          for n in 0 1 2 3 4 5 6 7; do
+            npx wrangler d1 execute "viewzo-beta-accounts-$n" --env beta --remote --yes --command "
+              INSERT INTO \"Notification\" (\"id\",\"userId\",\"type\",\"title\",\"body\",\"link\",\"readAt\",\"emailDue\",\"createdAt\")
+              SELECT lower(hex(randomblob(16))), \"id\", 'WITHDRAWAL_UPDATED', 'CHARGE-M', 'Test de charge', NULL, NULL, 1,
+                     strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+              FROM \"User\" WHERE \"email\" LIKE '%@loadtest.invalid' AND \"emailVerifiedAt\" IS NOT NULL LIMIT $per" > /tmp/seed.log 2>&1 \
+              || { grep -iE 'error' /tmp/seed.log | cut -c1-200 | head; exit 1; }
+          done
+          echo "$(( per * 8 )) simulated mails added at $(date -u +%H:%M:%S) UTC" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "TOTAL=$(( per * 8 ))" >> "$GITHUB_ENV"
+
+      - name: Wait for the queue
+        run: |
+          count() {
+            local sum=0
+            for n in 0 1 2 3 4 5 6 7; do
+              c=$(npx wrangler d1 execute "viewzo-beta-accounts-$n" --env beta --remote --json --command \
+                "SELECT COUNT(*) AS n FROM \"Notification\" WHERE \"title\" = 'CHARGE-M' AND \"readAt\" IS NOT NULL" 2> /dev/null \
+                | jq -r '.[0].results[0].n // 0')
+              sum=$(( sum + ${c:-0} ))
+            done
+            echo "$sum"
+          }
+          start=$(date +%s)
+          echo "| minute | mails sent |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for m in $(seq 1 "$MINUTES"); do
+            sleep 45
+            n=$(count)
+            echo "| $m | $n |" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$n" -ge "$TOTAL" ]; then
+              echo "All $TOTAL mails sent in $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::warning::not all mails were sent within $MINUTES min"
+
+      - name: Alerts of the queue of failures
+        if: always()
+        run: |
+          n=$(npx wrangler d1 execute viewzo-beta-flux --env beta --remote --json --command \
+            "SELECT COALESCE(SUM(\"count\"), 0) AS n FROM \"OpsAlert\" WHERE \"key\" LIKE 'file viewzo-jobs%' AND \"lastAt\" > strftime('%Y-%m-%dT%H:%M', 'now', '-1 hour')" 2> /dev/null \
+            | jq -r '.[0].results[0].n // "?"')
+          echo "Alerts of the queue of failures in the last hour: $n" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the simulated mails
+        if: always()
+        run: |
+          for n in 0 1 2 3 4 5 6 7; do
+            npx wrangler d1 execute "viewzo-beta-accounts-$n" --env beta --remote --yes \
+              --command "DELETE FROM \"Notification\" WHERE \"title\" = 'CHARGE-M'" > /dev/null
+          done

@@ -3,6 +3,7 @@ import { report } from "./alerts";
 import { connectionsFor } from "./connections";
 import { dbDate } from "./db";
 import type { Env } from "./env";
+import { giveBackFailedMails, sendQueuedMail, type MailMessage } from "./notification-mails";
 import { refreshRisk } from "./proofs";
 import { viewCounters, type PostRef, type ViewCounter } from "./view-counters";
 
@@ -28,7 +29,7 @@ export interface ViewsMessage {
   posts: PostRef[];
 }
 
-export type JobMessage = ViewsMessage;
+export type JobMessage = ViewsMessage | MailMessage;
 
 export const queueOn = (env: Env): env is Env & { JOBS: Queue<JobMessage> } => env.JOBS_QUEUE === "on" && !!env.JOBS;
 
@@ -123,6 +124,7 @@ export async function consumeJobs(batch: MessageBatch<JobMessage>, env: Env) {
     batch.messages.map(async (msg) => {
       try {
         if (msg.body.kind === "views") await readViews(env, msg.body);
+        else if (msg.body.kind === "mail") await sendQueuedMail(env, msg.body);
         msg.ack();
       } catch (e) {
         console.warn(`jobs ${msg.body.kind} (attempt ${msg.attempts}): ${(e as Error).message}`);
@@ -133,10 +135,21 @@ export async function consumeJobs(batch: MessageBatch<JobMessage>, env: Env) {
   );
 }
 
-/** viewzo-jobs-echecs: messages that failed every retry. The team hears of it, the posts are read again within the hour. */
+/**
+ * viewzo-jobs-echecs: messages that failed every retry. The team hears of it;
+ * the posts are read again within the hour, the mails go back to the cron.
+ */
 export async function consumeFailedJobs(batch: MessageBatch<JobMessage>, env: Env) {
-  const posts = batch.messages.reduce((n, m) => n + (m.body.kind === "views" ? m.body.posts.length : 0), 0);
-  const networks = [...new Set(batch.messages.map((m) => (m.body.kind === "views" ? m.body.network : m.body.kind)))];
-  await report(env, "file viewzo-jobs", `${posts} publications non relues après 3 essais (${networks.join(", ")})`);
+  const views = batch.messages.flatMap((m) => (m.body.kind === "views" ? [m.body] : []));
+  const mails = batch.messages.flatMap((m) => (m.body.kind === "mail" ? [m.body] : []));
+  if (views.length) {
+    const posts = views.reduce((n, v) => n + v.posts.length, 0);
+    const networks = [...new Set(views.map((v) => v.network))];
+    await report(env, "file viewzo-jobs", `${posts} publications non relues après 3 essais (${networks.join(", ")})`);
+  }
+  if (mails.length) {
+    await giveBackFailedMails(env, mails);
+    await report(env, "file viewzo-jobs mails", `${mails.length} mails non envoyés après 3 essais, remis en attente`);
+  }
   batch.ackAll();
 }
