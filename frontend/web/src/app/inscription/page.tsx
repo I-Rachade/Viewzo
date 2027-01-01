@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
-import { authApi, setToken } from "@/lib/api";
+import { parsePhoneNumberFromString } from "libphonenumber-js/min";
+import { ApiError, authApi, countriesApi, setToken } from "@/lib/api";
+import { inCountry } from "../country-select";
 import { AuthScreen } from "../_auth/auth-screen";
 import { CodeField } from "../_auth/code-field";
 import { isStrongPassword, NewPasswordField } from "../_auth/password-input";
@@ -37,6 +39,9 @@ function SignUp() {
   const [phone, setPhone] = useState("");
   // A number that already has an account.
   const [known, setKnown] = useState(false);
+  // A number from a country Viewzo has not opened yet, then once on the waiting list.
+  const [closed, setClosed] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const [code, setCode] = useState("");
   const [ticket, setTicket] = useState("");
   const [role, setRole] = useState<Role | null>(
@@ -57,12 +62,33 @@ function SignUp() {
 
   function submitPhone(e: FormEvent) {
     e.preventDefault();
+    const typed = fullNumber(country, number);
+    run(
+      async () => {
+        const res = await authApi.phoneCheck(typed);
+        setPhone(res.phone);
+        setKnown(res.exists);
+        if (!res.exists) await sendCode(res.phone);
+      },
+      (err: ApiError) => {
+        if (err.code !== "COUNTRY_NOT_ALLOWED") return false;
+        setClosed(parsePhoneNumberFromString(typed)?.country ?? country);
+        return true;
+      },
+    );
+  }
+
+  function joinWaitlist() {
     run(async () => {
-      const res = await authApi.phoneCheck(fullNumber(country, number));
-      setPhone(res.phone);
-      setKnown(res.exists);
-      if (!res.exists) await sendCode(res.phone);
+      await countriesApi.joinWaitlist(fullNumber(country, number));
+      setWaiting(true);
     });
+  }
+
+  function changed() {
+    setKnown(false);
+    setClosed(null);
+    setWaiting(false);
   }
 
   function submitCode(e: FormEvent) {
@@ -185,17 +211,35 @@ function SignUp() {
           country={country}
           onCountry={(c) => {
             setCountry(c);
-            setKnown(false);
+            changed();
           }}
           value={number}
           onChange={(v) => {
             setNumber(v);
-            setKnown(false);
+            changed();
           }}
         />
-        <TermsCheck checked={terms} onChange={setTerms} />
+        {!closed && <TermsCheck checked={terms} onChange={setTerms} />}
         {problem}
-        {known ? (
+        {closed ? (
+          waiting ? (
+            <p className="note">
+              C’est noté. On t’envoie un message dès que Viewzo ouvre{" "}
+              {inCountry(closed)}.
+            </p>
+          ) : (
+            <>
+              <p className="note">
+                Viewzo arrive bientôt {inCountry(closed)}. Nous ouvrons pays par
+                pays, en commençant par le Togo. Laisse ton numéro : tu seras
+                parmi les premiers prévenus.
+              </p>
+              <button type="button" disabled={busy} onClick={joinWaitlist}>
+                Me prévenir à l’ouverture
+              </button>
+            </>
+          )
+        ) : known ? (
           <>
             <p className="note">
               Ce numéro a déjà un compte Viewzo. Connecte-toi avec un code ou
@@ -220,3 +264,4 @@ function SignUp() {
     </AuthScreen>
   );
 }
+

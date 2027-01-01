@@ -466,10 +466,28 @@ model UserProfile {
 
 model AllowedCountry {
   // ISO 3166-1 alpha-2.
-  code      String   @id
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  code      String    @id
+  enabled   Boolean   @default(true)
+  // Last time the country was switched on; null while it never was.
+  openedAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+// People who tried to sign up from a country that is not open yet. The team
+// sees how many wait per country and tells them when it opens.
+model CountryWaitlist {
+  id         String    @id @default(uuid())
+  country    String // ISO 3166-1 alpha-2
+  // E.164 phone number or e-mail address.
+  contact    String
+  kind       String // "phone" | "email"
+  createdAt  DateTime  @default(now())
+  // Set once told that the country is open; the row goes 30 days later.
+  notifiedAt DateTime?
+
+  @@unique([country, contact])
+  @@index([country, notifiedAt])
 }
 
 model CountryCounter {

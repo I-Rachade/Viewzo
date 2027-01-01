@@ -51,16 +51,32 @@ Future<List<String>> allowedCountries(ApiClient api) {
   });
 }
 
+/// Countries listed in the back-office but not open yet, asked once per
+/// [ApiClient]. Empty when they cannot be read: sign-up still works.
+final _coming = Expando<Future<List<String>>>();
+
+Future<List<String>> comingCountries(ApiClient api) {
+  return _coming[api] ??= api.comingCountries().catchError((Object e) {
+    _coming[api] = null;
+    return <String>[];
+  });
+}
+
 /// The countries [api] offers, plus [chosen] ones switched off since, so
 /// they can still be removed. Empty while loading or offline.
 mixin _AllowedCountries<T extends StatefulWidget> on State<T> {
   List<String> _codes = const [];
 
-  void loadCountries(ApiClient api) {
-    allowedCountries(api).then(
-      (codes) => mounted ? setState(() => _codes = codes) : null,
-      onError: (Object _) {},
-    );
+  /// With [coming], countries not open yet follow the open ones: phone
+  /// fields offer them, for the waiting list and for people already there.
+  void loadCountries(ApiClient api, {bool coming = false}) {
+    allowedCountries(api).then((codes) async {
+      final later = coming ? await comingCountries(api) : const <String>[];
+      if (!mounted) return;
+      setState(
+        () => _codes = [...codes, ...later.where((c) => !codes.contains(c))],
+      );
+    }, onError: (Object _) {});
   }
 
   List<String> codesWith(Iterable<String> chosen) => [
@@ -106,11 +122,15 @@ class CountrySelect extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.named = false,
+    this.withComing = false,
   });
   final ApiClient api;
   final String value;
   final ValueChanged<String> onChanged;
   final bool named;
+
+  /// Also lists the countries not open yet (phone fields).
+  final bool withComing;
 
   @override
   State<CountrySelect> createState() => _CountrySelectState();
@@ -121,7 +141,7 @@ class _CountrySelectState extends State<CountrySelect>
   @override
   void initState() {
     super.initState();
-    loadCountries(widget.api);
+    loadCountries(widget.api, coming: widget.withComing);
   }
 
   @override

@@ -1293,10 +1293,44 @@ export interface AllowedCountry {
   enabled: boolean;
 }
 
+/** A country as the back-office shows it, with what helps decide when to open it. */
+export interface CountryRow extends AllowedCountry {
+  openedAt: string | null;
+  users: number;
+  activeCampaigns: number;
+  waiting: number;
+}
+
+export interface WaitingPerson {
+  id: string;
+  contact: string;
+  kind: "phone" | "email";
+  createdAt: string;
+  notifiedAt: string | null;
+}
+
 // Countries Viewzo works in; the list is public, changes are super admin only.
 export const countriesApi = {
   enabled: () => call<string[]>("/countries"),
-  all: () => call<AllowedCountry[]>("/staff/countries"),
+  // Listed by the team but not open yet: still offered, for the waiting list.
+  coming: () => call<string[]>("/countries/coming"),
+  joinWaitlist: (identifier: string, country?: string) =>
+    call<{ country: string }>("/countries/waitlist", post({ identifier, country })),
+  all: () => call<CountryRow[]>("/staff/countries"),
+  elsewhere: () =>
+    call<{ code: string; waiting: number }[]>("/staff/countries/elsewhere"),
+  waitlist: (code: string) =>
+    call<WaitingPerson[]>(`/staff/countries/${code}/waitlist`),
+  notifyByMail: (code: string, name: string) =>
+    call<{ sent: number; failed: number }>(
+      `/staff/countries/${code}/waitlist/notify`,
+      post({ name }),
+    ),
+  markNotified: (code: string, id: string) =>
+    call<{ marked: boolean }>(
+      `/staff/countries/${code}/waitlist/${id}/notified`,
+      post({}),
+    ),
   add: (code: string) =>
     call<AllowedCountry>("/staff/countries", post({ code })),
   set: (code: string, enabled: boolean) =>

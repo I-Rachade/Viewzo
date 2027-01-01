@@ -590,3 +590,10 @@ a.door:hover {
   border-radius: 50%;
   background: #8b74ff;
 }
+
+/* "Disponible au Togo": follows the countries open in the back-office. */
+.open {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}

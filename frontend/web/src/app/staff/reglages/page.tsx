@@ -8,13 +8,16 @@ import {
   brandSettingsApi,
   BrandSettingValues,
   countriesApi,
+  CountryRow,
   formatFcfa,
   ModuleActivity,
   ModuleKey,
   modulesApi,
   PlatformModuleView,
+  WaitingPerson,
 } from "@/lib/api";
-import { plural } from "@/lib/format";
+import { day, plural } from "@/lib/format";
+import { showNumber } from "../../_auth/phone-field";
 import { IconName } from "../../_shell/icons";
 import { useSession } from "../../_shell/session";
 import { PageHead } from "../../_ui/page-head";
@@ -221,64 +224,338 @@ function Modules() {
   );
 }
 
+/** Countries open one by one: each with its figures, a confirmation, and its waiting list. */
 function Countries() {
   const queue = useQueue(countriesApi.all, reloadAllowedCountries);
   const [code, setCode] = useState("");
+  const [pending, setPending] = useState<{ row: CountryRow; on: boolean } | null>(null);
+  const [waitFor, setWaitFor] = useState<string | null>(null);
+  const [elsewhere, setElsewhere] = useState<{ code: string; waiting: number }[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
   const listed = queue.items?.map((c) => c.code) ?? [];
+  const open = queue.items?.filter((c) => c.enabled) ?? [];
+  const closed = queue.items?.filter((c) => !c.enabled) ?? [];
 
-  function add(e: FormEvent) {
-    e.preventDefault();
+  useEffect(() => {
+    countriesApi.elsewhere().then(setElsewhere, () => {});
+  }, []);
+
+  function add(enabled: boolean) {
     void queue.act(async () => {
       await countriesApi.add(code);
+      if (!enabled) await countriesApi.set(code, false);
+      setToast(`${countryName(code)} : ${enabled ? "ouvert" : "ajouté, fermé"}`);
       setCode("");
     });
   }
 
+  async function confirm() {
+    if (!pending) return;
+    const { row, on } = pending;
+    const done = await queue.act(() => countriesApi.set(row.code, on));
+    setPending(null);
+    if (!done) return;
+    setToast(`${countryName(row.code)} : ${on ? "ouvert" : "fermé"}`);
+    // Just opened with people waiting: show who to tell.
+    if (on && row.waiting > 0) setWaitFor(row.code);
+  }
+
+  const line = (c: CountryRow) => (
+    <Row
+      key={c.code}
+      title={
+        <>
+          <span aria-hidden="true">{flagOf(c.code)}</span> {countryName(c.code)}
+        </>
+      }
+      detail={
+        c.enabled
+          ? [
+              c.openedAt ? `Ouvert depuis le ${day(c.openedAt)}` : "Ouvert",
+              plural(c.users, "inscrit"),
+              plural(c.activeCampaigns, "campagne en cours", "campagnes en cours"),
+              ...(c.waiting ? [`${c.waiting} à prévenir`] : []),
+            ].join(" · ")
+          : `Fermé · ${c.waiting ? `${c.waiting} en attente` : "personne en attente"}`
+      }
+    >
+      {c.waiting > 0 && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => setWaitFor(c.code)}
+        >
+          Liste d’attente
+        </button>
+      )}
+      <Switch
+        label={countryName(c.code)}
+        checked={c.enabled}
+        disabled={queue.busy}
+        onChange={(on) => setPending({ row: c, on })}
+      />
+    </Row>
+  );
+
   return (
-    <section className="panel">
-      <h2>Pays</h2>
-      <p className="muted">
-        Seuls les pays allumés sont proposés à l’inscription, dans les campagnes
-        et dans les filtres. Éteindre un pays ne touche pas aux personnes déjà
-        inscrites.
-      </p>
-      {queue.error && (
+    <>
+      {toast && <Toast message={toast} onDone={() => setToast(null)} />}
+      <section className="panel">
+        <h2>Pays</h2>
+        <p className="muted">
+          Viewzo s’ouvre pays par pays. Dans un pays fermé, personne ne peut
+          s’inscrire : on propose la liste d’attente à la place, et aucune
+          campagne ne peut le viser. Fermer un pays ne touche ni aux personnes
+          déjà inscrites, ni à leurs gains, ni aux campagnes en cours.
+        </p>
+        {queue.error && (
+          <p className="note refused" role="alert">
+            {queue.error}
+          </p>
+        )}
+        {!queue.items && !queue.error && <div className="skeleton" />}
+        {queue.items && (
+          <>
+            <h3>{plural(open.length, "pays ouvert", "pays ouverts")}</h3>
+            {open.length ? (
+              <ul className="list">{open.map(line)}</ul>
+            ) : (
+              <p className="muted">Aucun pays ouvert : personne ne peut s’inscrire.</p>
+            )}
+            {closed.length > 0 && (
+              <>
+                <h3>{plural(closed.length, "pays fermé", "pays fermés")}</h3>
+                <ul className="list">{closed.map(line)}</ul>
+              </>
+            )}
+          </>
+        )}
+        {elsewhere.length > 0 && (
+          <>
+            <h3>Demandes d’autres pays</h3>
+            <p className="muted">
+              {elsewhere
+                .map((e) => `${flagOf(e.code)} ${countryName(e.code)} : ${e.waiting}`)
+                .join(" · ")}
+            </p>
+          </>
+        )}
+        <form className="add-line" onSubmit={(e: FormEvent) => e.preventDefault()}>
+          <label>
+            Ajouter un pays
+            <CountrySelect
+              value={code}
+              onChange={setCode}
+              options={WORLD_COUNTRIES.filter((c) => !listed.includes(c))}
+              emptyLabel="Choisir un pays"
+              required
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary"
+            disabled={queue.busy || !code}
+            onClick={() => add(false)}
+          >
+            Ajouter fermé
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={queue.busy || !code}
+            onClick={() => add(true)}
+          >
+            Ouvrir
+          </button>
+        </form>
+      </section>
+      {pending && (
+        <section className="panel leaving" aria-live="polite">
+          <h2>
+            {pending.on ? "Ouvrir" : "Fermer"} {countryName(pending.row.code)} ?
+          </h2>
+          <p className="muted">Voici ce qui change dans la minute.</p>
+          <dl className="facts">
+            {(pending.on
+              ? [
+                  ["Inscriptions", "ouvertes à tous les numéros du pays"],
+                  ["Campagnes, boutiques, comptes marque", "peuvent viser ce pays"],
+                  [
+                    "Liste d’attente",
+                    pending.row.waiting
+                      ? `${plural(pending.row.waiting, "personne")} à prévenir ensuite`
+                      : "personne en attente",
+                  ],
+                ]
+              : [
+                  ["Nouvelles inscriptions", "arrêtées, liste d’attente à la place"],
+                  [
+                    "Personnes inscrites",
+                    `${pending.row.users}, gardent leur compte, leurs gains et leurs retraits`,
+                  ],
+                  [
+                    "Campagnes en cours",
+                    `${pending.row.activeCampaigns}, vont jusqu’au bout`,
+                  ],
+                  ["Nouvelles campagnes", "ne peuvent plus viser ce pays"],
+                ]
+            ).map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className={pending.on ? undefined : "danger"}
+              disabled={queue.busy}
+              onClick={() => void confirm()}
+            >
+              {pending.on ? "Ouvrir" : "Fermer"} {countryName(pending.row.code)}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setPending(null)}
+            >
+              Annuler
+            </button>
+          </div>
+        </section>
+      )}
+      {waitFor && (
+        <Waitlist
+          code={waitFor}
+          isOpen={open.some((c) => c.code === waitFor)}
+          onClose={() => {
+            setWaitFor(null);
+            void queue.reload();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const openMessage = (code: string) =>
+  `Bonne nouvelle : Viewzo est maintenant ouvert dans ton pays (${countryName(code)}). ` +
+  "Inscris-toi sur https://viewzo.app/inscription et commence à gagner de l’argent avec tes vues.";
+
+/** People waiting in one country: e-mails go in one click, numbers by WhatsApp one by one. */
+function Waitlist({
+  code,
+  isOpen,
+  onClose,
+}: {
+  code: string;
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const [people, setPeople] = useState<WaitingPerson[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = useCallback(
+    () =>
+      countriesApi.waitlist(code).then(setPeople, (e) => setError((e as Error).message)),
+    [code],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const waiting = people?.filter((p) => !p.notifiedAt) ?? [];
+  const mails = waiting.filter((p) => p.kind === "email");
+  const phones = waiting.filter((p) => p.kind === "phone");
+  const told = (people?.length ?? 0) - waiting.length;
+
+  async function sendMails() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await countriesApi.notifyByMail(code, countryName(code));
+      setNote(
+        `${plural(res.sent, "e-mail envoyé", "e-mails envoyés")}` +
+          (res.failed ? `, ${res.failed} en échec (réessaie plus tard)` : ""),
+      );
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function whatsapp(p: WaitingPerson) {
+    // Marked as told once the chat is opened; the message is sent from the admin's phone.
+    void countriesApi.markNotified(code, p.id).then(load, () => {});
+  }
+
+  return (
+    <section className="panel" aria-live="polite">
+      <h2>
+        Liste d’attente · {flagOf(code)} {countryName(code)}
+      </h2>
+      {error && (
         <p className="note refused" role="alert">
-          {queue.error}
+          {error}
         </p>
       )}
-      {!queue.items && !queue.error && <div className="skeleton" />}
-      <div className="country-grid">
-        {queue.items?.map((c) => (
-          <div key={c.code} className="switch-line">
-            <strong>
-              <span aria-hidden="true">{flagOf(c.code)}</span>{" "}
-              {countryName(c.code)}
-            </strong>
-            <Switch
-              label={countryName(c.code)}
-              checked={c.enabled}
-              disabled={queue.busy}
-              onChange={(on) => void queue.act(() => countriesApi.set(c.code, on))}
-            />
-          </div>
-        ))}
-      </div>
-      <form className="add-line" onSubmit={add}>
-        <label>
-          Ouvrir un autre pays
-          <CountrySelect
-            value={code}
-            onChange={setCode}
-            options={WORLD_COUNTRIES.filter((c) => !listed.includes(c))}
-            emptyLabel="Choisir un pays"
-            required
-          />
-        </label>
-        <button className="secondary" disabled={queue.busy || !code}>
-          Ajouter
+      {!people && !error && <div className="skeleton" />}
+      {people && (
+        <>
+          <p className="muted">
+            {plural(waiting.length, "personne attend", "personnes attendent")}
+            {told ? ` · ${told} déjà prévenue${told > 1 ? "s" : ""}` : ""}.
+            {!isOpen && " Ouvre le pays pour pouvoir les prévenir."}
+          </p>
+          {note && <p className="note">{note}</p>}
+          {isOpen && mails.length > 0 && (
+            <p>
+              <button type="button" disabled={busy} onClick={() => void sendMails()}>
+                Prévenir par e-mail ({mails.length})
+              </button>
+            </p>
+          )}
+          {phones.length > 0 && (
+            <ul className="list">
+              {phones.map((p) => (
+                <Row
+                  key={p.id}
+                  title={showNumber(p.contact)}
+                  detail={`Inscrit en attente le ${day(p.createdAt)}`}
+                >
+                  {isOpen && (
+                    <a
+                      className="button secondary small"
+                      href={`https://wa.me/${p.contact.replace(/\D/g, "")}?text=${encodeURIComponent(openMessage(code))}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => whatsapp(p)}
+                    >
+                      Prévenir sur WhatsApp
+                    </a>
+                  )}
+                </Row>
+              ))}
+            </ul>
+          )}
+          {isOpen && phones.length > 0 && (
+            <p className="muted">
+              Chaque bouton ouvre WhatsApp avec le message prêt ; la personne
+              est marquée prévenue dès que tu l’ouvres.
+            </p>
+          )}
+        </>
+      )}
+      <div className="modal-actions">
+        <button type="button" className="secondary" onClick={onClose}>
+          Fermer la liste
         </button>
-      </form>
+      </div>
     </section>
   );
 }
