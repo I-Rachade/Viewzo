@@ -506,35 +506,10 @@ function Order() {
                   />
                 ))}
               </div>
-              {form.loginChoice === "BRAND" && (
-                <div className="fields two">
-                  <label>
-                    E-mail de la marque
-                    <input
-                      type="email"
-                      inputMode="email"
-                      autoComplete="email"
-                      maxLength={120}
-                      value={form.loginEmail}
-                      placeholder="comptes@ta-marque.com"
-                      onChange={(e) => set({ loginEmail: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Téléphone de la marque
-                    <input
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      maxLength={20}
-                      value={form.loginPhone}
-                      placeholder="+228 90 00 00 00"
-                      onChange={(e) => set({ loginPhone: e.target.value })}
-                    />
-                  </label>
-                </div>
-              )}
-              <p className="hint">Ta marque contrôle l’e-mail et le téléphone de chaque compte.</p>
+              <p className="hint">
+                Ta marque contrôle l’e-mail et le téléphone de chaque compte.
+                {form.loginChoice === "BRAND" ? " Tu les indiques à l’étape suivante, un par compte." : ""}
+              </p>
             </>
           )}
 
@@ -571,6 +546,36 @@ function Order() {
                       }
                     />
                   </label>
+                  {form.loginChoice === "BRAND" && (
+                    <div className="fields two">
+                      <label>
+                        E-mail de connexion
+                        <input
+                          type="email"
+                          inputMode="email"
+                          maxLength={120}
+                          value={p.loginEmail ?? ""}
+                          placeholder="compte1@ta-marque.com"
+                          onChange={(e) =>
+                            set({ profiles: form.profiles.map((x, j) => (j === i ? { ...x, loginEmail: e.target.value } : x)) })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Téléphone de connexion
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          maxLength={20}
+                          value={p.loginPhone ?? ""}
+                          placeholder="+228 90 00 00 00"
+                          onChange={(e) =>
+                            set({ profiles: form.profiles.map((x, j) => (j === i ? { ...x, loginPhone: e.target.value } : x)) })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
                   <button type="button" className="secondary small" disabled={busy || !form.niche} onClick={() => suggest(i)}>
                     Proposer avec l’IA
                   </button>
@@ -583,7 +588,7 @@ function Order() {
                           hint={idea.bio}
                           chosen={false}
                           onChoose={() => {
-                            set({ profiles: form.profiles.map((x, j) => (j === i ? idea : x)) });
+                            set({ profiles: form.profiles.map((x, j) => (j === i ? { ...x, name: idea.name, bio: idea.bio } : x)) });
                             setIdeas(null);
                           }}
                         />
@@ -803,7 +808,7 @@ function Order() {
             <Icon name="lock" size={18} />
             Le montant hors taxes reste en garantie dans ton portefeuille. Les créateurs ne voient la mission
             qu’après le paiement et la vérification par l’équipe. Si l’équipe refuse, tout te revient, TVA comprise.
-            Ce qui n’est pas utilisé te revient 15 jours après la fin.
+            Ce qui n’est pas utilisé te revient 15 jours après la fin, ou quand les dernières publications ont fini de compter leurs vues.
           </p>
         </section>
       </div>

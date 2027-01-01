@@ -3511,6 +3511,9 @@ export type AgeRange = "18-24" | "25-34" | "35-44" | "45+";
 export interface BrandProfileInput {
   name: string;
   bio: string;
+  /** With loginChoice BRAND: this account's own e-mail and phone, all different. */
+  loginEmail?: string;
+  loginPhone?: string;
 }
 
 export interface BrandTargeting {

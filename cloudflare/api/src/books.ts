@@ -177,7 +177,7 @@ async function monthly(env: Pick<Env, "DB">, scope: string[] | null, from: strin
     env.DB.prepare(
       `SELECT substr(x."createdAt", 1, 7) AS month, -SUM(x."amount") AS n, COUNT(*) AS c
        FROM "Transaction" x JOIN "User" u ON u."id" = x."userId"
-       WHERE x."type" = 'COMMISSION' AND x."status" = 'COMPLETED' AND x."createdAt" >= ?${user.sql} GROUP BY 1`,
+       WHERE x."type" = 'COMMISSION' AND x."status" = 'COMPLETED' AND COALESCE(x."payKey", '') NOT LIKE 'brand:vat:%' AND x."createdAt" >= ?${user.sql} GROUP BY 1`,
     ).bind(from, ...user.params),
   ]);
   return { paid: paid.results, share: [...posts.results, ...lives.results, ...fees.results] };
@@ -246,7 +246,7 @@ books.get("/export", async (c) => {
     c.env.DB.prepare(
       `SELECT x."createdAt" AS at, 'COMMISSION' AS kind, 'LIVE' AS reference, x."note" AS label, -x."amount" AS amount
        FROM "Transaction" x JOIN "User" u ON u."id" = x."userId"
-       WHERE x."type" = 'COMMISSION' AND x."status" = 'COMPLETED' AND substr(x."createdAt", 1, 7) = ?${user.sql}`,
+       WHERE x."type" = 'COMMISSION' AND x."status" = 'COMPLETED' AND COALESCE(x."payKey", '') NOT LIKE 'brand:vat:%' AND substr(x."createdAt", 1, 7) = ?${user.sql}`,
     ).bind(month, ...user.params),
   ]);
   return c.json(

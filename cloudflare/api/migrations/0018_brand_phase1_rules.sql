@@ -24,6 +24,8 @@ ALTER TABLE "BrandAccountOrder" ADD COLUMN "loginEmail" TEXT;
 ALTER TABLE "BrandAccountOrder" ADD COLUMN "loginPhone" TEXT;
 ALTER TABLE "BrandAccountOrder" ADD COLUMN "endRequestedAt" DATETIME;
 ALTER TABLE "BrandAccountOrder" ADD COLUMN "settledAt" DATETIME;
+ALTER TABLE "BrandAccount" ADD COLUMN "brandEmail" TEXT;
+ALTER TABLE "BrandAccount" ADD COLUMN "brandPhone" TEXT;
 
 -- CreateIndex
 CREATE INDEX "BrandAppeal_status_createdAt_idx" ON "BrandAppeal"("status", "createdAt");

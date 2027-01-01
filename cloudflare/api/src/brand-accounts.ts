@@ -101,7 +101,7 @@ export async function brandActivity(db: Db) {
     db.brandAccount.count({ where: { status: { notIn: ["REPLACED", "CLOSED", "RETURNED"] } } }),
     db.brandPost.count({ where: { status: { in: ["QUEUED", "RELEASED", "LATE"] } } }),
     db.brandAccountOrder.aggregate({
-      where: { status: { in: ["PENDING_REVIEW", "ACTIVE"] }, fundedAt: { not: null } },
+      where: { fundedAt: { not: null }, OR: [{ status: { in: ["PENDING_REVIEW", "ACTIVE"] } }, { status: "COMPLETED", settledAt: null }] },
       _sum: { budget: true, spent: true, refunded: true },
     }),
   ]);

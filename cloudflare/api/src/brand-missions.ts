@@ -64,6 +64,8 @@ const ACCOUNT_SELECT = {
   photoKey: true,
   link: true,
   loginEmail: true,
+  brandEmail: true,
+  brandPhone: true,
   verificationCode: true,
   inviteUrl: true,
   status: true,
@@ -290,9 +292,10 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
  * Contract, article 2: the account opens with an e-mail and a phone the brand
  * controls. Orders from before the choice existed keep the Viewzo address.
  */
-function signInOf(a: { loginEmail: string; order: { loginChoice: string; loginEmail: string | null; loginPhone: string | null } }) {
-  const byBrand = a.order.loginChoice === "BRAND" && !!a.order.loginEmail;
-  return { byBrand, email: byBrand ? a.order.loginEmail! : a.loginEmail, phone: byBrand ? a.order.loginPhone : null };
+function signInOf(a: { loginEmail: string; brandEmail: string | null; brandPhone: string | null; order: { loginChoice: string } }) {
+  // A replacement account has no pair of the brand yet: the Viewzo address then.
+  const byBrand = a.order.loginChoice === "BRAND" && !!a.brandEmail;
+  return { byBrand, email: byBrand ? a.brandEmail! : a.loginEmail, phone: byBrand ? a.brandPhone : null };
 }
 
 function safeProfileUrl(network: string, handle: string) {

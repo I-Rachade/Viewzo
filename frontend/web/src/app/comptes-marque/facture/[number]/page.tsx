@@ -127,7 +127,7 @@ export default function InvoicePage() {
         </table>
         <p className="hint">
           Le montant hors taxes est placé en garantie dans le portefeuille Viewzo. Il est versé aux créateurs pour les publications
-          et les vues vérifiées ; ce qui n’est pas utilisé te revient 15 jours après la fin de la commande.
+          et les vues vérifiées ; ce qui n’est pas utilisé te revient après la fin de la commande, une fois les dernières vues comptées.
         </p>
       </section>
     </div>

@@ -9,6 +9,8 @@ import { notify } from "./notifications";
 // - either side may end it earlier with 7 days' notice: endsAt moves then;
 // - 15 days after the end, what the escrow still holds goes back to the
 //   brand's wallet. Those 15 days let the last posts be verified and paid.
+//   A post still counting its 30 days of views is charged at their end: the
+//   rest then waits for it, so Viewzo never pays views out of its pocket.
 // Posts not yet released are cancelled at the end; released ones may still
 // be published. The brand keeps its accounts, the creators' access ends.
 
@@ -93,7 +95,7 @@ export async function completeEndedOrders(env: Env, now = new Date()) {
     await notify(env, order.advertiserId, {
       type: "BRAND_UPDATE",
       title: `Commande ${order.code} terminée`,
-      body: `Tes comptes te restent. Ce qui reste de ta garantie revient sur ton solde sous ${SETTLE_AFTER_DAYS} jours, une fois les dernières publications vérifiées.`,
+      body: `Tes comptes te restent. Ce qui reste de ta garantie revient sur ton solde ${SETTLE_AFTER_DAYS} jours après la fin, ou quand les dernières publications ont fini de compter leurs vues.`,
       link: `/comptes-marque/commandes/${order.id}`,
     });
     for (const creatorId of new Set(order.accounts.map((a) => a.creatorId).filter((x): x is string => !!x))) {
@@ -109,6 +111,12 @@ export async function completeEndedOrders(env: Env, now = new Date()) {
 }
 
 /** 15 days after the end: what the escrow still holds goes back to the brand, once. */
+// Posts still live are charged to the escrow when their 30 days of views end:
+// the rest goes back only once every post of the order is fixed.
+const LIVE_POSTS = `'RELEASED','LATE','PUBLISHED','VERIFIED'`;
+const NOTHING_OWED = `NOT EXISTS (SELECT 1 FROM "BrandPost" p JOIN "BrandAccount" a ON a."id" = p."accountId"
+             WHERE a."orderId" = o."id" AND p."status" IN (${LIVE_POSTS}))`;
+
 export async function settleOrders(env: Env, now = new Date()) {
   const db = prismaFor(env);
   const before = new Date(now.getTime() - SETTLE_AFTER_DAYS * DAY);
@@ -126,14 +134,17 @@ export async function settleOrders(env: Env, now = new Date()) {
         `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","brandOrderId","payKey","note","createdAt","updatedAt")
          SELECT ?,?,'REFUND',o."budget" - o."spent" - o."refunded",'XOF','COMPLETED',?,0,o."id",?,?,?,?
          FROM "BrandAccountOrder" o WHERE o."id" = ? AND o."settledAt" IS NULL AND o."budget" - o."spent" - o."refunded" > 0
+           AND ${NOTHING_OWED}
            AND NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)`,
       ).bind(randomUUID(), order.advertiserId, at, payKey, `Garantie non utilisée, commande ${order.code}`, at, at, order.id, payKey),
       env.DB.prepare(
         `UPDATE "BrandAccountOrder" SET "refunded" = "refunded" + COALESCE((SELECT "amount" FROM "Transaction" WHERE "payKey" = ?), 0) * (changes() = 1),
-           "settledAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "settledAt" IS NULL`,
+           "settledAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "settledAt" IS NULL AND ${NOTHING_OWED.replaceAll("o.", '"BrandAccountOrder".')}`,
       ).bind(payKey, at, at, order.id),
     ]);
-    const back = done.meta.changes === 1 ? order.budget - order.spent - order.refunded : 0;
+    const [{ results }] = await Promise.all([env.DB.prepare(`SELECT "settledAt" FROM "BrandAccountOrder" WHERE "id" = ?`).bind(order.id).all<{ settledAt: string | null }>()]);
+    if (!results[0]?.settledAt) continue; // posts still counting their views
+    const back = done.meta.changes === 1 ? ((await env.DB.prepare(`SELECT "amount" FROM "Transaction" WHERE "payKey" = ?`).bind(payKey).first<number>("amount")) ?? 0) : 0;
     settled++;
     if (back > 0) {
       await notify(env, order.advertiserId, {

@@ -1413,6 +1413,10 @@ model BrandAccount {
   link             String?
   // Address Viewzo gives to sign in with, so Viewzo can take the account back.
   loginEmail       String                 @unique
+  // The brand's own e-mail and phone for this account, when it chose to give
+  // them (contract, article 2). A network takes each one for one account only.
+  brandEmail       String?
+  brandPhone       String?
   // Code VZ in the bio, as for "Mes comptes".
   verificationCode String                 @unique
   // The verified SocialAccount the account became, when there is one.

@@ -91,7 +91,7 @@ function BrandOrder() {
           <p>
             <strong>Terminer la commande ?</strong> Elle s’arrête dans 7 jours (préavis du contrat). Les publications
             prévues après sont annulées et les comptes te sont remis. Ce qui reste en garantie revient sur ton
-            solde 15 jours après la fin.
+            solde 15 jours après la fin, ou quand les dernières publications ont fini de compter leurs vues.
           </p>
           <div className="actions">
             <button type="button" className="secondary" disabled={ending === "busy"} onClick={() => setEnding(null)}>
@@ -111,7 +111,7 @@ function BrandOrder() {
       {order.status === "ACTIVE" && order.endsAt && (
         <p className="note">
           {order.endRequestedAt ? "Fin demandée : la" : "La"} commande se termine le {day(order.endsAt)}. Ce qui reste
-          en garantie te revient 15 jours après.
+          en garantie te revient 15 jours après, ou quand les dernières publications ont fini de compter leurs vues.
         </p>
       )}
       {order.status === "COMPLETED" && (
@@ -119,7 +119,7 @@ function BrandOrder() {
           Commande terminée.{" "}
           {order.settledAt
             ? `Le reste de la garantie est revenu sur ton solde le ${day(order.settledAt)}.`
-            : "Le reste de la garantie revient sur ton solde 15 jours après la fin."}
+            : "Le reste de la garantie revient sur ton solde 15 jours après la fin, ou quand les dernières publications ont fini de compter leurs vues."}
         </p>
       )}
 
@@ -175,7 +175,7 @@ function BrandOrder() {
               <dt>Connexion des comptes</dt>
               <dd>
                 {order.loginChoice === "BRAND"
-                  ? `Ton e-mail ${order.loginEmail ?? ""} et ton numéro ${order.loginPhone ?? ""}`
+                  ? `Tes e-mails et numéros : ${order.profiles.map((p) => `${p.name} ${p.loginEmail ?? ""} ${p.loginPhone ?? ""}`).join(" · ")}`
                   : order.viewzoEmails.length
                     ? `E-mails créés par Viewzo : ${order.viewzoEmails.join(", ")}`
                     : "E-mails créés par Viewzo, remis à ta marque"}

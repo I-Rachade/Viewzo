@@ -175,6 +175,20 @@ describe("plan phase 1 · commande (points 5, 6 et 10)", () => {
     }
     const own = await call("POST", "/brand-orders", token, order({ loginChoice: "BRAND", loginEmail: "comptes@kiosque.tg", loginPhone: "+22890000000" }));
     expect(own.body).toMatchObject({ loginChoice: "BRAND", loginEmail: "comptes@kiosque.tg", loginPhone: "+22890000000" });
+    // One e-mail and one phone per account: a network takes each for one account only.
+    const two = (a: Record<string, string>, b: Record<string, string>) => ({
+      ...order({ quantity: 2, cities: ["Sokodé"], loginChoice: "BRAND" }),
+      profiles: [
+        { name: "kiosque.un", bio: "Partenaire de Kiosque.", ...a },
+        { name: "kiosque.deux", bio: "Partenaire de Kiosque.", ...b },
+      ],
+    });
+    const same = await call("POST", "/brand-orders", token, two({ loginEmail: "a@kiosque.tg", loginPhone: "+22890000001" }, { loginEmail: "a@kiosque.tg", loginPhone: "+22890000002" }));
+    expect(same.status).toBe(400);
+    expect((await call("POST", "/brand-orders", token, two({ loginEmail: "a@kiosque.tg", loginPhone: "+22890000001" }, {}))).status).toBe(400);
+    const pair = await call("POST", "/brand-orders", token, two({ loginEmail: "a@kiosque.tg", loginPhone: "+22890000001" }, { loginEmail: "b@kiosque.tg", loginPhone: "+22890000002" }));
+    expect(pair.status).toBe(201);
+    expect(pair.body.profiles.map((p: { loginEmail: string }) => p.loginEmail)).toEqual(["a@kiosque.tg", "b@kiosque.tg"]);
     const viewzo = await call("POST", "/brand-orders", token, order({ cities: ["Kara"] }));
     expect(viewzo.body.loginChoice).toBe("VIEWZO");
     expect(viewzo.body.viewzoEmails.every((e: string) => e.endsWith("@comptes.viewzo.app"))).toBe(true);
@@ -227,6 +241,8 @@ describe("plan phase 1 · fin de commande (point 8)", () => {
     expect((await db().brandPost.findUniqueOrThrow({ where: { id: published.id } })).status).toBe("PUBLISHED");
     expect((await db().brandAccount.findUniqueOrThrow({ where: { id: account.id } })).status).toBe("RETURNED");
 
+    // The last post's views are counted and charged.
+    await db().brandPost.update({ where: { id: published.id }, data: { status: "PAID" } });
     // 14 days later: not yet; 15: the unused 70 000 come back, once.
     expect(await settleOrders(env, new Date(at.getTime() + 14 * DAY))).toBe(0);
     await settleOrders(env, new Date(at.getTime() + 15 * DAY + HOUR));
@@ -236,6 +252,19 @@ describe("plan phase 1 · fin de commande (point 8)", () => {
     const settled = await db().brandAccountOrder.findUniqueOrThrow({ where: { id: o.id } });
     expect(settled).toMatchObject({ refunded: 70_000 });
     expect(settled.settledAt).not.toBeNull();
+  });
+
+  it("attend que les publications encore en cours aient fini de compter leurs vues", async () => {
+    const { creator, order: o, account } = await running(100_000, { endsAt: new Date(Date.now() - HOUR) });
+    const live = await post(account.id, creator.user.id, "PUBLISHED", new Date(Date.now() - 2 * DAY));
+    expect(await completeEndedOrders(env)).toBe(1);
+    const later = new Date(Date.now() + 16 * DAY);
+    expect(await settleOrders(env, later)).toBe(0);
+    expect(await db().transaction.count({ where: { brandOrderId: o.id, type: "REFUND" } })).toBe(0);
+    expect((await db().brandAccountOrder.findUniqueOrThrow({ where: { id: o.id } })).settledAt).toBeNull();
+    await db().brandPost.update({ where: { id: live.id }, data: { status: "PAID" } });
+    expect(await settleOrders(env, later)).toBe(1);
+    expect(await db().transaction.count({ where: { brandOrderId: o.id, type: "REFUND" } })).toBe(1);
   });
 
   it("s'arrête seule à sa date, même sans préavis", async () => {

@@ -89,7 +89,7 @@ export interface OrderInput {
   keywords: string[];
   language: string;
   whatsapp?: string;
-  profiles: { name: string; bio: string }[];
+  profiles: { name: string; bio: string; loginEmail?: string; loginPhone?: string }[];
   targeting: Targeting;
   plan: OrderPlan;
   payMode: OrderPayMode;
@@ -170,10 +170,15 @@ async function orderInput(c: Context): Promise<OrderInput> {
   const profiles = dto.profiles.map((p, i) => {
     const name = typeof p?.name === "string" ? p.name.trim() : "";
     const bio = typeof p?.bio === "string" ? p.bio.trim() : "";
-    if (Object.keys(p ?? {}).some((k) => k !== "name" && k !== "bio")) fail(400, `Compte ${i + 1} : nom et bio seulement`);
+    if (Object.keys(p ?? {}).some((k) => !["name", "bio", "loginEmail", "loginPhone"].includes(k))) {
+      fail(400, `Compte ${i + 1} : nom, bio, e-mail et téléphone seulement`);
+    }
     if (name.length < 2 || name.length > 30) fail(400, `Compte ${i + 1} : un nom de 2 à 30 caractères`);
     if (bio.length < 2 || bio.length > 150) fail(400, `Compte ${i + 1} : une bio de 2 à 150 caractères`);
-    return { name, bio };
+    const text = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : "");
+    const loginEmail = text(p?.loginEmail, 120).trim().toLowerCase();
+    const loginPhone = text(p?.loginPhone, 20).replace(/[\s.-]/g, "");
+    return { name, bio, ...(loginEmail ? { loginEmail } : {}), ...(loginPhone ? { loginPhone } : {}) };
   });
   // A WhatsApp status is relayed on a channel of the brand; other networks never are.
   if ((dto.network === "WHATSAPP_STATUS") !== (dto.formula === "WHATSAPP_RELAY")) {
@@ -184,12 +189,26 @@ async function orderInput(c: Context): Promise<OrderInput> {
   if (sectorIssue) fail(400, sectorIssue, { code: "SECTOR" });
   // Contract, article 2: the brand controls the e-mail and the phone of its
   // accounts. Its own, or an address Viewzo creates and hands over to it.
-  const loginEmail = dto.loginEmail?.trim().toLowerCase() || undefined;
-  const loginPhone = dto.loginPhone?.replace(/[\s.-]/g, "") || undefined;
+  // A network takes an e-mail or a phone for one account only: one pair per
+  // account, all different. The order-level pair stands for the first account.
   if (dto.loginChoice === "BRAND") {
-    if (!loginEmail || !EMAIL.test(loginEmail)) fail(400, "Donne l’e-mail de connexion des comptes, que ta marque contrôle");
-    if (!loginPhone || !PHONE.test(loginPhone)) fail(400, "Donne le téléphone de connexion des comptes, au format +228…");
+    const first = profiles[0];
+    if (first && !first.loginEmail && dto.loginEmail) first.loginEmail = dto.loginEmail.trim().toLowerCase();
+    if (first && !first.loginPhone && dto.loginPhone) first.loginPhone = dto.loginPhone.replace(/[\s.-]/g, "");
+    profiles.forEach((p, i) => {
+      if (!p.loginEmail || !EMAIL.test(p.loginEmail)) fail(400, `Compte ${i + 1} : donne un e-mail de connexion que ta marque contrôle`);
+      if (!p.loginPhone || !PHONE.test(p.loginPhone)) fail(400, `Compte ${i + 1} : donne un téléphone de connexion au format +228…`);
+    });
+    if (new Set(profiles.map((p) => p.loginEmail)).size < profiles.length) fail(400, "Un e-mail différent pour chaque compte : un réseau n’en accepte qu’un par compte");
+    if (new Set(profiles.map((p) => p.loginPhone)).size < profiles.length) fail(400, "Un téléphone différent pour chaque compte : un réseau n’en accepte qu’un par compte");
+  } else {
+    for (const p of profiles) {
+      delete p.loginEmail;
+      delete p.loginPhone;
+    }
   }
+  const loginEmail = profiles[0]?.loginEmail;
+  const loginPhone = profiles[0]?.loginPhone;
   return {
     ...dto,
     country: dto.country.toUpperCase(),
@@ -273,7 +292,7 @@ function parseTargeting(text: string | null | undefined): Targeting {
 }
 
 type OrderRow = BrandAccountOrder & {
-  accounts: { displayName: string | null; bio: string | null; creatorId: string | null; status: string; loginEmail?: string }[];
+  accounts: { displayName: string | null; bio: string | null; creatorId: string | null; status: string; loginEmail?: string; brandEmail?: string | null; brandPhone?: string | null }[];
   invoices: { number: string; amount: number; createdAt: Date }[];
 };
 
@@ -295,7 +314,12 @@ export function orderView(o: OrderRow) {
     keywords: parseList(o.keywords),
     language: o.language,
     whatsapp: o.whatsapp,
-    profiles: accounts.map((a) => ({ name: a.displayName ?? "", bio: a.bio ?? "" })),
+    profiles: accounts.map((a) => ({
+      name: a.displayName ?? "",
+      bio: a.bio ?? "",
+      ...(a.brandEmail ? { loginEmail: a.brandEmail } : {}),
+      ...(a.brandPhone ? { loginPhone: a.brandPhone } : {}),
+    })),
     targeting: parseTargeting(o.targeting),
     plan: o.plan,
     payMode: o.payMode,
@@ -331,7 +355,7 @@ export function orderView(o: OrderRow) {
 }
 
 const WITH_ROWS = {
-  accounts: { select: { displayName: true, bio: true, creatorId: true, status: true, loginEmail: true }, orderBy: { createdAt: "asc" as const } },
+  accounts: { select: { displayName: true, bio: true, creatorId: true, status: true, loginEmail: true, brandEmail: true, brandPhone: true }, orderBy: { createdAt: "asc" as const } },
   invoices: { select: { number: true, amount: true, createdAt: true }, orderBy: { createdAt: "asc" as const } },
 };
 
@@ -396,6 +420,8 @@ async function syncAccounts(env: Env, db: Db, orderId: string, input: OrderInput
     city: input.cities[i % input.cities.length] ?? null,
     displayName: input.profiles[i].name,
     bio: input.profiles[i].bio,
+    brandEmail: input.loginChoice === "BRAND" ? (input.profiles[i].loginEmail ?? null) : null,
+    brandPhone: input.loginChoice === "BRAND" ? (input.profiles[i].loginPhone ?? null) : null,
   });
   for (let i = 0; i < input.quantity; i++) {
     if (existing[i]) {

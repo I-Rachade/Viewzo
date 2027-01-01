@@ -208,6 +208,8 @@ export interface Move<M extends Machine> {
   unchanged?: Record<string, unknown>;
   // In a batch, moves only if the statement just before changed a row.
   afterChange?: boolean;
+  // Moves only if this SQL condition holds too (an EXISTS on another row of the batch).
+  guard?: { sql: string; params: unknown[] };
   // Columns written but left out of the journal (an IP address).
   private?: string[];
 }
@@ -235,10 +237,11 @@ export function moveStatements<M extends Machine>(env: Pick<Env, "DB">, m: Move<
     // IS: a column that must stay null.
     ...kept.map((c) => `"${c}" IS ?`),
     ...(m.afterChange ? ["changes() = 1"] : []),
+    ...(m.guard ? [`(${m.guard.sql})`] : []),
   ];
   const update = env.DB.prepare(
     `UPDATE "${m.machine}" SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE ${where.join(" AND ")}`,
-  ).bind(...cols.map((c) => sqlValue(set[c]) ?? null), m.id, m.from, ...kept.map((c) => sqlValue(m.unchanged![c]) ?? null));
+  ).bind(...cols.map((c) => sqlValue(set[c]) ?? null), m.id, m.from, ...kept.map((c) => sqlValue(m.unchanged![c]) ?? null), ...((m.guard?.params ?? []) as never[]));
   const shown = Object.fromEntries(Object.entries(m.set ?? {}).filter(([c]) => !m.private?.includes(c)));
   const journal = auditStatement(
     env,

@@ -53,8 +53,8 @@ const order = (over: Record<string, unknown> = {}) => ({
   keywords: ["pagne", "wax"],
   language: "Français",
   profiles: [
-    { name: "kiosque.lome", bio: "La mode de Lomé. Partenaire de Kiosque." },
-    { name: "kiosque.kara", bio: "La mode de Kara. Partenaire de Kiosque." },
+    { name: "kiosque.lome", bio: "La mode de Lomé. Partenaire de Kiosque.", loginEmail: "lome@kiosque.tg", loginPhone: "+22890000001" },
+    { name: "kiosque.kara", bio: "La mode de Kara. Partenaire de Kiosque.", loginEmail: "kara@kiosque.tg", loginPhone: "+22890000002" },
   ],
   targeting: { cities: ["Lomé"], languages: [], themes: ["Mode"], genders: ["FEMALE"], ageRanges: ["18-24"] },
   plan: "TRIAL",
@@ -63,8 +63,6 @@ const order = (over: Record<string, unknown> = {}) => ({
   monthlyBudget: 50_000,
   sector: "FASHION",
   loginChoice: "BRAND",
-  loginEmail: "comptes@kiosque.tg",
-  loginPhone: "+22890000000",
   ...over,
 });
 
@@ -152,7 +150,7 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
       toPay: 59_000,
       sector: "FASHION",
       loginChoice: "BRAND",
-      loginEmail: "comptes@kiosque.tg",
+      loginEmail: "lome@kiosque.tg",
       quantity: 2,
       cities: ["Lomé", "Kara"],
       profiles: [{ name: "kiosque.lome" }, { name: "kiosque.kara" }],

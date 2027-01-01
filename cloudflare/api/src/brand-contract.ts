@@ -47,7 +47,7 @@ const ARTICLES: [string, string][] = [
   ],
   [
     "Article 10 · Rôle de Viewzo",
-    "Vérifier les créateurs et les comptes, répartir les publications, contrôler les preuves et les vues, payer le créateur depuis le dépôt, remplacer un créateur ou un compte selon les règles publiées, rendre à la marque le dépôt non utilisé dans les 15 jours qui suivent la fin du contrat.",
+    "Vérifier les créateurs et les comptes, répartir les publications, contrôler les preuves et les vues, payer le créateur depuis le dépôt, remplacer un créateur ou un compte selon les règles publiées, rendre à la marque le dépôt non utilisé dans les 15 jours qui suivent la fin du contrat ; la part qui couvre des publications dont les vues sont encore comptées (30 jours après leur mise en ligne) est rendue dès que ce décompte est fini.",
   ],
   [
     "Article 11 · Paie, prix et contestation",

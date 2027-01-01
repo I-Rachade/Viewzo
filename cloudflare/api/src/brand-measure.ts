@@ -607,7 +607,20 @@ export async function decideGuarantee(
       `INSERT INTO "BrandAccount" ("id","orderId","network","formula","mode","country","city","loginEmail","verificationCode","status","statusReason","createdAt","updatedAt")
        SELECT ?,?,?,?,?,?,?,?,?,'REQUESTED',?,?,? WHERE EXISTS (SELECT 1 FROM "Guarantee" WHERE "id" = ? AND "replacementId" = ?)`,
     ).bind(replacementId, order.id, account.network, account.formula, account.mode, account.country, account.city, fresh.loginEmail, fresh.verificationCode, `Remplace @${account.handle ?? ""} (garantie)`, at, at, g.id, replacementId),
-    ...moveStatements(env, { machine: "BrandAccount", id: account.id, from: account.status, to: "REPLACED", actor: input.actor, reason: input.reason, set: { replacedById: replacementId } }, now),
+    ...moveStatements(
+      env,
+      {
+        machine: "BrandAccount",
+        id: account.id,
+        from: account.status,
+        to: "REPLACED",
+        actor: input.actor,
+        reason: input.reason,
+        set: { replacedById: replacementId },
+        guard: { sql: `EXISTS (SELECT 1 FROM "Guarantee" WHERE "id" = ? AND "replacementId" = ?)`, params: [g.id, replacementId] },
+      },
+      now,
+    ),
   ];
   // Blocked by the network, nobody's fault (contract, article 12): the posts
   // it still had to publish are cancelled, so their price stays in the escrow
@@ -619,7 +632,21 @@ export async function decideGuarantee(
       : [];
   for (const p of stranded) {
     statements.push(
-      ...moveStatements(env, { machine: "BrandPost", id: p.id, from: p.status, to: "CANCELLED", actor: input.actor, reason: "Compte bloqué par le réseau, sans faute", set: { dedupeKey: null } }, now),
+      ...moveStatements(
+        env,
+        {
+          machine: "BrandPost",
+          id: p.id,
+          from: p.status,
+          to: "CANCELLED",
+          actor: input.actor,
+          reason: "Compte bloqué par le réseau, sans faute",
+          set: { dedupeKey: null },
+          // Only if this decision won: a refusal at the same time keeps the posts.
+          guard: { sql: `EXISTS (SELECT 1 FROM "Guarantee" WHERE "id" = ? AND "replacementId" = ?)`, params: [g.id, replacementId] },
+        },
+        now,
+      ),
     );
   }
   if (refund > 0) {

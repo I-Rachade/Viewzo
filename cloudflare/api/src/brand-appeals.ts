@@ -74,6 +74,15 @@ async function decisionOf(db: Db, entity: Entity, id: string): Promise<Decision 
   };
 }
 
+/** The country of the account a contested post or day belongs to. */
+async function countryOf(db: Db, entity: Entity, id: string) {
+  const row =
+    entity === "BrandPost"
+      ? await db.brandPost.findUnique({ where: { id }, select: { account: { select: { country: true } } } })
+      : await db.warmupSession.findUnique({ where: { id }, select: { account: { select: { country: true } } } });
+  return row?.account.country ?? null;
+}
+
 const view = (a: { id: string; entity: string; entityId: string; reason: string; status: string; decisionReason: string | null; decidedAt: Date; createdAt: Date; closedAt: Date | null }, label?: string) => ({
   id: a.id,
   entity: a.entity,
@@ -164,7 +173,8 @@ staffAppeals.get("/", requireBrandPermission("read"), async (c) => {
   const out = [];
   for (const a of rows) {
     const d = status === "OPEN" ? await decisionOf(db, a.entity as Entity, a.entityId) : null;
-    if (d && c.var.staff.countries.length && !c.var.staff.countries.includes(d.country)) continue;
+    const country = d?.country ?? (await countryOf(db, a.entity as Entity, a.entityId));
+    if (c.var.staff.countries.length && (!country || !c.var.staff.countries.includes(country))) continue;
     out.push({
       ...view(a, d?.label),
       contestedReason: d?.reason ?? null,
@@ -210,10 +220,12 @@ staffAppeals.post("/:id/decide", requireBrandPermission("verifyPost"), async (c)
        SELECT ?,?,?,?,'BrandAppeal',?,?,?,?,?,? WHERE changes() = 1`,
     ).bind(randomUUID(), c.var.staff.userId, c.var.staff.role, `brandappeal.${to.toLowerCase()}`, id, JSON.stringify({ status: "OPEN" }), JSON.stringify({ status: to }), reason, actor.ip ?? null, dbDate(now)),
   ];
+  // The post or the day moves only if this decision is the one that closed the appeal.
+  const settled = { sql: `EXISTS (SELECT 1 FROM "BrandAppeal" WHERE "id" = ? AND "status" = 'OVERTURNED' AND "deciderId" = ?)`, params: [id, c.var.staff.userId] };
   if (dto.overturn) {
     if (entity === "BrandPost") {
       statements.push(
-        ...moveStatements(c.env, { machine: "BrandPost", id: appeal.entityId, from: "REJECTED", to: "PUBLISHED", actor, reason: `Contestation acceptée : ${reason}`, set: { statusReason: null } }, now),
+        ...moveStatements(c.env, { machine: "BrandPost", id: appeal.entityId, from: "REJECTED", to: "PUBLISHED", actor, reason: `Contestation acceptée : ${reason}`, set: { statusReason: null }, guard: settled }, now),
       );
     } else {
       const w = await db.warmupSession.findUniqueOrThrow({ where: { id: appeal.entityId }, select: { accountId: true, day: true } });
@@ -221,7 +233,7 @@ staffAppeals.post("/:id/decide", requireBrandPermission("verifyPost"), async (c)
       // The creator already did the day again and it counted: nothing more to give.
       if (!redone) {
         statements.push(
-          ...moveStatements(c.env, { machine: "WarmupSession", id: appeal.entityId, from: "REJECTED", to: "VALIDATED", actor, reason: `Contestation acceptée : ${reason}`, set: { reviewerId: c.var.staff.userId, reason, decidedAt: now } }, now),
+          ...moveStatements(c.env, { machine: "WarmupSession", id: appeal.entityId, from: "REJECTED", to: "VALIDATED", actor, reason: `Contestation acceptée : ${reason}`, set: { reviewerId: c.var.staff.userId, reason, decidedAt: now }, guard: settled }, now),
         );
       }
     }
