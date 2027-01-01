@@ -1026,7 +1026,8 @@ creatorBrandPosts.post("/:id/replies/suggest", async (c) => {
   if (c.env.ANTHROPIC_API_KEY && allowed && (await aiAllowed(c.env, "brand-replies"))) {
     try {
       const client = new Anthropic({ apiKey: c.env.ANTHROPIC_API_KEY });
-      const model = c.env.BRAND_AI_MODEL ?? c.env.LIVE_AI_MODEL ?? "claude-opus-5-5";
+      // Short replies of 400 tokens at most: Haiku writes them for a fortieth of Opus's price.
+      const model = c.env.BRAND_AI_MODEL ?? "claude-haiku-5-5";
       const message = await client.messages.create({
         model,
         max_tokens: 400,

@@ -115,7 +115,7 @@ export interface Env {
   // Withdrawal minimum once Comptes marque is open (default 500 FCFA).
   BRAND_MIN_WITHDRAWAL?: string;
   LIVE_AI_MODEL?: string;
-  // Model for the reply suggestions of Comptes Marque (default: LIVE_AI_MODEL, then claude-opus-5-5).
+  // Model for the reply suggestions of Comptes Marque (default: claude-haiku-5-5).
   BRAND_AI_MODEL?: string;
   // Monthly cap on the AI, in dollars (src/ai-budget.ts). Default 300; 0 turns the AI off.
   AI_MONTHLY_CAP_USD?: string;

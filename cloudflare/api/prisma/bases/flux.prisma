@@ -87,6 +87,17 @@ model AiUsage {
   @@id([month, feature])
 }
 
+// A quality check of the models for the live comments, asked by the workflow
+// ai-eval.yml and run by the beta's minute cron (src/ai-eval.ts).
+model AiEval {
+  id        String    @id
+  models    String // "claude-haiku-5-5,claude-sonnet-5-6"
+  status    String // asked, running, done
+  result    String? // JSON scores, no comment text
+  createdAt DateTime  @default(now())
+  doneAt    DateTime?
+}
+
 model OpsAlert {
   key       String    @id
   message   String

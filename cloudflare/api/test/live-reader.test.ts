@@ -279,8 +279,8 @@ describe("live reader", () => {
     const client = {
       beta: {
         messages: {
-          create: async (req: { messages: { content: string }[] }) => {
-            requests.push(req.messages[0]);
+          create: async (req: { messages: { content: { text: string }[] }[] }) => {
+            requests.push({ content: req.messages[0].content.map((b) => b.text).join("\n\n") });
             return answer;
           },
         },

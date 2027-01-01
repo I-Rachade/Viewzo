@@ -262,23 +262,36 @@ export class IntentClassifier {
   private async analyzeWithClaude(batch: LiveCommentIn[]): Promise<IntentResult[]> {
     const catalog = await this.opts.getCatalog();
     const users = [...new Set(batch.map((c) => c.user))];
+    // The day's products change little during a live: cached with the
+    // instructions, they cost a tenth of the price from the second batch on.
+    const products = `Produits du jour (JSON) :\n${catalog.length ? JSON.stringify(catalog) : '(aucune liste fournie, déduis les articles des commentaires)'}`;
     const content = [
-      `Produits du jour (JSON) :\n${catalog.length ? JSON.stringify(catalog) : '(aucune liste fournie, déduis les articles des commentaires)'}`,
       `Clients de ce lot, avec leur panier actuel (JSON) :\n${JSON.stringify(await this.opts.getCustomers(users))}`,
       `Commentaires récents du live, déjà traités, pour le contexte (JSON) :\n${JSON.stringify(this.recent.map((c) => ({ auteur: c.user, texte: c.text })))}`,
       `Commentaires à analyser (JSON) :\n${JSON.stringify(batch.map((c) => ({ id: c.id, auteur: c.user, texte: c.text })))}`,
     ].join('\n\n');
+    // Haiku has no fallback model: the keywords stand in when it refuses.
+    const fallback = this.opts.model.startsWith('claude-haiku')
+      ? {}
+      : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
     const response = await this.opts.client!.beta.messages.create({
       model: this.opts.model,
       max_tokens: 8192,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      ...fallback,
       output_config: {
         effort: 'low',
         format: { type: 'json_schema', schema: OUTPUT_SCHEMA },
       },
-      system: SYSTEM_PROMPT,
-      messages: [{ role: 'user', content }],
+      system: [{ type: 'text', text: SYSTEM_PROMPT }],
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: products, cache_control: { type: 'ephemeral' } },
+            { type: 'text', text: content },
+          ],
+        },
+      ],
     } as never);
     const message = response as unknown as Anthropic.Beta.BetaMessage;
     await this.opts.onUsage?.(message.usage);

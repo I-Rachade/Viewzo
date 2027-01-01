@@ -5,6 +5,7 @@ import { sendMondayReports } from "./brand-measure-routes";
 import { isModuleEnabled } from "./modules";
 import { prismaFor } from "./db";
 import { warmupJobs } from "./brand-missions";
+import { runAskedEval } from "./ai-eval";
 import { forgetOldAlerts, report, tellTeam } from "./alerts";
 import { backupBases, backupDatabase, backupFiles } from "./backup";
 import { checkDatabaseSize } from "./db-health";
@@ -121,5 +122,9 @@ async function runMinuteJobs(env: Env, now: Date) {
 export async function scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
   const now = new Date(controller.scheduledTime);
   const run = controller.cron === EVERY_MINUTE ? runMinuteJobs(env, now) : runAllJobs(env, now);
+  // Beta only: a quality check of the AI models, beside the minute jobs so it never holds them up.
+  if (controller.cron === EVERY_MINUTE) {
+    ctx.waitUntil(runAskedEval(env, now).catch((e) => report(env, "tâche aiEval", e, now)));
+  }
   ctx.waitUntil(run.then((r) => console.log(`jobs ${controller.cron}`, JSON.stringify(r))));
 }
