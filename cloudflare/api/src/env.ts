@@ -117,6 +117,12 @@ export interface Env {
   LIVE_AI_MODEL?: string;
   // Model for the reply suggestions of Comptes Marque (default: LIVE_AI_MODEL, then claude-opus-5-5).
   BRAND_AI_MODEL?: string;
+  // Fake-view detector (src/fraud-reading.ts): "off" stops the reading of
+  // campaign proofs. Models: reading (default claude-haiku-5-5) and second
+  // look at signs of editing (default claude-sonnet-5-6).
+  FRAUD_AI?: string;
+  FRAUD_AI_MODEL?: string;
+  FRAUD_AI_CHECK_MODEL?: string;
   // Pause between two comments of a demo live.
   LIVE_DEMO_INTERVAL_MS?: string;
   // Marché deliveries (src/zedeka.ts).

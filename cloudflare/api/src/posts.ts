@@ -19,6 +19,7 @@ import { notify } from "./notifications";
 import { halfPhone, notesOf } from "./people";
 import { recordViews, setFrozenStatement, takeBackStatements } from "./post-money";
 import { disputeView, proofView } from "./proof-views";
+import { storedReading } from "./fraud-reading";
 import { refreshRisk } from "./proofs";
 import { assertCountry, assertNotSelf, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { jsonList } from "./users";
@@ -294,7 +295,7 @@ async function dossier(env: Env, actor: StaffActor, id: string) {
       },
       sharedDevice: shared,
     },
-    proofs: a.proofs.map((p) => ({ ...proofView(env, p), sha256: p.sha256, deviceId: p.deviceId, ip: p.ip })),
+    proofs: a.proofs.map((p) => ({ ...proofView(env, p), sha256: p.sha256, deviceId: p.deviceId, ip: p.ip, aiReading: storedReading(p.aiReading) })),
     snapshots: a.snapshots.map((s) => ({
       views: s.views,
       source: s.source,

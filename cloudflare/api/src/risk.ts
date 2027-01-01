@@ -1,3 +1,5 @@
+import { READ_TOLERANCE } from './capture-reading';
+import type { FraudReading } from './fraud-reading';
 import { ProofKind, SocialNetwork, ViewSource } from './generated/prisma/client';
 
 export type SignalLevel = 'HIGH' | 'MEDIUM';
@@ -26,6 +28,10 @@ export interface RiskInput {
   // Other creators who sent proofs from the same phone or connection.
   sharedDeviceCreators: number;
   history: { reviewed: number; rejected: number };
+  // What Claude read on the screenshots (src/fraud-reading.ts), with the
+  // views the creator declared on each, and the account's handle.
+  aiReadings?: { declaredViews: number | null; reading: FraudReading }[];
+  accountHandle?: string | null;
 }
 
 const WEIGHT: Record<SignalLevel, number> = { HIGH: 35, MEDIUM: 15 };
@@ -190,9 +196,72 @@ export function assessRisk(input: RiskInput) {
     );
   }
 
+  for (const s of aiSignals(input)) add(s.code, s.level, s.message);
+
   const score = Math.min(
     100,
     signals.reduce((s, x) => s + WEIGHT[x.level], 0),
   );
   return { score, signals };
+}
+
+/** A handle or profile link reduced to comparable letters and digits. */
+export function handleKey(h: string) {
+  let v = h.trim().toLowerCase();
+  try {
+    if (/^https?:\/\//.test(v)) {
+      const parts = new URL(v).pathname.split('/').filter(Boolean);
+      v = parts.find((p) => p.startsWith('@')) ?? parts[0] ?? '';
+    }
+  } catch {
+    // Not a link: keep the text.
+  }
+  return v.replace(/^@/, '').replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Signals from the AI reading. They can only add to the score: a reading
+ * that is missing, or that finds nothing, changes nothing.
+ */
+export function aiSignals(input: Pick<RiskInput, 'network' | 'aiReadings' | 'accountHandle'>) {
+  const out: RiskSignal[] = [];
+  const readings = input.aiReadings ?? [];
+  const over = readings.find(
+    ({ declaredViews: d, reading: r }) =>
+      d !== null && r.views !== null && d > r.views && (d - r.views) / Math.max(d, 1) > READ_TOLERANCE,
+  );
+  if (over) {
+    out.push({
+      code: 'AI_VIEWS_MISMATCH',
+      level: 'HIGH',
+      message: `Vues déclarées ${fmt(over.declaredViews ?? 0)}, mais ${fmt(over.reading.views ?? 0)} lues sur la capture par l’IA`,
+    });
+  }
+  // A statut shows no account name, and its "handle" is a phone number.
+  const own = input.accountHandle && input.network !== SocialNetwork.WHATSAPP_STATUS ? handleKey(input.accountHandle) : '';
+  if (own) {
+    const other = readings.find(({ reading: r }) => {
+      const seen = r.handle ? handleKey(r.handle) : '';
+      return seen.length >= 3 && !seen.includes(own) && !own.includes(seen);
+    });
+    if (other) {
+      out.push({
+        code: 'AI_HANDLE_MISMATCH',
+        level: 'HIGH',
+        message: `La capture montre le compte « ${other.reading.handle} », pas celui du créateur (${input.accountHandle})`,
+      });
+    }
+  }
+  const edited = readings.find(({ reading: r }) => r.editSigns);
+  if (edited) {
+    out.push({
+      code: 'AI_EDIT_SUSPECTED',
+      level: 'MEDIUM',
+      message: `Retouche probable selon l’IA${edited.reading.editReason ? ` : ${edited.reading.editReason}` : ''}`,
+    });
+  }
+  if (readings.some(({ reading: r }) => r.isPostCapture === false)) {
+    out.push({ code: 'AI_NOT_A_CAPTURE', level: 'MEDIUM', message: 'Selon l’IA, une image n’est pas une capture de la publication' });
+  }
+  return out;
 }

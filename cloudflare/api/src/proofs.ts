@@ -9,6 +9,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import { MAX_PROOFS_PER_POST, proofSignatureMatches } from "./proof-views";
 import { clientIp } from "./ratelimit";
+import { scheduleFraudRead, storedReading } from "./fraud-reading";
 import { assessRisk, linkMatchesNetwork } from "./risk";
 import { body, check, isDateString, isInt, isUrl, max, maxLength, min, uuidParam } from "./validate";
 
@@ -116,7 +117,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
       : [],
     db.socialAccount.findUnique({
       where: { userId_network: { userId: a.creatorId, network: a.task.network } },
-      select: { followers: true, avgStatusViews: true },
+      select: { followers: true, avgStatusViews: true, handle: true },
     }),
     db.taskAssignment.count({
       where: { creatorId: a.creatorId, id: { not: a.id }, reviewStatus: { in: ["VALIDATED", "REJECTED"] } },
@@ -134,6 +135,11 @@ export async function refreshRisk(env: Env, assignmentId: string) {
     duplicateImages,
     sharedDeviceCreators: sharedCreators.size,
     history: { reviewed, rejected },
+    aiReadings: a.proofs.flatMap((p) => {
+      const reading = storedReading(p.aiReading);
+      return reading ? [{ declaredViews: p.declaredViews, reading }] : [];
+    }),
+    accountHandle: account?.handle ?? null,
   });
   if (result.score !== a.riskScore) {
     await db.taskAssignment.update({ where: { id: a.id }, data: { riskScore: result.score } });
@@ -260,6 +266,7 @@ proofs.post("/me/assignments/:id/proofs", requireAuth, requirePhone, async (c) =
     take: 20,
   });
   for (const o of others) if (o.assignmentId) await refreshRisk(env, o.assignmentId);
+  await scheduleFraudRead(env, proofId, (p) => c.executionCtx.waitUntil(p));
   return c.json({ ok: true }, 201);
 });
 

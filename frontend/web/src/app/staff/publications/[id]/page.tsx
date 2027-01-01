@@ -467,6 +467,20 @@ function Asked({ post }: { post: PostDossier }) {
   );
 }
 
+/** What the AI read on a capture, next to what the creator declared. */
+function aiSummary(p: PostDossier["proofs"][number]) {
+  const r = p.aiReading;
+  if (!r) return "–";
+  const parts = [
+    r.views === null ? "vues illisibles" : `${r.views.toLocaleString("fr-FR")} vues`,
+    r.handle ? `@${r.handle}` : null,
+    r.shownTime,
+    r.isPostCapture === false ? "pas une capture de publication" : null,
+    r.editSigns ? `retouche probable${r.editReason ? ` (${r.editReason})` : ""}` : null,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
 /** What only an investigation needs. */
 function Technical({ post }: { post: PostDossier }) {
   if (!post.proofs.length) return null;
@@ -475,7 +489,7 @@ function Technical({ post }: { post: PostDossier }) {
       <summary>
         <span>
           Détails techniques
-          <span>Appareil, connexion et empreinte de chaque preuve</span>
+          <span>Lecture IA, appareil, connexion et empreinte de chaque preuve</span>
         </span>
       </summary>
       <table className="lines">
@@ -483,6 +497,7 @@ function Technical({ post }: { post: PostDossier }) {
           <tr>
             <th>Preuve</th>
             <th>Prise</th>
+            <th>Lu par l’IA</th>
             <th>Appareil</th>
             <th>Connexion</th>
             <th>Empreinte</th>
@@ -497,6 +512,7 @@ function Technical({ post }: { post: PostDossier }) {
               <td data-label="Prise">
                 {p.capturedAt ? dayTime(p.capturedAt) : "–"}
               </td>
+              <td data-label="Lu par l’IA">{aiSummary(p)}</td>
               <td data-label="Appareil">{p.deviceId?.slice(0, 8) ?? "–"}</td>
               <td data-label="Connexion">{p.ip ?? "–"}</td>
               <td data-label="Empreinte">{p.sha256?.slice(0, 10) ?? "–"}</td>

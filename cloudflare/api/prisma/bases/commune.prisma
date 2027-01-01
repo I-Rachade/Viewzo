@@ -764,6 +764,10 @@ model PostProof {
   declaredViews Int?
   deviceId      String?
   ip            String?
+  // What Claude read on the screenshot, as JSON (src/fraud-reading.ts), and
+  // when. Only ever raises the fraud score; never validates nor pays.
+  aiReading     String?
+  aiReadAt      DateTime?
   uploadedAt    DateTime        @default(now())
   assignment    TaskAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   brandPost     BrandPost?      @relation(fields: [brandPostId], references: [id], onDelete: Cascade)
