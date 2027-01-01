@@ -18,7 +18,11 @@ const KEPT: [string, string][] = [
   ],
   [
     "Le résultat de ta vérification d’identité",
-    "Jusqu’à la suppression du compte",
+    "Jusqu’à la suppression du compte si elle est acceptée. Refusée ou abandonnée : 90 jours, puis ton nom, ta date de naissance et les informations de ta pièce sont effacés",
+  ],
+  [
+    "Tes photos d’identité (chez Didit)",
+    "30 jours, ou moins si tu supprimes ton compte avant",
   ],
   [
     "Les fichiers de tes campagnes",

@@ -39,6 +39,8 @@ export interface Env {
   DIDIT_API_KEY?: string;
   // "didit" in production; otherwise checks go to the team with sample data.
   IDENTITY_PROVIDER?: string;
+  // "on" empties the identity checks that opened nothing after 90 days (src/retention.ts).
+  IDENTITY_ERASE?: string;
   // cloudflare in production; empty logs the mails.
   MAIL_PROVIDER?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;

@@ -49,7 +49,7 @@ export function supportLink(message: string) {
  * How long Didit keeps the identity photos, as set in its console (Application
  * settings, Data and privacy, Data retention). Null shows "À compléter".
  */
-export const DIDIT_KEEPS: string | null = null;
+export const DIDIT_KEEPS: string | null = "30 jours";
 
 /** The pages, for the headers and footers that link to them. */
 export const LEGAL_LINKS = [
