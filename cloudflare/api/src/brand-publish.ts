@@ -1019,7 +1019,6 @@ creatorBrandPosts.post("/:id/replies/suggest", async (c) => {
   if (!canReply(post.publishedAt, post.repliesUntil, new Date())) fail(409, "La période de réponses de cette publication est finie");
   const voice = voiceOf(post.account.order);
   let aiText: string | null = null;
-  let by: "IA" | "MODELES" = "MODELES";
   // Each AI call costs money: 10 a minute per creator, then the stock replies.
   const limiter = c.env.CHECK_LIMIT;
   const allowed = !limiter || c.env.RATE_LIMITS === "off" || (await limiter.limit({ key: `brand-replies:${c.var.userId}` })).success;
@@ -1035,15 +1034,13 @@ creatorBrandPosts.post("/:id/replies/suggest", async (c) => {
       });
       await recordAiUsage(c.env, "brand-replies", model, message.usage);
       const block = message.content.find((b) => b.type === "text");
-      if (block && block.type === "text") {
-        aiText = block.text;
-        by = "IA";
-      }
+      if (block && block.type === "text") aiText = block.text;
     } catch {
       // The stock replies stand in.
     }
   }
-  return c.json({ replies: pickReplies(voice, aiText), by });
+  // Where the replies come from stays on our side: the creator only sees suggestions.
+  return c.json({ replies: pickReplies(voice, aiText) });
 });
 
 const MAX_REPLIES = 300;

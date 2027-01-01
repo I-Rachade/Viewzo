@@ -330,15 +330,13 @@ class LiveBoard {
       ],
       stats = LiveStats.fromJson(json['stats'] as Map<String, dynamic>),
       leads = _leads(json['leads']),
-      products = _products(json['products']),
-      ai = json['ai'] as bool;
+      products = _products(json['products']);
 
   final LiveSale live;
   final List<LiveSession> sessions;
   final LiveStats stats;
   final List<LiveLead> leads;
   final List<LiveProduct> products;
-  final bool ai;
 }
 
 // ---- Creators ----
@@ -559,7 +557,6 @@ class CreatorLiveBoard {
       startsAt = _date((json['live'] as Map)['startsAt'])!,
       session = LiveSession.fromJson(json['session'] as Map<String, dynamic>),
       reading = json['running'] as bool,
-      ai = json['ai'] as bool,
       stats = LiveStats.fromJson(json['stats'] as Map<String, dynamic>),
       leads = _leads(json['leads']),
       products = _products(json['products']);
@@ -571,7 +568,6 @@ class CreatorLiveBoard {
 
   /// The server is reading the comments right now.
   final bool reading;
-  final bool ai;
   final LiveStats stats;
   final List<LiveLead> leads;
   final List<LiveProduct> products;

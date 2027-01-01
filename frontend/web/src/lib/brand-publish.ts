@@ -290,7 +290,7 @@ export const brandPostsApi = {
     return http.upload<{ ok: true; late: boolean; repliesUntil: string }>(`/me/brand-posts/${id}/publish`, form);
   },
   suggest: (id: string, comment: string) =>
-    http.call<{ replies: string[]; by: "IA" | "MODELES" }>(`/me/brand-posts/${id}/replies/suggest`, post({ comment })),
+    http.call<{ replies: string[] }>(`/me/brand-posts/${id}/replies/suggest`, post({ comment })),
   replied: (id: string, count = 1) => http.call<{ replies: number }>(`/me/brand-posts/${id}/replies/done`, post({ count })),
 };
 

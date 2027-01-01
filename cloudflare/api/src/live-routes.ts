@@ -178,7 +178,9 @@ sellerLive.get("/sales/:id", async (c) => {
   return c.json({
     ...board,
     sessions: await Promise.all(board.sessions.map(async (s) => ({ ...s, running: await reading(c.env, s.id) }))),
-    ai: Boolean(c.env.ANTHROPIC_API_KEY),
+    // Kept for the apps already installed, which expect it; always false now
+    // that customers are not told about the AI.
+    ai: false,
   });
 });
 

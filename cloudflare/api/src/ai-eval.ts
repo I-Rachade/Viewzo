@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Env } from "./env";
 import { costMicros, recordAiUsage } from "./ai-budget";
+import { aiFeatureOn } from "./ai-settings";
 import { dbDate } from "./db";
 import { IntentClassifier, type CatalogEntry, type IntentResult, type LiveCommentIn } from "./live-intent";
 import { feedD1 } from "./shards";
@@ -153,6 +154,8 @@ const ALLOWED = /^claude-[a-z0-9-]+$/;
 /** Runs the run asked in "AiEval", if any. Beta only; its calls count in the monthly cap. */
 export async function runAskedEval(env: Env, now = new Date(), client?: Pick<Anthropic, "beta">) {
   if (env.ENVIRONMENT !== "beta" || (!env.ANTHROPIC_API_KEY && !client)) return "off";
+  // Switched off in the back-office: the asked run waits until it is back on.
+  if (!(await aiFeatureOn(env, "eval"))) return "off";
   const db = feedD1(env);
   const row = await db
     .prepare(`UPDATE "AiEval" SET "status" = 'running' WHERE "id" = (SELECT "id" FROM "AiEval" WHERE "status" = 'asked' ORDER BY "createdAt" LIMIT 1) RETURNING "id", "models"`)

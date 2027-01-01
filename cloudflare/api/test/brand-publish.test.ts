@@ -269,7 +269,7 @@ describe("Libération, publication guidée, réponses (étapes 64, 68, 70)", () 
     // Réponses aux commentaires, sans clé IA : réponses types de la marque.
     await db().brandAccountOrder.update({ where: { id: order.id }, data: { brandVoice: JSON.stringify({ tone: "chaleureux", avoid: ["gratuit"], replies: ["Merci ! Écris-nous sur WhatsApp."] }) } });
     const sug = await call("POST", `/me/brand-posts/${queued.id}/replies/suggest`, token, { comment: "C’est combien ?" });
-    expect(sug.body).toEqual({ replies: ["Merci ! Écris-nous sur WhatsApp."], by: "MODELES" });
+    expect(sug.body).toEqual({ replies: ["Merci ! Écris-nous sur WhatsApp."] });
     expect((await call("POST", `/me/brand-posts/${queued.id}/replies/done`, token, { count: 2 })).body.replies).toBe(2);
   });
 });

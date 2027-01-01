@@ -577,7 +577,7 @@ function Order() {
                     </div>
                   )}
                   <button type="button" className="secondary small" disabled={busy || !form.niche} onClick={() => suggest(i)}>
-                    Proposer avec l’IA
+                    Proposer des idées
                   </button>
                   {ideas?.index === i && (
                     <div className="choices one">
