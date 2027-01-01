@@ -20,7 +20,8 @@ const SECURITY_HEADERS = [
       `media-src 'self' blob: ${API_URL}`,
       // Parts of big campaign files go straight to R2 (EU), with a URL the API
       // signed for that part alone (cloudflare/api/src/direct-upload.ts).
-      `connect-src 'self' ${API_URL} https://*.eu.r2.cloudflarestorage.com`,
+      // The browser's notifications register with Firebase (src/lib/push.ts).
+      `connect-src 'self' ${API_URL} https://*.eu.r2.cloudflarestorage.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com`,
       "font-src 'self' data:",
       "frame-ancestors 'none'",
       "base-uri 'self'",

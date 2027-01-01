@@ -90,6 +90,8 @@ async function sendOne(sa: ServiceAccount, token: string, to: string, n: { title
         // The app opens this page when the push is tapped.
         data: { link: n.link ?? "/notifications" },
         android: { priority: "high" },
+        // Browsers (frontend/web/public/push-sw.js): delivered at once, kept a day.
+        webpush: { headers: { Urgency: "high", TTL: "86400" } },
       },
     }),
   });

@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "firebase": "^13.5.1",
     "libphonenumber-js": "^1.13.18",
     "next": "16.4.6",
     "react": "19.3.0",

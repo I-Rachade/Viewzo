@@ -22,6 +22,13 @@ import { Empty, Row, Tone } from "../_ui/parts";
 import { Switch } from "../_ui/switch";
 import { TodoRow } from "../_ui/todo-row";
 import { LoadingCard } from "../loading-card";
+import {
+  disablePush,
+  enablePush,
+  pushState,
+  PushState,
+  pushTurnedOff,
+} from "@/lib/push";
 
 const NEWS_LOOK: Record<string, [IconName, Tone]> = {
   NEW_TASK: ["megaphone", "accent"],
@@ -269,6 +276,83 @@ function Settings() {
         </p>
       )}
       <p className="hint">Tes choix sont enregistrés tout de suite.</p>
+      <BrowserPush />
     </section>
+  );
+}
+
+/** The "App" column, also as notifications of this browser. */
+function BrowserPush() {
+  const [state, setState] = useState<PushState | null>(null);
+  const [off, setOff] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Only known in the browser, after the first paint.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setState(pushState());
+    setOff(pushTurnedOff());
+  }, []);
+
+  if (state === null) return null;
+  const on = state === "granted" && !off;
+
+  async function toggle() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (on) {
+        await disablePush();
+        setOff(true);
+      } else {
+        const next = await enablePush();
+        setState(next);
+        if (next === "granted") setOff(false);
+      }
+    } catch {
+      setError("Impossible pour l’instant. Réessaie dans un moment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="browser-push">
+      <h3>Sur cet appareil</h3>
+      {state === "unsupported" ? (
+        <p className="hint">
+          Ce navigateur ne reçoit pas les notifications. Sur iPhone, ajoute
+          d’abord Viewzo à l’écran d’accueil depuis Safari.
+        </p>
+      ) : state === "denied" ? (
+        <p className="hint">
+          Les notifications de Viewzo sont bloquées dans ce navigateur.
+          Autorise-les dans les réglages du site (le cadenas à côté de
+          l’adresse).
+        </p>
+      ) : (
+        <>
+          <p className="hint">
+            {on
+              ? "Tu reçois les notifications de la colonne App même quand Viewzo est fermé."
+              : "Reçois les notifications de la colonne App même quand Viewzo est fermé."}
+          </p>
+          <button
+            type="button"
+            className={on ? "secondary small" : "small"}
+            disabled={busy}
+            onClick={toggle}
+          >
+            {on ? "Désactiver sur cet appareil" : "Activer les notifications"}
+          </button>
+        </>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
