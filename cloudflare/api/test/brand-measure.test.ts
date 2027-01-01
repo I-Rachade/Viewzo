@@ -32,6 +32,15 @@ describe("72 · gains sur 30 jours", () => {
     expect(countedViews(readings, pub)).toBe(2_400);
   });
 
+  it("ne paie jamais sur un chiffre lu par l'IA sur une capture", () => {
+    const readings = [
+      { views: 50_000, takenAt: new Date(pub.getTime() + HOUR), source: "AI" },
+      { views: 1_200, takenAt: new Date(pub.getTime() + 2 * HOUR), source: "API" },
+    ];
+    expect(countedViews(readings, pub)).toBe(1_200);
+    expect(countedViews([readings[0]], pub)).toBe(0);
+  });
+
   it("ferme la publication au jour 30 pile", () => {
     expect(isEarningClosed(pub, new Date(pub.getTime() + 30 * DAY - 1))).toBe(false);
     expect(isEarningClosed(pub, new Date(pub.getTime() + 30 * DAY))).toBe(true);

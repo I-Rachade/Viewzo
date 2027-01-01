@@ -98,7 +98,10 @@ staffBrandMeasure.post("/posts/:id/verify", requireBrandPermission("verifyPost")
     views: { optional: true, rules: [isInt, min(0), max(1_000_000_000)] },
     reason: reasonRule,
   });
-  const r = await verifyPost(c.env, { postId: await guardRow(c, "post", c.req.param("id")), actor: c.var.staff, approve: dto.approve, views: dto.views, reason: dto.reason });
+  const postId = await guardRow(c, "post", c.req.param("id"));
+  // The team confirms the views itself: the AI's reading of the capture never pays on its own.
+  if (dto.approve && dto.views === undefined) fail(400, "Indique les vues que tu as comptées");
+  const r = await verifyPost(c.env, { postId, actor: c.var.staff, approve: dto.approve, views: dto.views, reason: dto.reason });
   if (!r.ok) fail(409, r.error);
   return c.json(r);
 });

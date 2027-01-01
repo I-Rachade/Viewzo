@@ -228,7 +228,7 @@ export async function checkBrandPost(env: Env, postId: string, deps: CheckDeps =
   ];
   if (reading?.views != null && shot) {
     statements.push(
-      env.DB.prepare(`INSERT INTO "ViewSnapshot" ("id","brandPostId","views","source","proofId","takenAt") VALUES (?,?,?,'CREATOR',?,?)`).bind(
+      env.DB.prepare(`INSERT INTO "ViewSnapshot" ("id","brandPostId","views","source","proofId","takenAt") VALUES (?,?,?,'AI',?,?)`).bind(
         randomUUID(),
         post.id,
         compared.kept,
@@ -444,7 +444,7 @@ export async function judgePosts(env: Env, now = new Date()) {
       publishedAt: { lte: new Date(now.getTime() - JUDGED_AFTER_HOURS * HOUR) },
       status: { in: ["PUBLISHED", "VERIFIED", "FROZEN", "PAID", "REJECTED"] },
     },
-    include: { snapshots: { select: { views: true, takenAt: true } } },
+    include: { snapshots: { select: { views: true, takenAt: true, source: true } } },
     take: 300,
   });
   const accounts = new Set<string>();
