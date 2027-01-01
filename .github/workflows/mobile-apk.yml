@@ -10,6 +10,13 @@ on:
       api_url:
         description: API the app talks to
         default: https://api.viewzo.app
+      publish:
+        # Puts the APKs on the public release "android", whose links anyone
+        # can open without a GitHub account:
+        # https://github.com/I-Rachade/Viewzo/releases/download/android/viewzo-arm64.apk
+        description: Publish on the public download link (production API only)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [frontend/mobile/**, .github/workflows/mobile-apk.yml]
@@ -25,6 +32,9 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    # Writing the public release (step "Publish on the public download link").
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: frontend/mobile
@@ -79,3 +89,17 @@ jobs:
           name: viewzo-apk
           path: frontend/mobile/build/apk/*.apk
           retention-days: 30
+      # Only a production build goes on the public link.
+      - name: Publish on the public download link
+        if: inputs.publish && (inputs.api_url || 'https://api.viewzo.app') == 'https://api.viewzo.app'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android >/dev/null 2>&1 || gh release create android \
+            --title "Viewzo pour Android" --target "$GITHUB_SHA" \
+            --notes "viewzo-arm64.apk : la plupart des téléphones. viewzo-32bit.apk : Android Go et petits téléphones. viewzo-universel.apk : en cas de doute."
+          gh release upload android build/apk/*.apk --clobber
+          {
+            echo
+            echo "Lien public : https://github.com/${{ github.repository }}/releases/download/android/viewzo-arm64.apk"
+          } >> "$GITHUB_STEP_SUMMARY"
