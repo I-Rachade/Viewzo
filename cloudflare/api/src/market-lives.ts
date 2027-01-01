@@ -10,7 +10,7 @@ import { createOffer } from "./live-offers";
 import { LATE_START_MS, PRODUCT_FIELDS, PUBLIC_LIVE, publicProduct, SHOP_CARD, shopCard, tiktokLiveUrl, VISIBLE } from "./market";
 import { BOOKING_MAX_HOURS, BOOKING_MIN_HOURS } from "./live-billing";
 import { isModuleEnabled, requireModule } from "./modules";
-import { notify } from "./notifications";
+import { notifier } from "./notify-queue";
 import { accountD1, accountDb, accountDbOf, allAccountD1s } from "./shards";
 import { assertCountry, countryScope, MODERATION, requireStaff, type StaffActor, type StaffVars } from "./staff";
 import { jsonList } from "./users";
@@ -213,28 +213,33 @@ export async function sendLiveReminders(env: Env, now = Date.now()) {
   if (!sessions.length) return 0;
   const byId = new Map(sessions.map((s) => [s.id, s]));
   let sent = 0;
-  for (const d1 of allAccountD1s(env)) {
-    const db = accountDbOf(d1);
-    const due = await db.liveReminder.findMany({
-      where: { sentAt: null, sessionId: { in: [...byId.keys()] } },
-      take: 500,
-      select: { id: true, userId: true, sessionId: true },
-    });
-    for (const r of due) {
-      // Mark first, so two runs never send the same reminder twice.
-      const marked = await db.liveReminder.updateMany({ where: { id: r.id, sentAt: null }, data: { sentAt: new Date(now) } });
-      if (!marked.count) continue;
-      const session = byId.get(r.sessionId)!;
-      const shop = session.live.seller.shop?.name ?? "";
-      const running = session.status === "RUNNING";
-      await notify(env, r.userId, {
-        type: "LIVE_REMINDER",
-        title: running ? `${shop} est en direct` : `${shop} passe en live dans 15 minutes`,
-        body: session.live.title,
-        link: `/marche/lives/${session.id}`,
+  const out = notifier(env);
+  try {
+    for (const d1 of allAccountD1s(env)) {
+      const db = accountDbOf(d1);
+      const due = await db.liveReminder.findMany({
+        where: { sentAt: null, sessionId: { in: [...byId.keys()] } },
+        take: 500,
+        select: { id: true, userId: true, sessionId: true },
       });
-      sent++;
+      for (const r of due) {
+        // Mark first, so two runs never send the same reminder twice.
+        const marked = await db.liveReminder.updateMany({ where: { id: r.id, sentAt: null }, data: { sentAt: new Date(now) } });
+        if (!marked.count) continue;
+        const session = byId.get(r.sessionId)!;
+        const shop = session.live.seller.shop?.name ?? "";
+        const running = session.status === "RUNNING";
+        await out.add(r.userId, {
+          type: "LIVE_REMINDER",
+          title: running ? `${shop} est en direct` : `${shop} passe en live dans 15 minutes`,
+          body: session.live.title,
+          link: `/marche/lives/${session.id}`,
+        });
+        sent++;
+      }
     }
+  } finally {
+    await out.flush();
   }
   return sent;
 }

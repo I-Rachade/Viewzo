@@ -35,6 +35,7 @@ import type { Env } from "./env";
 import { fail } from "./errors";
 import type { BrandAccount, BrandAccountOrder, BrandPost } from "./generated/prisma/client";
 import { isModuleEnabled, requireModule } from "./modules";
+import { notifier } from "./notify-queue";
 import { notify, notifyMany } from "./notifications";
 import { MAX_PROOF_BYTES, sniffImage } from "./proofs";
 import { clientIp } from "./ratelimit";
@@ -1263,6 +1264,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
   const out = { released: 0, cancelled: 0, missed: 0, requeued: 0, late: 0, reminded: 0, reassigned: 0, failed: 0 };
   if (!(await isModuleEnabled(prismaFor(env), MODULE))) return out;
   const db = prismaFor(env);
+  const note = notifier(env);
   const settings = new Map<string, Awaited<ReturnType<typeof brandSettingsFor>>>();
   const settingsOf = async (country: string) => {
     let s = settings.get(country);
@@ -1306,7 +1308,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
     if (moved) {
       out.released++;
       const s = await settingsOf(p.account.country);
-      await notify(env, p.account.creatorId!, {
+      await note.add(p.account.creatorId!, {
         type: "NEW_TASK",
         title: "Publication à faire maintenant",
         body: `@${p.account.handle ?? "compte"} (${p.account.order.brandName}) : la fenêtre est ouverte jusqu’à ${p.windowEnd ? fmtHour(p.windowEnd, s.timeZone) : "la fin de la fenêtre"}.`,
@@ -1344,7 +1346,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
         if (await move(env, { machine: "BrandPost", id: p.id, from: "RELEASED", to: "LATE", actor: null, reason: "Fenêtre passée sans preuve", set: { lateAt: now, remindedAt: now } }, now)) {
           out.late++;
           if (p.creatorId) {
-            await notify(env, p.creatorId, {
+            await note.add(p.creatorId, {
               type: "PROOF_REMINDER",
               title: "Publication en retard",
               body: `${handle} : la fenêtre est passée. Publie dès que possible, elle sera payée à moitié prix.`,
@@ -1357,7 +1359,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
         const { count } = await db.brandPost.updateMany({ where: { id: p.id, status: "LATE", remindedWaAt: null }, data: { remindedWaAt: now } });
         if (count && p.creatorId) {
           out.reminded++;
-          await notify(env, p.creatorId, {
+          await note.add(p.creatorId, {
             type: "PROOF_REMINDER",
             title: "Dernier rappel avant de perdre le compte",
             body: `${handle} attend sa publication depuis ${s.whatsappReminderHours} h. Sans publication ${s.reassignHours} h après la fenêtre, le compte est confié à un autre créateur.`,
@@ -1369,6 +1371,7 @@ export async function brandQueueJobs(env: Env, now = new Date()) {
       }
     }
   });
+  await note.flush();
   return out;
 }
 
