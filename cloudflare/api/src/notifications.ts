@@ -32,7 +32,17 @@ export async function notifyMany(env: Pick<Env, "DB">, userIds: string[], input:
   }
 }
 
-async function notifyIn(db: AccountDb, userIds: string[], input: NotificationInput) {
+/**
+ * One notification with a fixed id, for the queue (src/notify-queue.ts):
+ * written once even when its message comes twice. Throws, to be retried.
+ */
+export async function saveNotification(env: Pick<Env, "DB">, userId: string, input: NotificationInput, id: string) {
+  const db = accountDb(env, userId);
+  if (await db.notification.findUnique({ where: { id }, select: { id: true } })) return;
+  await notifyIn(db, [userId], input, id);
+}
+
+async function notifyIn(db: AccountDb, userIds: string[], input: NotificationInput, id?: string) {
   for (let i = 0; i < userIds.length; i += 90) {
     const people = await db.user.findMany({
       where: { id: { in: userIds.slice(i, i + 90) } },
@@ -42,7 +52,7 @@ async function notifyIn(db: AccountDb, userIds: string[], input: NotificationInp
       const { app, email } = channelsFor(input.type, u.notificationSettings);
       const emailDue = email && !!u.emailVerifiedAt;
       // By e-mail only: kept as read, so the bell stays quiet.
-      return app || emailDue ? [{ userId: u.id, ...input, emailDue, readAt: app ? null : new Date() }] : [];
+      return app || emailDue ? [{ ...(id ? { id } : {}), userId: u.id, ...input, emailDue, readAt: app ? null : new Date() }] : [];
     });
     // D1 takes 100 values per query: ten a row at most.
     for (let j = 0; j < data.length; j += 10) {

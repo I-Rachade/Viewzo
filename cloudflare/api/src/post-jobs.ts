@@ -5,6 +5,7 @@ import { dbDate, insertStatement, prismaFor } from "./db";
 import type { Env } from "./env";
 import type { CampaignStatus } from "./generated/prisma/client";
 import { notify } from "./notifications";
+import { notifier } from "./notify-queue";
 import { STATUS_PROOF_STEPS } from "./proof-views";
 import { refreshRisk } from "./proofs";
 import { connectionsFor } from "./connections";
@@ -36,28 +37,52 @@ export async function sendReminders(env: Env, now = new Date()) {
       task: { select: { campaign: { select: { code: true } } } },
     },
   });
-  let sent = 0;
-  for (const a of open) {
+  // Which reminder each post is due, then all claimed in batches of 100.
+  const due = open.flatMap((a) => {
     const t0 = a.proofs[0]?.uploadedAt.getTime();
-    if (t0 === undefined) continue;
+    if (t0 === undefined) return [];
     const step = STATUS_PROOF_STEPS[a.remindersSent + 1];
-    if (now.getTime() < t0 + step.at * HOUR) continue;
+    if (now.getTime() < t0 + step.at * HOUR) return [];
     const alreadySent = a.proofs.some((p) => (p.uploadedAt.getTime() - t0) / HOUR >= step.from);
-    // Claimed first, so two runs never send the same reminder.
-    const claimed = await db.taskAssignment.updateMany({
-      where: { id: a.id, remindersSent: a.remindersSent },
-      data: { remindersSent: a.remindersSent + 1 },
-    });
-    if (!claimed.count || alreadySent) continue;
-    await notify(env, a.creatorId, {
-      type: "PROOF_REMINDER",
-      title: `Capture ${step.label.toLowerCase()} · #${a.task.campaign.code}`,
-      body: "Ouvre la liste des vues de ton statut et envoie la capture avant qu’il disparaisse.",
-      link: "/resultats",
-    });
-    sent++;
+    return [{ a, step, alreadySent, claim: { id: a.id, from: a.remindersSent, to: a.remindersSent + 1 } }];
+  });
+  const claimed = await claimAll(env, "remindersSent", due.map((d) => d.claim));
+  let sent = 0;
+  const out = notifier(env);
+  try {
+    for (const { a, step, alreadySent } of due) {
+      if (!claimed.has(a.id) || alreadySent) continue;
+      await out.add(a.creatorId, {
+        type: "PROOF_REMINDER",
+        title: `Capture ${step.label.toLowerCase()} · #${a.task.campaign.code}`,
+        body: "Ouvre la liste des vues de ton statut et envoie la capture avant qu’il disparaisse.",
+        link: "/resultats",
+      });
+      sent++;
+    }
+  } finally {
+    await out.flush();
   }
   return sent;
+}
+
+/**
+ * Compare-and-set of a reminder counter on many posts, 100 statements per D1
+ * batch instead of one query each: a run never claims a post that another run
+ * has moved on. Returns the posts this run claimed.
+ */
+async function claimAll(env: Env, column: "remindersSent" | "captureRemindersSent", claims: { id: string; from: number; to: number }[]) {
+  const claimed = new Set<string>();
+  for (let i = 0; i < claims.length; i += 100) {
+    const part = claims.slice(i, i + 100);
+    const results = await env.DB.batch(
+      part.map((c) =>
+        env.DB.prepare(`UPDATE "TaskAssignment" SET "${column}" = ?1 WHERE "id" = ?2 AND "${column}" = ?3`).bind(c.to, c.id, c.from),
+      ),
+    );
+    results.forEach((r, j) => r.meta.changes && claimed.add(part[j].id));
+  }
+  return claimed;
 }
 
 /** Dated screenshots of the other networks: H+1, J+1, J+7 and J+30. */
@@ -76,25 +101,30 @@ export async function sendCaptureReminders(env: Env, now = new Date()) {
       task: { select: { campaign: { select: { code: true } } } },
     },
   });
-  let sent = 0;
-  for (const a of open) {
+  const due = open.flatMap((a) => {
     const step = dueCaptureStep(a.submittedAt!, now);
     // A step missed while jobs were not running is skipped, not sent late.
-    if (step < a.captureRemindersSent) continue;
+    if (step < a.captureRemindersSent) return [];
     const from = a.submittedAt!.getTime() + (step === 0 ? 0 : CAPTURE_STEPS[step - 1].until);
     const alreadySent = a.proofs.some((p) => p.uploadedAt.getTime() >= from);
-    const claimed = await db.taskAssignment.updateMany({
-      where: { id: a.id, captureRemindersSent: a.captureRemindersSent },
-      data: { captureRemindersSent: step + 1 },
-    });
-    if (!claimed.count || alreadySent) continue;
-    await notify(env, a.creatorId, {
-      type: "PROOF_REMINDER",
-      title: `Capture ${CAPTURE_STEPS[step].label} · #${a.task.campaign.code}`,
-      body: "Envoie une capture de ta publication avec son nombre de vues : elle prouve qu’elle est toujours en ligne.",
-      link: "/resultats",
-    });
-    sent++;
+    return [{ a, step, alreadySent, claim: { id: a.id, from: a.captureRemindersSent, to: step + 1 } }];
+  });
+  const claimed = await claimAll(env, "captureRemindersSent", due.map((d) => d.claim));
+  let sent = 0;
+  const out = notifier(env);
+  try {
+    for (const { a, step, alreadySent } of due) {
+      if (!claimed.has(a.id) || alreadySent) continue;
+      await out.add(a.creatorId, {
+        type: "PROOF_REMINDER",
+        title: `Capture ${CAPTURE_STEPS[step].label} · #${a.task.campaign.code}`,
+        body: "Envoie une capture de ta publication avec son nombre de vues : elle prouve qu’elle est toujours en ligne.",
+        link: "/resultats",
+      });
+      sent++;
+    }
+  } finally {
+    await out.flush();
   }
   return sent;
 }

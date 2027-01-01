@@ -6,6 +6,8 @@
 // their views (src/view-counters.ts); nothing calls a real network.
 //
 //   node seed-posts.mjs 20000 > posts.sql
+//   SUBMITTED_HOURS_AGO=2 node seed-posts.mjs 20000 > posts.sql  (lot C: their
+//   H+1 capture reminder is due)
 //   cleanup-posts.sql removes them.
 
 import { randomUUID } from "node:crypto";
@@ -16,6 +18,7 @@ const campaigns = Math.ceil(posts / PER_CAMPAIGN);
 const at = (d) => d.toISOString().replace("Z", "+00:00");
 const now = new Date();
 const DAY = 86_400_000;
+const submittedAt = new Date(now.getTime() - Number(process.env.SUBMITTED_HOURS_AGO ?? 0) * 3_600_000);
 // The simulated accounts of seed.mjs: priorityRank from 1,000,000.
 const creators = `SELECT "id" FROM "User" WHERE "priorityRank" >= 1000000 ORDER BY "priorityRank"`;
 
@@ -30,7 +33,7 @@ for (let c = 0; c < campaigns; c++) {
     `INSERT INTO "CampaignTask" ("id","campaignId","network","contentType","budget","position","creatorRatePer1000")
      VALUES ('${task}', '${campaign}', 'TELEGRAM', 'PROVIDED_ASSETS', 1000000, 0, 450);`,
     `INSERT INTO "TaskAssignment" ("id","taskId","creatorId","status","postUrl","submittedAt")
-     SELECT lower(hex(randomblob(16))), '${task}', "id", 'SUBMITTED', 'https://loadtest.invalid/p/' || "id", '${at(now)}'
+     SELECT lower(hex(randomblob(16))), '${task}', "id", 'SUBMITTED', 'https://loadtest.invalid/p/' || "id", '${at(submittedAt)}'
      FROM (${creators} LIMIT ${Math.min(PER_CAMPAIGN, posts - c * PER_CAMPAIGN)} OFFSET 0);`,
   );
 }
