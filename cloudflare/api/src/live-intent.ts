@@ -177,6 +177,10 @@ interface ClassifierOptions {
   getCustomers: (users: string[]) => Promise<CustomerContext[]>;
   onResult: (comment: LiveCommentIn, result: IntentResult) => Promise<void>;
   onError?: (err: unknown) => void;
+  /** Asked before each batch: false (the month's AI cap is reached) reads it by keywords. */
+  allowAi?: () => Promise<boolean>;
+  /** What each call to Claude used, for the monthly count. */
+  onUsage?: (usage: Anthropic.Beta.BetaUsage) => unknown;
 }
 
 /**
@@ -238,7 +242,8 @@ export class IntentClassifier {
   private async process(batch: LiveCommentIn[]) {
     let results: IntentResult[];
     try {
-      results = this.usesAi ? await this.analyzeWithClaude(batch) : batch.map(keywordResult);
+      const ai = this.usesAi && (await (this.opts.allowAi?.() ?? true));
+      results = ai ? await this.analyzeWithClaude(batch) : batch.map(keywordResult);
     } catch (err) {
       this.opts.onError?.(err);
       results = batch.map(keywordResult);
@@ -276,6 +281,7 @@ export class IntentClassifier {
       messages: [{ role: 'user', content }],
     } as never);
     const message = response as unknown as Anthropic.Beta.BetaMessage;
+    await this.opts.onUsage?.(message.usage);
     if (message.stop_reason === 'refusal') {
       throw new Error('Analyse refusée par le modèle');
     }

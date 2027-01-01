@@ -117,6 +117,8 @@ export interface Env {
   LIVE_AI_MODEL?: string;
   // Model for the reply suggestions of Comptes Marque (default: LIVE_AI_MODEL, then claude-opus-5-5).
   BRAND_AI_MODEL?: string;
+  // Monthly cap on the AI, in dollars (src/ai-budget.ts). Default 300; 0 turns the AI off.
+  AI_MONTHLY_CAP_USD?: string;
   // Pause between two comments of a demo live.
   LIVE_DEMO_INTERVAL_MS?: string;
   // Marché deliveries (src/zedeka.ts).

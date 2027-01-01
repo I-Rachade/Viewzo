@@ -72,6 +72,21 @@ model LiveComment {
 
 // A kind of failure and how often it happened (src/alerts.ts). The team hears
 // about it when "count" is ahead of "toldCount".
+// What the AI cost this month, per use (src/ai-budget.ts): the monthly cap reads it.
+model AiUsage {
+  month            String // "2027-01"
+  feature          String // live-intent, brand-replies, capture, brand-ideas…
+  calls            Int      @default(0)
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  cacheReadTokens  Int      @default(0)
+  cacheWriteTokens Int      @default(0)
+  costMicros       Int      @default(0) // millionths of a dollar
+  updatedAt        DateTime
+
+  @@id([month, feature])
+}
+
 model OpsAlert {
   key       String    @id
   message   String

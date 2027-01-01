@@ -49,6 +49,7 @@ export async function readCapture(
   client: Pick<Anthropic, "beta"> | null,
   model: string,
   image: { base64: string; mediaType: ImageType },
+  onUsage?: (usage: Anthropic.Beta.BetaUsage) => unknown,
 ): Promise<CaptureReading | null> {
   if (!client) return null;
   const response = await client.beta.messages.create({
@@ -67,6 +68,7 @@ export async function readCapture(
     ],
   } as never);
   const message = response as unknown as Anthropic.Beta.BetaMessage;
+  await onUsage?.(message.usage);
   const block = message.content.find((b) => b.type === "text");
   if (message.stop_reason === "refusal" || !block || block.type !== "text") return null;
   return parseReading(block.text);

@@ -14,6 +14,7 @@ import { brandPostCharge, countedViews, creatorPostPay, estimateDue, type BrandP
 import { precheck, RISK_ALERT } from "./brand-precheck";
 import { brandSettingsFor, type BrandSettings } from "./brand-settings";
 import { moveStatements } from "./brand-states";
+import { aiAllowed, recordAiUsage } from "./ai-budget";
 import { compareViews, DEFAULT_CAPTURE_MODEL, readCapture, type CaptureReading, type ImageType } from "./capture-reading";
 import { dbDate, prismaFor, type Db } from "./db";
 import { availableAt, LEVEL1_EARNINGS_CAP } from "./earnings";
@@ -114,7 +115,11 @@ export interface CheckDeps {
 function defaultReader(env: Env) {
   const client = env.ANTHROPIC_API_KEY ? new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }) : null;
   const model = env.BRAND_CAPTURE_MODEL || DEFAULT_CAPTURE_MODEL;
-  return (image: { base64: string; mediaType: ImageType }) => readCapture(client, model, image);
+  return async (image: { base64: string; mediaType: ImageType }) => {
+    // Past the month's AI cap, the team checks the capture itself.
+    if (!client || !(await aiAllowed(env, "capture"))) return null;
+    return readCapture(client, model, image, (usage) => recordAiUsage(env, "capture", model, usage));
+  };
 }
 
 const IMAGE_TYPES: ImageType[] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
