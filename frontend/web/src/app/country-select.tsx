@@ -44,6 +44,19 @@ export function countryName(code: string) {
   }
 }
 
+/** "au Togo", "en Côte d’Ivoire", "aux Comores" (same rule as the mobile app). */
+export function inCountry(code: string) {
+  const name = countryName(code);
+  if (["AE", "KM", "MV", "NL", "PH", "SC", "US"].includes(code)) return `aux ${name}`;
+  if (["BH", "CU", "CY", "DJ", "HT", "MC", "MG", "MT", "MU", "OM", "SG"].includes(code)) {
+    return `à ${name}`;
+  }
+  const feminine =
+    name.startsWith("Côte") ||
+    (/(e|ée|ie)$/.test(name) && !["KH", "MX", "MZ", "ZW"].includes(code));
+  return feminine || /^[AEIOUÉÎ]/.test(name) ? `en ${name}` : `au ${name}`;
+}
+
 let allowed: Promise<string[]> | null = null;
 
 /** Countries enabled in the back-office, loaded once per page load. */
@@ -63,9 +76,35 @@ export function useAllowedCountries() {
   return codes;
 }
 
+let coming: Promise<string[]> | null = null;
+
+/**
+ * Open countries, then those listed but not open yet: phone fields offer
+ * both, so people from a closed country can join its waiting list and those
+ * already signed up there can still log in.
+ */
+export function useSignUpCountries() {
+  const open = useAllowedCountries();
+  const [later, setLater] = useState<string[] | null>(null);
+  useEffect(() => {
+    coming ??= countriesApi.coming().catch(() => {
+      coming = null;
+      return [];
+    });
+    let live = true;
+    coming.then((c) => live && setLater(c));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!open) return null;
+  return [...open, ...(later ?? []).filter((c) => !open.includes(c))];
+}
+
 /** Forgets the cached list after the back-office changed it. */
 export function reloadAllowedCountries() {
   allowed = null;
+  coming = null;
 }
 
 type Props = {

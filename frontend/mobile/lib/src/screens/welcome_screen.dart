@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../api_client.dart';
+import '../calling_codes.dart';
 import '../session.dart';
+import '../ui/country_select.dart';
 import '../ui/widgets.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
@@ -46,6 +48,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   String? _ticket;
   bool _terms = false;
 
+  /// The number's country is not open yet ([_closed]), then on its waiting list.
+  String? _closed;
+  bool _waiting = false;
+
   ApiClient get _api => widget.session.api;
 
   void _goTo(_Step step) => setState(() {
@@ -69,7 +75,14 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   }
 
   Future<void> _checkPhone() => run(() async {
-    final res = await _api.phoneCheck(fullNumber(_country, _number.text));
+    final PhoneCheck res;
+    try {
+      res = await _api.phoneCheck(fullNumber(_country, _number.text));
+    } on ApiException catch (e) {
+      if (e.code != 'COUNTRY_NOT_ALLOWED') rethrow;
+      setState(() => _closed = _numberCountry());
+      return;
+    }
     _phone = res.phone;
     _ticket = null;
     if (!res.exists) {
@@ -89,6 +102,33 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'Définis ton mot de passe',
       ),
     );
+  });
+
+  /// The country the number belongs to: the chosen one, or the one whose
+  /// code starts a number typed with +.
+  String _numberCountry() {
+    final typed = _number.text.replaceAll(RegExp(r'[\s.-]'), '');
+    if (!typed.startsWith('+') && !typed.startsWith('00')) return _country;
+    final digits = typed.replaceFirst(RegExp(r'^(\+|00)'), '');
+    var best = _country;
+    var longest = 0;
+    for (final MapEntry(key: code, value: prefix) in callingCodes.entries) {
+      if (digits.startsWith(prefix) && prefix.length > longest) {
+        best = code;
+        longest = prefix.length;
+      }
+    }
+    return best;
+  }
+
+  Future<void> _joinWaitlist() => run(() async {
+    await _api.joinWaitlist(fullNumber(_country, _number.text));
+    setState(() => _waiting = true);
+  });
+
+  void _numberChanged() => setState(() {
+    _closed = null;
+    _waiting = false;
   });
 
   Future<void> _login() => run(() async {
@@ -229,16 +269,41 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     PhoneInput(
       api: _api,
       country: _country,
-      onCountry: (c) => setState(() => _country = c),
+      onCountry: (c) {
+        _country = c;
+        _numberChanged();
+      },
       controller: _number,
-      onChanged: (_) => setState(() {}),
+      onChanged: (_) => _numberChanged(),
     ),
     const SizedBox(height: 24),
-    _primary(
-      'Continuer',
-      enabled: _number.text.trim().isNotEmpty,
-      onTap: _checkPhone,
-    ),
+    if (_closed case final closed?) ...[
+      ShadAlert(
+        key: const Key('countryClosed'),
+        icon: Icon(_waiting ? LucideIcons.circleCheck : LucideIcons.clock),
+        description: Text(
+          _waiting
+              ? 'C’est noté. On te prévient dès que Viewzo ouvre '
+                    '${inCountry(closed)}.'
+              : 'Viewzo arrive bientôt ${inCountry(closed)}. Nous ouvrons '
+                    'pays par pays, en commençant par le Togo. Laisse ton '
+                    'numéro : tu seras parmi les premiers prévenus.',
+          style: const TextStyle(height: 1.4),
+        ),
+      ),
+      const SizedBox(height: 16),
+      if (!_waiting)
+        _primary(
+          'Me prévenir à l’ouverture',
+          enabled: true,
+          onTap: _joinWaitlist,
+        ),
+    ] else
+      _primary(
+        'Continuer',
+        enabled: _number.text.trim().isNotEmpty,
+        onTap: _checkPhone,
+      ),
     const SizedBox(height: 12),
     ShadButton.outline(
       size: ShadButtonSize.lg,
