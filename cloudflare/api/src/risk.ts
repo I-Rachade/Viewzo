@@ -31,6 +31,8 @@ export interface RiskInput {
   // What Claude read on the screenshots (src/fraud-reading.ts), with the
   // views the creator declared on each, and the account's handle.
   aiReadings?: { declaredViews: number | null; reading: FraudReading }[];
+  // Validated views of the creator's latest posts on this network.
+  pastViews?: number[];
   accountHandle?: string | null;
 }
 
@@ -194,6 +196,21 @@ export function assessRisk(input: RiskInput) {
       'MEDIUM',
       `${rejected} publication${rejected > 1 ? 's' : ''} refusée${rejected > 1 ? 's' : ''} sur ${reviewed}`,
     );
+  }
+
+  const past = input.pastViews ?? [];
+  if (past.length >= 3) {
+    const sorted = [...past].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    // Small counts jump easily: only from 1 000 views.
+    if (latest >= 1000 && latest > Math.max(median, 1) * 5) {
+      add(
+        'ABOVE_HISTORY',
+        'MEDIUM',
+        `${fmt(latest)} vues, plus de 5 fois ses résultats habituels (${fmt(Math.round(median))} en médiane sur ${past.length} publications validées)`,
+      );
+    }
   }
 
   for (const s of aiSignals(input)) add(s.code, s.level, s.message);

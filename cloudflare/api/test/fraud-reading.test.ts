@@ -63,6 +63,26 @@ describe("AI fraud signals", () => {
     expect(flagged.score).toBe(30);
   });
 
+  it("flags views far above the creator's usual results, from 3 validated posts and 1 000 views", () => {
+    const input = {
+      network: "TIKTOK" as const,
+      acceptedAt: new Date(0),
+      postUrl: null,
+      snapshots: [{ views: 12_000, source: "API" as const, takenAt: new Date() }],
+      proofs: [],
+      audience: null,
+      duplicateImages: 0,
+      sharedDeviceCreators: 0,
+      history: { reviewed: 0, rejected: 0 },
+    };
+    const codes = (pastViews: number[], views = 12_000) =>
+      assessRisk({ ...input, pastViews, snapshots: [{ ...input.snapshots[0], views }] }).signals.map((s) => s.code);
+    expect(codes([1500, 2000, 1800])).toEqual(["ABOVE_HISTORY"]);
+    expect(codes([1500, 2000])).toEqual([]);
+    expect(codes([3000, 2500, 2400])).toEqual([]);
+    expect(codes([100, 120, 90], 900)).toEqual([]);
+  });
+
   it("keeps only well-shaped answers", () => {
     expect(parseFraudReading("pas du json")).toBeNull();
     expect(

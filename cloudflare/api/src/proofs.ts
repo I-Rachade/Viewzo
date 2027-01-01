@@ -102,7 +102,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
   const hashes = a.proofs.map((p) => p.sha256).filter((h): h is string => !!h);
   const devices = a.proofs.map((p) => p.deviceId).filter((d): d is string => !!d);
   const ips = a.proofs.map((p) => p.ip).filter((d): d is string => !!d);
-  const [duplicateImages, shared, account, reviewed, rejected] = await Promise.all([
+  const [duplicateImages, shared, account, reviewed, rejected, past] = await Promise.all([
     hashes.length ? db.postProof.count({ where: { sha256: { in: hashes }, OR: [{ assignmentId: { not: a.id } }, { assignmentId: null }] } }) : 0,
     devices.length || ips.length
       ? db.postProof.findMany({
@@ -123,6 +123,12 @@ export async function refreshRisk(env: Env, assignmentId: string) {
       where: { creatorId: a.creatorId, id: { not: a.id }, reviewStatus: { in: ["VALIDATED", "REJECTED"] } },
     }),
     db.taskAssignment.count({ where: { creatorId: a.creatorId, id: { not: a.id }, reviewStatus: "REJECTED" } }),
+    db.taskAssignment.findMany({
+      where: { creatorId: a.creatorId, id: { not: a.id }, reviewStatus: "VALIDATED", task: { network: a.task.network } },
+      orderBy: { reviewedAt: "desc" },
+      select: { validViews: true },
+      take: 10,
+    }),
   ]);
   const sharedCreators = new Set(shared.flatMap((s) => (s.assignment ? [s.assignment.creatorId] : [])));
   const result = assessRisk({
@@ -140,6 +146,7 @@ export async function refreshRisk(env: Env, assignmentId: string) {
       return reading ? [{ declaredViews: p.declaredViews, reading }] : [];
     }),
     accountHandle: account?.handle ?? null,
+    pastViews: past.map((p) => p.validViews),
   });
   if (result.score !== a.riskScore) {
     await db.taskAssignment.update({ where: { id: a.id }, data: { riskScore: result.score } });
