@@ -23,6 +23,7 @@ import {
   Todo,
   UserView,
 } from "@/lib/api";
+import { onPush, renewPush } from "@/lib/push";
 
 export type Mode = "CREATOR" | "ADVERTISER";
 
@@ -128,6 +129,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refreshUnread();
       refreshModules();
       if (me.isStaff) refreshStaff();
+      // The browser's notifications follow the new session.
+      renewPush();
     })();
   }, [pathname, refreshUnread, refreshStaff, refreshModules]);
 
@@ -138,7 +141,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refreshModules();
       if (user.isStaff) refreshStaff();
     }, 60_000);
-    return () => clearInterval(timer);
+    // Back on the tab, or a push arrived: the bell is right at once.
+    const back = () => {
+      if (document.visibilityState === "visible") refreshUnread();
+    };
+    document.addEventListener("visibilitychange", back);
+    const stopPush = onPush(refreshUnread);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", back);
+      stopPush();
+    };
   }, [user, refreshUnread, refreshStaff, refreshModules]);
 
   const types = new Set(user?.profiles.map((p) => p.type));

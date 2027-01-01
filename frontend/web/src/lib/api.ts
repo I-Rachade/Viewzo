@@ -1682,6 +1682,12 @@ export const notificationsApi = {
   list: () =>
     call<{ unread: number; items: NotificationView[] }>("/me/notifications"),
   unread: () => call<{ unread: number }>("/me/notifications/unread"),
+  // The Firebase token of this browser, or null to stop its pushes.
+  setPushToken: (token: string | null) =>
+    call<{ push: boolean }>("/me/notifications/push-token", {
+      method: "PUT",
+      body: JSON.stringify({ token }),
+    }),
   read: (ids?: string[]) =>
     call<{ unread: number }>("/me/notifications/read", {
       method: "POST",

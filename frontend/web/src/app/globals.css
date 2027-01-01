@@ -1609,3 +1609,17 @@ ul.files {
   background: none;
   outline: none;
 }
+
+/* Notifications of the browser, under "Ce que je reçois". */
+.browser-push {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.browser-push h3 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+.browser-push button {
+  margin-top: 8px;
+}
