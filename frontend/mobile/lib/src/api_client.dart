@@ -265,6 +265,18 @@ class ApiClient {
     return [for (final c in _decodeList(res)) c as String];
   }
 
+  /// Countries the team listed but has not opened yet: people there can join
+  /// the waiting list.
+  Future<List<String>> comingCountries() async {
+    final res = await _client.get(Uri.parse('$baseUrl/countries/coming'));
+    return [for (final c in _decodeList(res)) c as String];
+  }
+
+  /// Puts [identifier] (a phone number) on the waiting list of its country.
+  Future<void> joinWaitlist(String identifier) async {
+    await _post('/countries/waitlist', {'identifier': identifier});
+  }
+
   Future<UserView> login(String identifier, String password) async {
     return _signIn(
       await _post('/auth/login', {
