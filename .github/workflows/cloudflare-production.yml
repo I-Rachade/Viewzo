@@ -152,6 +152,8 @@ jobs:
           if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
             printf %s "$R2_ACCESS_KEY_ID" | npx wrangler secret put R2_ACCESS_KEY_ID --env production > /dev/null
             printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler secret put R2_SECRET_ACCESS_KEY --env production > /dev/null
+            # The account in R2's address (<account>.eu.r2.cloudflarestorage.com).
+            printf %s "$CLOUDFLARE_ACCOUNT_ID" | npx wrangler secret put CLOUDFLARE_ACCOUNT_ID --env production > /dev/null
             echo "Direct uploads to R2: on" >> "$GITHUB_STEP_SUMMARY"
           fi
 

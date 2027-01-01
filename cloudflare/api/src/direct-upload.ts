@@ -7,7 +7,7 @@ import type { Env } from "./env";
 // Needs an R2 API token with Object Read & Write on the FILES bucket:
 //
 //   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   (secrets, from that token)
-//   CLOUDFLARE_ACCOUNT_ID                    (already set for the backups)
+//   CLOUDFLARE_ACCOUNT_ID                    (put by the workflows with the two above)
 //   R2_FILES_BUCKET, R2_JURISDICTION         (vars in wrangler.jsonc)
 //
 // and the bucket's CORS rule (scripts/files-cors.sh), so the browser may PUT
