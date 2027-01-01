@@ -144,72 +144,85 @@ export async function send(path: string, init: RequestInit): Promise<Response> {
 export interface PutResult {
   status: number;
   message?: string;
+  // What R2 answers for a part sent straight to it.
+  etag?: string;
+}
+
+interface PutOptions {
+  onProgress: (sent: number) => void;
+  signal: AbortSignal;
+  stallMs?: number;
 }
 
 /**
  * Sends bytes with progress, which fetch can't tell. Never throws: a cut or a
  * line that stands still for [stallMs] answers status 0.
  */
-export async function putBytes(
-  path: string,
-  bytes: Blob,
-  opts: {
-    onProgress: (sent: number) => void;
-    signal: AbortSignal;
-    stallMs?: number;
-  },
-): Promise<PutResult> {
+function xhrPut(url: string, headers: Record<string, string>, bytes: Blob, opts: PutOptions) {
+  return new Promise<PutResult>((resolve) => {
+    const xhr = new XMLHttpRequest();
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = () => xhr.abort();
+    const alive = () => {
+      clearTimeout(timer);
+      timer = setTimeout(stop, opts.stallMs ?? 45_000);
+    };
+    const end = (result: PutResult) => {
+      clearTimeout(timer);
+      opts.signal.removeEventListener("abort", stop);
+      resolve(result);
+    };
+    xhr.open("PUT", url);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => {
+      alive();
+      opts.onProgress(e.loaded);
+    };
+    xhr.onload = () => {
+      let message: unknown;
+      try {
+        message = JSON.parse(xhr.responseText).message;
+      } catch {
+        // Not our API's answer: the status is enough.
+      }
+      end({
+        status: xhr.status,
+        message: typeof message === "string" ? message : undefined,
+        etag: xhr.getResponseHeader("ETag") ?? undefined,
+      });
+    };
+    xhr.onerror = () => end({ status: 0 });
+    xhr.onabort = () => end({ status: 0 });
+    opts.signal.addEventListener("abort", stop);
+    if (opts.signal.aborted) return end({ status: 0 });
+    alive();
+    xhr.send(bytes);
+  });
+}
+
+/** Bytes to our API, signed in. */
+export async function putBytes(path: string, bytes: Blob, opts: PutOptions): Promise<PutResult> {
   if (!accessToken && hasSession()) await refresh().catch(() => false);
   const attempt = () =>
-    new Promise<PutResult>((resolve) => {
-      const xhr = new XMLHttpRequest();
-      let timer: ReturnType<typeof setTimeout>;
-      const stop = () => xhr.abort();
-      const alive = () => {
-        clearTimeout(timer);
-        timer = setTimeout(stop, opts.stallMs ?? 45_000);
-      };
-      const end = (result: PutResult) => {
-        clearTimeout(timer);
-        opts.signal.removeEventListener("abort", stop);
-        resolve(result);
-      };
-      xhr.open("PUT", `${API_URL}${path}`);
-      xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      for (const [k, v] of Object.entries(CLIENT_HEADER)) {
-        xhr.setRequestHeader(k, v);
-      }
-      if (accessToken) {
-        xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
-      }
-      xhr.upload.onprogress = (e) => {
-        alive();
-        opts.onProgress(e.loaded);
-      };
-      xhr.onload = () => {
-        let message: unknown;
-        try {
-          message = JSON.parse(xhr.responseText).message;
-        } catch {
-          // Not our API's answer: the status is enough.
-        }
-        end({
-          status: xhr.status,
-          message: typeof message === "string" ? message : undefined,
-        });
-      };
-      xhr.onerror = () => end({ status: 0 });
-      xhr.onabort = () => end({ status: 0 });
-      opts.signal.addEventListener("abort", stop);
-      if (opts.signal.aborted) return end({ status: 0 });
-      alive();
-      xhr.send(bytes);
-    });
+    xhrPut(
+      `${API_URL}${path}`,
+      {
+        "Content-Type": "application/octet-stream",
+        ...CLIENT_HEADER,
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      bytes,
+      opts,
+    );
   const result = await attempt();
   // The access token lives 15 minutes, a big video can take longer.
   if (result.status !== 401 || !hasSession()) return result;
   return (await refresh().catch(() => false)) ? attempt() : result;
 }
+
+/** Bytes straight to R2 with a URL the API signed: no token, R2 answers an ETag. */
+export const putToStorage = (url: string, bytes: Blob, opts: PutOptions) =>
+  xhrPut(url, { "Content-Type": "application/octet-stream" }, bytes, opts);
 
 export async function parse<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
@@ -630,6 +643,8 @@ export interface CampaignUpload {
   parts: number;
   // Numbers of the parts that arrived, from 1.
   received: number[];
+  // Parts go straight to R2 with a signed URL, not through the API.
+  direct?: boolean;
 }
 
 export const campaignUploadsApi = {
@@ -639,6 +654,12 @@ export const campaignUploadsApi = {
       post({ name: file.name, sizeBytes: file.size, purpose }),
     ),
   get: (id: string) => call<CampaignUpload>(`/me/campaign-uploads/${id}`),
+  partUrl: (id: string, n: number) =>
+    call<{ url: string; size: number }>(`/me/campaign-uploads/${id}/parts/${n}/url`, {
+      method: "POST",
+    }),
+  partDone: (id: string, n: number, etag: string) =>
+    call<{ received: number }>(`/me/campaign-uploads/${id}/parts/${n}/done`, post({ etag })),
   complete: (id: string) =>
     call<CampaignFile>(`/me/campaign-uploads/${id}/complete`, {
       method: "POST",

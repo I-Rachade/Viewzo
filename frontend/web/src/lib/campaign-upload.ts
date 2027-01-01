@@ -6,6 +6,7 @@ import {
   CampaignUpload,
   campaignUploadsApi,
   putBytes,
+  putToStorage,
 } from "./api";
 
 // Files up to this size go in one request, as before.
@@ -13,6 +14,9 @@ const ONE_REQUEST = 5 * 1024 * 1024;
 // How long to keep trying without a single part getting through.
 const GIVE_UP_MS = 10 * 60 * 1000;
 const PAUSES_MS = [1_000, 3_000, 8_000, 15_000, 30_000];
+// Failures in a row of one part sent straight to R2 before the rest goes
+// through the API, as before (a blocked address, a network that refuses R2).
+const DIRECT_TRIES = 3;
 
 export interface UploadProgress {
   // 0 to 100.
@@ -135,22 +139,40 @@ export async function sendCampaignFile(
   sent = [...received].reduce((sum, n) => sum + sizeOf(n), 0);
   show(false);
 
+  let direct = !!upload.direct;
+  /** Part n straight to R2: a fresh signed URL, the bytes, then the ETag to the API. */
+  async function sendDirect(n: number, bytes: Blob) {
+    const { url } = await through(() => campaignUploadsApi.partUrl(id, n));
+    const result = await putToStorage(url, bytes, { signal, onProgress: (b) => show(false, b) });
+    if (result.status === 200 && result.etag) {
+      await through(() => campaignUploadsApi.partDone(id, n, result.etag!));
+    }
+    return result;
+  }
+
   try {
     for (let n = 1; n <= parts; n++) {
+      let directFailures = 0;
       while (!received.has(n)) {
         if (signal.aborted) throw new UploadCancelled();
         const start = (n - 1) * partBytes;
-        const { status, message } = await putBytes(
-          `/me/campaign-uploads/${id}/parts/${n}`,
-          file.slice(start, start + sizeOf(n)),
-          { signal, onProgress: (bytes) => show(false, bytes) },
-        );
-        if (status === 200) {
+        const bytes = file.slice(start, start + sizeOf(n));
+        const { status, message, etag } = direct
+          ? await sendDirect(n, bytes)
+          : await putBytes(`/me/campaign-uploads/${id}/parts/${n}`, bytes, {
+              signal,
+              onProgress: (b) => show(false, b),
+            });
+        if (status === 200 && (!direct || etag)) {
           received.add(n);
           sent += sizeOf(n);
           lastSuccess = Date.now();
           failures = 0;
           show(false);
+        } else if (direct) {
+          // R2 said no or could not be reached: the API takes over after a few tries.
+          if (++directFailures >= DIRECT_TRIES) direct = false;
+          else await hold();
         } else if (isPassing(status) || message === "Morceau incomplet") {
           await hold();
         } else {
@@ -163,6 +185,8 @@ export async function sendCampaignFile(
       }
     }
     const saved = await through(() => campaignUploadsApi.complete(id));
+    // A part sent straight to R2 that did not hold: /complete answers
+    // UPLOAD_INCOMPLETE, the upload stops, and the file starts again when chosen again.
     remember(k, null);
     return saved;
   } catch (e) {

@@ -96,6 +96,10 @@ jobs:
       - name: R2 bucket of the daily copies
         run: bash scripts/backup-bucket.sh viewzo-copies
 
+      # Big files sent by the browser straight to R2 (src/direct-upload.ts).
+      - name: CORS of the files bucket
+        run: bash scripts/files-cors.sh viewzo-files https://viewzo.app,https://www.viewzo.app
+
       # The way back if a migration damages data: every state of the last 30
       # days can be restored (cloudflare/SAUVEGARDES.md).
       - name: State of the database before the migrations
@@ -135,6 +139,20 @@ jobs:
         run: |
           if [ -n "$D1_EXPORT_TOKEN" ]; then
             printf %s "$D1_EXPORT_TOKEN" | npx wrangler secret put D1_EXPORT_TOKEN --env production > /dev/null
+          fi
+
+      # Parts of big files straight from the browser to R2 (src/direct-upload.ts):
+      # an R2 API token with Object Read & Write on the files bucket. Optional,
+      # without it every part goes through the Worker as before.
+      - name: R2 token for direct uploads
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            printf %s "$R2_ACCESS_KEY_ID" | npx wrangler secret put R2_ACCESS_KEY_ID --env production > /dev/null
+            printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler secret put R2_SECRET_ACCESS_KEY --env production > /dev/null
+            echo "Direct uploads to R2: on" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: viewzo.app

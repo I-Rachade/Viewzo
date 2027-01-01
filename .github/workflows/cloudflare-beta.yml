@@ -113,6 +113,11 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         run: bash scripts/backup-bucket.sh viewzo-beta-copies
 
+      # Big files sent by the browser straight to R2 (src/direct-upload.ts).
+      - name: CORS of the files bucket
+        if: steps.ready.outputs.ok == 'true'
+        run: bash scripts/files-cors.sh viewzo-beta-files https://beta.viewzo.app,http://localhost:3000
+
       - name: Tables
         if: steps.ready.outputs.ok == 'true'
         run: |
@@ -132,6 +137,21 @@ jobs:
         run: |
           if [ -n "$D1_EXPORT_TOKEN" ]; then
             printf %s "$D1_EXPORT_TOKEN" | npx wrangler secret put D1_EXPORT_TOKEN --env beta > /dev/null
+          fi
+
+      # Parts of big files straight from the browser to R2 (src/direct-upload.ts):
+      # an R2 API token with Object Read & Write on the files bucket. Optional,
+      # without it every part goes through the Worker as before.
+      - name: R2 token for direct uploads
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            printf %s "$R2_ACCESS_KEY_ID" | npx wrangler secret put R2_ACCESS_KEY_ID --env beta > /dev/null
+            printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler secret put R2_SECRET_ACCESS_KEY --env beta > /dev/null
+            echo "Direct uploads to R2: on" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Secrets
