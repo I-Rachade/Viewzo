@@ -1,4 +1,5 @@
 import { Hono, type MiddlewareHandler } from "hono";
+import { publicCache } from "./public-cache";
 import { HTTPException } from "hono/http-exception";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
@@ -95,7 +96,7 @@ export function requireModule(key: ModuleKey): MiddlewareHandler<{ Bindings: Env
 // Public: the web and the app hide the menus of switched-off modules.
 export const modules = new Hono<{ Bindings: Env }>();
 
-modules.get("/", async (c) => {
+modules.get("/", publicCache(60), async (c) => {
   return c.json([...(await enabledModules(prismaFor(c.env)))].filter(isModuleKey));
 });
 

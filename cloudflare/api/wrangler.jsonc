@@ -79,6 +79,9 @@
         "ENVIRONMENT": "beta",
         // Phase 2: reads from D1 read replicas (src/replicas.ts).
         "D1_REPLICAS": "on",
+        // Public reads (Marché, lives, countries, modules) kept a few seconds
+        // by Cloudflare (src/public-cache.ts); "off" and a deploy to go back.
+        "PUBLIC_CACHE": "on",
         // Step 3: the cron claims the posts, the queue reads them.
         "JOBS_QUEUE": "on",
         // Load test of the queue: posts on loadtest.invalid get made-up views.
@@ -142,11 +145,18 @@
     "production": {
       "name": "viewzo-api",
       "observability": { "enabled": true },
+      // As on the beta: the Worker runs near D1 (EU) rather than near the
+      // visitor, so the queries of one request no longer cross the sea one
+      // after another.
+      "placement": { "mode": "smart" },
       // The other settings (WEB_ORIGIN, payment keys...) are Worker secrets
       // (cloudflare/EXPLOITATION.md).
       // Step 3: the cron claims the posts, the queue reads them (src/view-queue.ts).
       // JOBS_QUEUE "off" here and a deploy brings back the reading in the cron.
-      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID", "JOBS_QUEUE": "on" },
+      // D1_REPLICAS: reads from D1 read replicas (src/replicas.ts); "off" here
+      // and a deploy sends every query to the primary again, nothing lost.
+      // PUBLIC_CACHE "off" here and a deploy: every public read goes to D1 again.
+      "vars": { "ENVIRONMENT": "production", "STUDIO_ORIGIN": "https://studio.viewzo.app", "D1_DATABASE_ID": "PROD_D1_DATABASE_ID", "JOBS_QUEUE": "on", "D1_REPLICAS": "on", "PUBLIC_CACHE": "on" },
       // The production workflow creates both queues; 3 tries, then the queue of
       // failures alerts the team. At most 10 consumers, for the networks' API limits.
       "queues": {

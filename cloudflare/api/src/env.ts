@@ -39,6 +39,8 @@ export interface Env {
   DIDIT_API_KEY?: string;
   // "didit" in production; otherwise checks go to the team with sample data.
   IDENTITY_PROVIDER?: string;
+  // "on" empties the identity checks that opened nothing after 90 days (src/retention.ts).
+  IDENTITY_ERASE?: string;
   // cloudflare in production; empty logs the mails.
   MAIL_PROVIDER?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
@@ -105,6 +107,8 @@ export interface Env {
   D1_DATABASE_ID?: string;
   /** "on": reads may come from D1 read replicas (src/replicas.ts). */
   D1_REPLICAS?: string;
+  /** "on": public reads go through Cloudflare's cache (src/public-cache.ts). */
+  PUBLIC_CACHE?: string;
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;

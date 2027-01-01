@@ -3,6 +3,7 @@ import { dbDate, prismaFor, type Db } from "./db";
 import { releaseAllStatement } from "./directory";
 import type { Env } from "./env";
 import { fail } from "./errors";
+import { identityProvider } from "./identity";
 import { sendMail } from "./mail";
 import { accountD1, accountDb, feedD1, shardsOn } from "./shards";
 import { balance, currentMinWithdrawal } from "./wallet";
@@ -132,6 +133,10 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
   if (blockers.length) fail(409, blockers[0].message, { code: "DELETION_BLOCKED", blockers });
   const user = await accountDb(env, userId).user.findUniqueOrThrow({ where: { id: userId } });
   const at = dbDate(now);
+  // What the identity provider still keeps (photos): erased there after the answer.
+  const identityRefs = (
+    await accountDb(env, userId).identityCheck.findMany({ where: { userId, sessionId: { not: null } }, select: { sessionId: true } })
+  ).flatMap((c) => c.sessionId!.split(" ").filter(Boolean));
 
   // Somebody the team shut out must not come back with a new account: the
   // refused accounts' names and a fingerprint of the ID stay, nothing readable.
@@ -305,12 +310,20 @@ export async function deleteAccount(env: Env, userId: string, now = new Date()) 
     await d1.batch(inAccount(d1));
     for (const t of codes) await accountD1(env, t).prepare(`DELETE FROM "OtpChallenge" WHERE "target" = ?`).bind(t).run();
   }
-  return { email: user.emailVerifiedAt ? user.email : null };
+  return { email: user.emailVerifiedAt ? user.email : null, identityRefs };
 }
 
-/** After the answer: the mail that confirms it, and the files. The jobs erase what this run misses. */
-export async function afterDeletion(env: Env, email: string | null) {
+/**
+ * After the answer: the mail that confirms it, the files, and the identity
+ * photos at the provider. The jobs erase the files this run misses; photos
+ * Didit could not erase now go by themselves at the end of its retention (30 days).
+ */
+export async function afterDeletion(env: Env, email: string | null, identityRefs: string[] = []) {
   await eraseFiles(env).catch((e) => console.error("files of a deleted account wait for the jobs", e));
+  const provider = identityRefs.length ? identityProvider(env) : null;
+  if (provider?.erase) {
+    await provider.erase(identityRefs).catch((e) => console.error("identity photos wait for the provider's retention", e));
+  }
   if (!email) return;
   const text =
     "Ton compte Viewzo est supprimé.\n\nTes informations personnelles, tes photos et tes fichiers sont effacés. " +
