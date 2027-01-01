@@ -4,18 +4,18 @@
 // needs a new version; the order keeps the version accepted, with the date
 // and the address it was accepted from.
 
-export const BRAND_CONTRACT_VERSION = "2026-12-30-projet";
+export const BRAND_CONTRACT_VERSION = "2027-01-01-projet";
 
 export const BRAND_CONTRACT_TITLE = "Contrat à trois : marque, créateur et Viewzo";
 
 const ARTICLES: [string, string][] = [
   [
     "Article 1 · Objet",
-    "Viewzo met en relation la marque et un créateur vérifié pour tenir un ou plusieurs comptes marque et y publier les contenus validés par la marque. Une marque a au plus 3 comptes par réseau et par ville.",
+    "Viewzo met en relation la marque et un créateur vérifié pour tenir un ou plusieurs comptes marque et y publier les contenus validés par la marque. Une marque a au plus 5 comptes par réseau et par ville.",
   ],
   [
     "Article 2 · Formules",
-    "(a) Compte partenaire : le compte est créé au nom de la marque, avec une adresse e-mail et un numéro de téléphone qu’elle contrôle, et la mention « Partenaire de [marque] » dans la bio. Le créateur le tient. (b) Compte de la marque : la marque crée le compte dans son TikTok Business Center ou son portefeuille Meta Business et donne au créateur un accès limité. Formule préférée pour Instagram. (c) Relais WhatsApp : le créateur est administrateur d’une chaîne WhatsApp de la marque.",
+    "(a) Compte partenaire : le compte est créé au nom de la marque, avec une adresse e-mail et un numéro de téléphone qu’elle contrôle : les siens, ou une adresse que Viewzo crée pour elle et dont il lui remet l’accès. La bio porte la mention « Partenaire de [marque] ». Le créateur le tient. (b) Compte de la marque : la marque crée le compte dans son TikTok Business Center ou son portefeuille Meta Business et donne au créateur un accès limité. Formule préférée pour Instagram. (c) Relais WhatsApp : le créateur est administrateur d’une chaîne WhatsApp de la marque.",
   ],
   [
     "Article 3 · Titulaire du compte",
@@ -51,7 +51,7 @@ const ARTICLES: [string, string][] = [
   ],
   [
     "Article 11 · Paie, prix et contestation",
-    "Prix et paie selon la grille du pays, affichée avant l’accord. Les prix sont hors taxes. Le créateur est payé en Mobile Money. Une publication en retard est payée à moitié au créateur, et l’autre moitié revient à la marque en crédit. Une publication rejetée n’est ni payée ni facturée. Chaque décision de l’équipe Viewzo est motivée, et le créateur peut la contester dans les 7 jours. Une seconde personne de l’équipe tranche.",
+    "Prix et paie selon la grille du pays, affichée avant l’accord. Les prix sont hors taxes : la TVA du pays s’ajoute et se paie avec la commande. Le créateur est payé en Mobile Money. Une publication en retard est payée à moitié au créateur, et l’autre moitié revient à la marque en crédit. Une publication rejetée n’est ni payée ni facturée. Chaque décision de l’équipe Viewzo est motivée, et le créateur peut la contester dans les 7 jours. Une seconde personne de l’équipe tranche.",
   ],
   [
     "Article 12 · Garantie de remplacement",

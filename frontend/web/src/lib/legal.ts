@@ -61,6 +61,7 @@ export const LEGAL_LINKS = [
 const LEGAL_PATHS: string[] = [
   ...LEGAL_LINKS.map((l) => l.href),
   "/supprimer-mon-compte",
+  "/charte-comptes-marque",
 ];
 
 export const isLegalPath = (path: string) => LEGAL_PATHS.includes(path);

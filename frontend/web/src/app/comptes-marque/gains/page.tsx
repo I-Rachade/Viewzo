@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { brandMeasureApi, BrandEarnings, formatFcfa, NETWORK_LABELS } from "@/lib/api";
+import { BrandAppeals, brandAppealsApi, brandMeasureApi, BrandEarnings, formatFcfa, NETWORK_LABELS } from "@/lib/api";
 import { count, day } from "@/lib/format";
 import { PageHead } from "../../_ui/page-head";
 import { Empty, Kpi } from "../../_ui/parts";
@@ -89,6 +89,106 @@ export default function BrandEarningsPage() {
           </table>
         )}
       </section>
+      <Appeals />
     </div>
+  );
+}
+
+const APPEAL_STATUS = { OPEN: "En attente", UPHELD: "Refus maintenu", OVERTURNED: "Acceptée" } as const;
+
+/** Contract, article 11: contest a refusal within 7 days; another member of the team settles it. */
+function Appeals() {
+  const [data, setData] = useState<BrandAppeals | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const load = () => brandAppealsApi.mine().then(setData, () => {});
+  useEffect(() => {
+    void load();
+  }, []);
+  if (!data || (!data.contestable.length && !data.appeals.length)) return null;
+
+  async function send(entity: BrandAppeals["contestable"][number]["entity"], entityId: string) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await brandAppealsApi.send(entity, entityId, reason.trim());
+      setOpen(null);
+      setReason("");
+      await load();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel stack">
+      <h2>Contester une décision</h2>
+      <p className="hint">
+        Tu as {data.days} jours pour contester un refus. Une autre personne de l’équipe relit et tranche.
+      </p>
+      {data.contestable.length > 0 && (
+        <ul className="list">
+          {data.contestable.map((x) => (
+            <li key={x.entityId} className="stack">
+              <div>
+                <strong>{x.label}</strong>
+                {x.reason && <small> · {x.reason}</small>}
+                <small> · jusqu’au {day(x.until)}</small>
+              </div>
+              {open === x.entityId ? (
+                <>
+                  <label>
+                    Pourquoi ce refus est une erreur
+                    <textarea rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+                  </label>
+                  {problem && (
+                    <p className="error" role="alert">
+                      {problem}
+                    </p>
+                  )}
+                  <div className="actions">
+                    <button type="button" className="secondary small" onClick={() => setOpen(null)}>
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      className="small"
+                      disabled={busy || reason.trim().length < 10}
+                      onClick={() => send(x.entity, x.entityId)}
+                    >
+                      {busy ? "Un instant…" : "Envoyer"}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button type="button" className="secondary small" onClick={() => (setOpen(x.entityId), setReason(""), setProblem(null))}>
+                  Contester
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.appeals.length > 0 && (
+        <>
+          <h3>Mes contestations</h3>
+          <ul className="list">
+            {data.appeals.map((a) => (
+              <li key={a.id}>
+                <span className={`pill ${a.status === "OVERTURNED" ? "paid" : a.status === "UPHELD" ? "refused" : "neutral"}`}>
+                  {APPEAL_STATUS[a.status]}
+                </span>{" "}
+                {day(a.createdAt)} · {a.reason}
+                {a.decisionReason && <small> · réponse : {a.decisionReason}</small>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }

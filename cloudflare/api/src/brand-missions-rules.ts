@@ -183,12 +183,16 @@ export function guidedSteps(a: {
   displayName: string | null;
   bio: string;
   loginEmail: string;
+  /** The brand's own phone, when it gave its own sign-in (contract, article 2). */
+  loginPhone?: string | null;
 }): GuidedStep[] {
   return [
     {
       key: "EMAIL",
-      title: "Utilise l’adresse Viewzo",
-      body: `Ouvre le compte avec cette adresse, jamais la tienne. Le compte est celui de ${a.brandName} dès sa création : tu le tiens pour elle.`,
+      title: a.loginPhone ? `Utilise l’e-mail de ${a.brandName}` : "Utilise l’adresse Viewzo",
+      body: a.loginPhone
+        ? `Ouvre le compte avec cet e-mail et le téléphone ${a.loginPhone}, jamais les tiens. ${a.brandName} les contrôle : demande-lui le code de vérification. Le compte est le sien dès sa création : tu le tiens pour elle.`
+        : `Ouvre le compte avec cette adresse, jamais la tienne. Le compte est celui de ${a.brandName} dès sa création : tu le tiens pour elle.`,
       copy: a.loginEmail,
     },
     {

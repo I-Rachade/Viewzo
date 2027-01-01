@@ -49,14 +49,16 @@ describe("72 · gains sur 30 jours", () => {
   it("paie 400 à l'heure, 200 en retard, 150 pour 1 000 vues, sans plafond sauf réglage", () => {
     expect(creatorPostPay({ views: 0, late: false }, GROWTH)).toEqual({ base: 400, viewBonus: 0, total: 400 });
     expect(creatorPostPay({ views: 1_500, late: true }, GROWTH)).toEqual({ base: 200, viewBonus: 225, total: 425 });
-    expect(creatorPostPay({ views: 999, late: false }, TRIAL)).toEqual({ base: 250, viewBonus: 149, total: 399 });
+    expect(creatorPostPay({ views: 999, late: false }, TRIAL)).toEqual({ base: 400, viewBonus: 149, total: 549 });
     expect(creatorPostPay({ views: 5_000_000, late: false }, GROWTH).viewBonus).toBe(750_000);
     expect(creatorPostPay({ views: 5_000_000, late: false }, { ...GROWTH, viewBonusCap: 15_000 }).viewBonus).toBe(15_000);
   });
 
-  it("donne +10 % seulement si tout le mois est à l'heure", () => {
-    expect(regularityBonus([{ late: false, pay: 400 }, { late: false, pay: 625 }], GROWTH)).toBe(102);
-    expect(regularityBonus([{ late: false, pay: 400 }, { late: true, pay: 200 }], GROWTH)).toBe(0);
+  it("donne le bonus réglé seulement si tout le mois est à l'heure, 0 par défaut", () => {
+    expect(regularityBonus([{ late: false, pay: 400 }, { late: false, pay: 625 }], GROWTH)).toBe(0);
+    const ten = { ...GROWTH, regularityBonusPercent: 10 };
+    expect(regularityBonus([{ late: false, pay: 400 }, { late: false, pay: 625 }], ten)).toBe(102);
+    expect(regularityBonus([{ late: false, pay: 400 }, { late: true, pay: 200 }], ten)).toBe(0);
     expect(regularityBonus([], GROWTH)).toBe(0);
   });
 
@@ -251,7 +253,7 @@ describe("point de contrôle 8 · 200 publications, paie au franc près", () => 
       creatorTotal += creatorPostPay({ views, late }, rates).total;
       brandTotal += brandPostCharge(plan, views);
       // Independent arithmetic, written from the plan's table.
-      const post = plan === "GROWTH" ? 400 : 250;
+      const post = 400;
       const basePay = late ? post / 2 : post;
       const bonus = Math.trunc((views * 15) / 100);
       expectedCreator += basePay + bonus;

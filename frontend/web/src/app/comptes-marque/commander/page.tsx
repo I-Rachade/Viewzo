@@ -26,6 +26,7 @@ import {
   PLANS,
   fromInput,
   GENDER_LABELS,
+  LOGIN_CHOICES,
   MODES,
   ORDER_STEPS,
   OrderForm,
@@ -302,7 +303,10 @@ function Order() {
     }
   }
 
-  const total = quote?.total ?? order?.total ?? 0;
+  // What the brand pays: the price before tax plus the VAT.
+  const total = quote?.toPay ?? order?.toPay ?? 0;
+  const sectors = pricing?.sectors ?? [];
+  const sector = sectors.find((x) => x.key === form.sector);
   const available = wallet?.available ?? 0;
   const enough = available >= total;
   const payWith = enough ? (method ?? "WALLET") : "MOBILE_MONEY";
@@ -444,6 +448,93 @@ function Order() {
                   onChange={(e) => set({ keywords: e.target.value })}
                 />
               </label>
+              {pricing && (
+                <p className="hint">
+                  Au plus {plural(pricing.accountsPerCity, "compte")} par réseau et par ville, commandes en cours
+                  comprises. Pour plus, ajoute une ville.
+                </p>
+              )}
+              <label>
+                Secteur de ta marque
+                <select value={form.sector} onChange={(e) => set({ sector: e.target.value })}>
+                  <option value="">Choisis…</option>
+                  {sectors
+                    .filter((x) => x.decision === "ALLOWED" || x.decision === "LICENSED")
+                    .map((x) => (
+                      <option key={x.key} value={x.key}>
+                        {x.label}
+                      </option>
+                    ))}
+                  <optgroup label="Refusés par Viewzo">
+                    {sectors
+                      .filter((x) => x.decision === "REFUSED" || x.decision === "ON_HOLD")
+                      .map((x) => (
+                        <option key={x.key} value={x.key} disabled>
+                          {x.label}
+                          {x.decision === "ON_HOLD" ? " (en attente)" : ""}
+                        </option>
+                      ))}
+                  </optgroup>
+                </select>
+              </label>
+              {sector?.decision === "LICENSED" && (
+                <label>
+                  Numéro d’agrément
+                  <input
+                    maxLength={60}
+                    value={form.licenseNumber}
+                    placeholder="Délivré par la BCEAO ou le ministère des Finances"
+                    onChange={(e) => set({ licenseNumber: e.target.value })}
+                  />
+                </label>
+              )}
+              <p className="hint">
+                Certains secteurs sont refusés pour protéger le public et les créateurs.{" "}
+                <Link href="/charte-comptes-marque" target="_blank">
+                  Voir la charte et la liste
+                </Link>
+              </p>
+              <h2>E-mail et téléphone des comptes</h2>
+              <div className="choices">
+                {(["BRAND", "VIEWZO"] as const).map((k) => (
+                  <Choice
+                    key={k}
+                    title={LOGIN_CHOICES[k].title}
+                    hint={LOGIN_CHOICES[k].hint}
+                    chosen={form.loginChoice === k}
+                    onChoose={() => set({ loginChoice: k })}
+                  />
+                ))}
+              </div>
+              {form.loginChoice === "BRAND" && (
+                <div className="fields two">
+                  <label>
+                    E-mail de la marque
+                    <input
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      maxLength={120}
+                      value={form.loginEmail}
+                      placeholder="comptes@ta-marque.com"
+                      onChange={(e) => set({ loginEmail: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Téléphone de la marque
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      maxLength={20}
+                      value={form.loginPhone}
+                      placeholder="+228 90 00 00 00"
+                      onChange={(e) => set({ loginPhone: e.target.value })}
+                    />
+                  </label>
+                </div>
+              )}
+              <p className="hint">Ta marque contrôle l’e-mail et le téléphone de chaque compte.</p>
             </>
           )}
 
@@ -695,15 +786,24 @@ function Order() {
             ))}
             <div>
               <dt>Total hors taxes</dt>
+              <dd>{quote ? formatFcfa(quote.total) : "…"}</dd>
+            </div>
+            <div>
+              <dt>TVA {quote ? `${quote.vatPct} %` : ""}</dt>
+              <dd>{quote ? formatFcfa(quote.vat) : "…"}</dd>
+            </div>
+            <div>
+              <dt>À payer, TTC</dt>
               <dd>
-                <strong>{quote ? formatFcfa(quote.total) : "…"}</strong>
+                <strong>{quote ? formatFcfa(quote.toPay) : "…"}</strong>
               </dd>
             </div>
           </dl>
           <p className="kept">
             <Icon name="lock" size={18} />
-            L’argent reste en garantie dans ton portefeuille. Les créateurs ne voient la mission qu’après le
-            paiement et la vérification par l’équipe. Si l’équipe refuse, tout te revient.
+            Le montant hors taxes reste en garantie dans ton portefeuille. Les créateurs ne voient la mission
+            qu’après le paiement et la vérification par l’équipe. Si l’équipe refuse, tout te revient, TVA comprise.
+            Ce qui n’est pas utilisé te revient 15 jours après la fin.
           </p>
         </section>
       </div>

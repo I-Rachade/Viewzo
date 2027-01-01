@@ -389,6 +389,12 @@ enum GuaranteeStatus {
   REFUSED
 }
 
+enum BrandAppealStatus {
+  OPEN
+  UPHELD // the decision stands
+  OVERTURNED // the decision is reversed
+}
+
 model User {
   id                   String                 @id @default(uuid())
   // Used to greet the person; asked at sign-up or taken from the verified ID.
@@ -1334,8 +1340,23 @@ model BrandAccountOrder {
   targeting          String? // JSON text
   // The brand's WhatsApp number (E.164), for wa.me links with VZ codes.
   whatsapp           String?
-  // Escrow, as for campaigns and lives.
+  // Escrow, as for campaigns and lives: the price before tax.
   budget             Int              @default(0)
+  // VAT paid with the order, on top of the budget; never in escrow.
+  vat                Int              @default(0)
+  // Sector of the brand (src/brand-sectors.ts): refused ones never get here,
+  // licensed ones (banks, microfinance…) give their licence number.
+  sector             String?
+  licenseNumber      String?
+  // Sign-in of the accounts: BRAND gives its own e-mail and phone; VIEWZO
+  // lets Viewzo create a dedicated address, whose access goes to the brand.
+  loginChoice        String           @default("BRAND")
+  loginEmail         String?
+  loginPhone         String?
+  // The brand asked to end early (7 days' notice): endsAt moved to then.
+  endRequestedAt     DateTime?
+  // The unused escrow went back to the brand, at most 15 days after the end.
+  settledAt          DateTime?
   fundedAt           DateTime?
   spent              Int              @default(0)
   refunded           Int              @default(0)
@@ -1635,6 +1656,29 @@ model Guarantee {
 
   @@index([accountId, createdAt])
   @@index([status, createdAt])
+}
+
+// A creator contests a decision of the team within 7 days (contract,
+// article 11); another member than the one who decided settles it.
+model BrandAppeal {
+  id             String            @id @default(uuid())
+  creatorId      String
+  // BrandPost or WarmupSession, and its id.
+  entity         String
+  entityId       String
+  // Who made the contested decision, and when.
+  decidedBy      String?
+  decidedAt      DateTime
+  reason         String
+  status         BrandAppealStatus @default(OPEN)
+  deciderId      String?
+  decisionReason String?
+  closedAt       DateTime?
+  createdAt      DateTime          @default(now())
+
+  @@unique([entity, entityId])
+  @@index([status, createdAt])
+  @@index([creatorId, createdAt])
 }
 
 // Rules and pay of the module per country, set by the team. Countries

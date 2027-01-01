@@ -20,6 +20,8 @@ import {
   type Quote,
 } from "./brand-pricing";
 import { announceMissions } from "./brand-missions";
+import { END_NOTICE_DAYS, giveNotice, SETTLE_AFTER_DAYS } from "./brand-ends";
+import { BRAND_CHARTER, publicSectors, sectorOf, sectorProblem } from "./brand-sectors";
 import { brandSettingsFor } from "./brand-settings";
 import { moveStatements, type Move } from "./brand-states";
 import { dbDate, prismaFor, type Db } from "./db";
@@ -64,6 +66,9 @@ const AGE_RANGES = ["18-24", "25-34", "35-44", "45+"];
 // Only these orders are still the brand's to change.
 const EDITABLE: BrandOrderStatus[] = ["DRAFT", "PENDING_PAYMENT"];
 const AI_MODEL = "claude-haiku-5-5";
+const LOGIN_CHOICES = ["BRAND", "VIEWZO"] as const;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE = /^\+[1-9][0-9]{7,14}$/;
 
 export interface Targeting {
   cities: string[];
@@ -91,6 +96,11 @@ export interface OrderInput {
   months: number;
   monthlyBudget?: number;
   salesGoal?: number;
+  sector: string;
+  licenseNumber?: string;
+  loginChoice: (typeof LOGIN_CHOICES)[number];
+  loginEmail?: string;
+  loginPhone?: string;
 }
 
 const textList = (n: number, len: number) => ({ rules: [isArray, arrayMaxSize(n), each(isString), each(maxLength(len))] });
@@ -143,6 +153,11 @@ const ORDER_SPEC = {
   whatsapp: { optional: true, rules: [isString, maxLength(20)] },
   profiles: { rules: [isArray, arrayMaxSize(1000)] },
   targeting: { rules: [] },
+  sector: { rules: [isString, maxLength(40)] },
+  licenseNumber: { optional: true, rules: [isString, maxLength(80)] },
+  loginChoice: { rules: [isEnum(LOGIN_CHOICES)] },
+  loginEmail: { optional: true, rules: [isString, maxLength(120)] },
+  loginPhone: { optional: true, rules: [isString, maxLength(20)] },
 };
 
 /** The order as sent, checked, with the rules no spec can say. */
@@ -164,6 +179,17 @@ async function orderInput(c: Context): Promise<OrderInput> {
   if ((dto.network === "WHATSAPP_STATUS") !== (dto.formula === "WHATSAPP_RELAY")) {
     fail(400, "Le relais WhatsApp va avec le Statut WhatsApp, et seulement avec lui");
   }
+  // Refused sectors stop here, before any payment (phase 1, step 6).
+  const sectorIssue = sectorProblem(dto.sector, dto.licenseNumber);
+  if (sectorIssue) fail(400, sectorIssue, { code: "SECTOR" });
+  // Contract, article 2: the brand controls the e-mail and the phone of its
+  // accounts. Its own, or an address Viewzo creates and hands over to it.
+  const loginEmail = dto.loginEmail?.trim().toLowerCase() || undefined;
+  const loginPhone = dto.loginPhone?.replace(/[\s.-]/g, "") || undefined;
+  if (dto.loginChoice === "BRAND") {
+    if (!loginEmail || !EMAIL.test(loginEmail)) fail(400, "Donne l’e-mail de connexion des comptes, que ta marque contrôle");
+    if (!loginPhone || !PHONE.test(loginPhone)) fail(400, "Donne le téléphone de connexion des comptes, au format +228…");
+  }
   return {
     ...dto,
     country: dto.country.toUpperCase(),
@@ -174,7 +200,45 @@ async function orderInput(c: Context): Promise<OrderInput> {
     language: dto.language.trim(),
     profiles,
     targeting,
+    licenseNumber: sectorOf(dto.sector)?.decision === "LICENSED" ? dto.licenseNumber?.trim() : undefined,
+    loginEmail: dto.loginChoice === "BRAND" ? loginEmail : undefined,
+    loginPhone: dto.loginChoice === "BRAND" ? loginPhone : undefined,
   };
+}
+
+/**
+ * Contract, article 1: a brand has at most so many accounts per network and
+ * per city, this order's places included. Orders still running count;
+ * closed, refused or cancelled ones do not.
+ */
+async function checkCityCap(db: Db, userId: string, input: OrderInput, exceptOrderId?: string) {
+  const s = await brandSettingsFor(db, input.country);
+  const held = await db.brandAccount.findMany({
+    where: {
+      network: input.network,
+      country: input.country,
+      status: { notIn: ["REPLACED", "CLOSED", "RETURNED"] },
+      order: {
+        advertiserId: userId,
+        status: { in: ["DRAFT", "PENDING_PAYMENT", "PENDING_REVIEW", "ACTIVE"] },
+        ...(exceptOrderId ? { id: { not: exceptOrderId } } : {}),
+      },
+    },
+    select: { city: true },
+  });
+  const count = new Map<string, number>();
+  const key = (c: string | null) => (c ?? "").trim().toLowerCase();
+  for (const a of held) count.set(key(a.city), (count.get(key(a.city)) ?? 0) + 1);
+  for (let i = 0; i < input.quantity; i++) {
+    const city = input.cities[i % input.cities.length] ?? null;
+    count.set(key(city), (count.get(key(city)) ?? 0) + 1);
+  }
+  for (const [city, n] of count) {
+    if (n > s.brandAccountsPerCity) {
+      const name = input.cities.find((c) => key(c) === city) ?? city;
+      fail(400, `Au plus ${s.brandAccountsPerCity} comptes par réseau et par ville : ${name} en aurait ${n}. Ajoute une ville ou commande moins de comptes.`, { code: "CITY_CAP" });
+    }
+  }
 }
 
 /** The price from the country's settings; a QuoteError becomes a 400. */
@@ -209,7 +273,7 @@ function parseTargeting(text: string | null | undefined): Targeting {
 }
 
 type OrderRow = BrandAccountOrder & {
-  accounts: { displayName: string | null; bio: string | null; creatorId: string | null; status: string }[];
+  accounts: { displayName: string | null; bio: string | null; creatorId: string | null; status: string; loginEmail?: string }[];
   invoices: { number: string; amount: number; createdAt: Date }[];
 };
 
@@ -241,6 +305,18 @@ export function orderView(o: OrderRow) {
     status: o.status,
     statusReason: o.statusReason,
     total: o.budget,
+    vat: o.vat,
+    toPay: o.budget + o.vat,
+    sector: o.sector,
+    sectorLabel: sectorOf(o.sector)?.label ?? null,
+    licenseNumber: o.licenseNumber,
+    loginChoice: o.loginChoice,
+    loginEmail: o.loginEmail,
+    loginPhone: o.loginPhone,
+    // VIEWZO: the addresses Viewzo created, whose access goes to the brand.
+    viewzoEmails: o.loginChoice === "VIEWZO" ? accounts.map((a) => a.loginEmail).filter(Boolean) : [],
+    endRequestedAt: o.endRequestedAt,
+    settledAt: o.settledAt,
     spent: o.spent,
     refunded: o.refunded,
     fundedAt: o.fundedAt,
@@ -255,7 +331,7 @@ export function orderView(o: OrderRow) {
 }
 
 const WITH_ROWS = {
-  accounts: { select: { displayName: true, bio: true, creatorId: true, status: true }, orderBy: { createdAt: "asc" as const } },
+  accounts: { select: { displayName: true, bio: true, creatorId: true, status: true, loginEmail: true }, orderBy: { createdAt: "asc" as const } },
   invoices: { select: { number: true, amount: true, createdAt: true }, orderBy: { createdAt: "asc" as const } },
 };
 
@@ -295,6 +371,12 @@ function orderColumns(input: OrderInput, price: Quote) {
     monthlyBudget: input.plan === "TRIAL" ? (input.monthlyBudget ?? null) : null,
     salesGoal: input.plan === "SME_PACK" ? (input.salesGoal ?? null) : null,
     budget: price.total,
+    vat: price.vat,
+    sector: input.sector,
+    licenseNumber: input.licenseNumber ?? null,
+    loginChoice: input.loginChoice,
+    loginEmail: input.loginEmail ?? null,
+    loginPhone: input.loginPhone ?? null,
   };
 }
 
@@ -344,7 +426,7 @@ async function syncAccounts(env: Env, db: Db, orderId: string, input: OrderInput
  */
 export function brandEscrowStatements(
   env: Pick<Env, "DB">,
-  order: Pick<BrandAccountOrder, "id" | "code" | "advertiserId" | "budget" | "contractAcceptedAt">,
+  order: Pick<BrandAccountOrder, "id" | "code" | "advertiserId" | "budget" | "vat" | "contractAcceptedAt">,
   lines: { label: string; amount: number }[],
   payment: { id: string; method: "MOBILE_MONEY" } | { method: "WALLET" },
   now = new Date(),
@@ -366,7 +448,7 @@ export function brandEscrowStatements(
         reason: payment.method === "WALLET" ? "Payée depuis le solde" : "Payée par Mobile Money",
         set: { fundedAt: now },
         // The price and the contract read before: an edit meanwhile stops the payment.
-        unchanged: { budget: order.budget, contractAcceptedAt: order.contractAcceptedAt },
+        unchanged: { budget: order.budget, vat: order.vat, contractAcceptedAt: order.contractAcceptedAt },
         afterChange,
       },
       now,
@@ -386,12 +468,21 @@ export function brandEscrowStatements(
       at,
       at,
     ),
+    // The VAT is paid with the order but never goes into escrow: Viewzo owes it to the State.
+    ...(order.vat > 0
+      ? [
+          env.DB.prepare(
+            `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","paymentId","brandOrderId","payKey","note","createdAt","updatedAt")
+             SELECT ?,?,'COMMISSION',?,?,'COMPLETED',?,0,NULL,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM "Transaction" WHERE "id" = ?)`,
+          ).bind(randomUUID(), order.advertiserId, -order.vat, CURRENCY, at, order.id, `brand:vat:${order.id}`, `TVA commande ${order.code}`, at, at, transactionId),
+        ]
+      : []),
     env.DB.prepare(
       // The buyer is copied as they are now: the invoice never changes afterwards.
       `INSERT INTO "Invoice" ("id","number","year","seq","advertiserId","brandOrderId","paymentId","transactionId","amount","currency","lines","method","createdAt","buyerName","buyerEmail","buyerCountry")
        SELECT ?, printf('VZF-%d-%06d', ?, n), ?, n, ?, ?, ?, ?, ?, ?, ?, ?, ?, u."firstName", u."email", u."country"
        FROM (SELECT COALESCE(MAX("seq"), 0) + 1 AS n FROM "Invoice" WHERE "year" = ?) JOIN "User" u ON u."id" = ?
-       WHERE changes() = 1`,
+       WHERE EXISTS (SELECT 1 FROM "Transaction" WHERE "id" = ?)`,
     ).bind(
       randomUUID(),
       year,
@@ -400,13 +491,14 @@ export function brandEscrowStatements(
       order.id,
       "id" in payment ? payment.id : null,
       transactionId,
-      order.budget,
+      order.budget + order.vat,
       CURRENCY,
       JSON.stringify(lines),
       payment.method,
       at,
       year,
       order.advertiserId,
+      transactionId,
     ),
   ];
 }
@@ -423,7 +515,13 @@ async function invoiceLines(db: Db, order: BrandAccountOrder) {
     salesGoal: order.salesGoal ?? undefined,
   });
   // The country's prices changed since the contract: the accepted amount stands.
-  return price.total === order.budget ? price.lines : [{ label: `Commande ${order.code}`, amount: order.budget }];
+  const lines: { label: string; amount: number; tax?: true }[] =
+    price.total === order.budget ? price.lines : [{ label: `Commande ${order.code}`, amount: order.budget }];
+  if (order.vat > 0) {
+    const pct = price.total === order.budget ? price.vatPct : Math.round((order.vat * 100) / order.budget);
+    lines.push({ label: `TVA ${pct} %`, amount: order.vat, tax: true });
+  }
+  return lines;
 }
 
 /** Called by the wallet once a Mobile Money pay-in for an order succeeded. */
@@ -431,7 +529,7 @@ export async function brandPayinStatements(env: Env, payment: { id: string; amou
   const db = prismaFor(env);
   const order = await db.brandAccountOrder.findUnique({ where: { id: orderId } });
   // Another price than the one paid: the money stays in the wallet.
-  if (!order || order.status !== "PENDING_PAYMENT" || order.budget !== payment.amount) return [];
+  if (!order || order.status !== "PENDING_PAYMENT" || order.budget + order.vat !== payment.amount) return [];
   return brandEscrowStatements(env, order, await invoiceLines(db, order), { id: payment.id, method: "MOBILE_MONEY" }, now, true);
 }
 
@@ -458,6 +556,8 @@ function closeStatements(
 ) {
   const at = dbDate(now);
   const back = order.fundedAt ? order.budget - order.spent - order.refunded : 0;
+  // Refused or cancelled before it ran: nothing was sold, the VAT comes back too.
+  const vatBack = order.fundedAt && order.vat > 0 && order.status === "PENDING_REVIEW" ? order.vat : 0;
   const statements = moveStatements(
     env,
     {
@@ -488,6 +588,15 @@ function closeStatements(
         at,
         at,
       ),
+    );
+  }
+  if (vatBack > 0) {
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO "Transaction" ("id","userId","type","amount","currency","status","availableAt","frozen","brandOrderId","payKey","note","createdAt","updatedAt")
+         SELECT ?,?,'REFUND',?,?,'COMPLETED',?,0,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM "BrandAccountOrder" WHERE "id" = ? AND "status" = ?)
+           AND NOT EXISTS (SELECT 1 FROM "Transaction" WHERE "payKey" = ?)`,
+      ).bind(randomUUID(), order.advertiserId, vatBack, CURRENCY, at, order.id, `brand:vat-refund:${order.id}`, `TVA rendue, commande ${order.code}`, at, at, order.id, to, `brand:vat-refund:${order.id}`),
     );
   }
   for (const a of accounts.filter((x) => x.status === "REQUESTED")) {
@@ -598,6 +707,12 @@ async function profileIdeas(env: Env, i: IdeaInput) {
   }
 }
 
+// --- Public charter ----------------------------------------------------------
+
+/** The charter and the sectors, for the public page: no sign-in, module on or off. */
+export const brandCharter = new Hono<{ Bindings: Env }>();
+brandCharter.get("/", (c) => c.json({ charter: BRAND_CHARTER, sectors: publicSectors() }));
+
 // --- Brand routes ----------------------------------------------------------
 
 export const brandOrders = new Hono<App>();
@@ -622,6 +737,9 @@ brandOrders.get("/pricing", async (c) => {
     smePricePerMonth: smeMonthly(s),
     maxMonths: maxMonths(s),
     beforeTax: true,
+    vatPct: s.vatPct,
+    accountsPerCity: s.brandAccountsPerCity,
+    sectors: publicSectors(),
   });
 });
 
@@ -659,6 +777,7 @@ brandOrders.get("/contract", (c) =>
 brandOrders.post("/", async (c) => {
   const db = prismaFor(c.env);
   const input = await orderInput(c);
+  await checkCityCap(db, c.var.userId, input);
   const price = await priceOf(db, input);
   const order = await db.brandAccountOrder.create({
     data: { advertiserId: c.var.userId, code: await orderCode(db), ...orderColumns(input, price) },
@@ -678,6 +797,7 @@ brandOrders.put("/:id", async (c) => {
   if (!EDITABLE.includes(order.status)) fail(409, "Cette commande ne se modifie plus");
   if (await payinOpen(db, id)) fail(409, "Un paiement Mobile Money est en cours : attends sa confirmation", { code: "PAYIN_OPEN" });
   const input = await orderInput(c);
+  await checkCityCap(db, c.var.userId, input, id);
   const price = await priceOf(db, input);
   if (order.status === "PENDING_PAYMENT") {
     const [moved] = await c.env.DB.batch(
@@ -774,7 +894,7 @@ brandOrders.post("/:id/pay", async (c) => {
     if (await payinOpen(db, id)) {
       fail(409, "Un paiement Mobile Money est déjà en cours : confirme-le sur ton téléphone", { code: "PAYIN_OPEN" });
     }
-    return c.json(await startBrandPayin(c.env, c.var.userId, order.budget, dto.phone, order));
+    return c.json(await startBrandPayin(c.env, c.var.userId, order.budget + order.vat, dto.phone, order));
   }
   let results: D1Result[];
   try {
@@ -801,6 +921,22 @@ brandOrders.post("/:id/cancel", async (c) => {
   );
   if (moved.meta.changes !== 1) fail(409, "La commande a changé entre-temps : recharge la page");
   return c.json(orderView(await ownOrder(db, c.var.userId, id)));
+});
+
+/**
+ * Contract, article 15: the brand ends a running order with 7 days' notice.
+ * Posts already planned in those 7 days go on; the rest of the escrow comes
+ * back 15 days after the end.
+ */
+brandOrders.post("/:id/end", async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const db = prismaFor(c.env);
+  const order = await ownOrder(db, c.var.userId, id);
+  if (order.status !== "ACTIVE") fail(409, "Seule une commande en cours se termine ainsi");
+  if (order.endRequestedAt) fail(409, "La fin est déjà demandée");
+  const ends = await giveNotice(c.env, id, { userId: c.var.userId, ip: clientIp(c.req.raw) });
+  if (!ends) fail(409, "La commande a changé entre-temps : recharge la page");
+  return c.json({ ...orderView(await ownOrder(db, c.var.userId, id)), noticeDays: END_NOTICE_DAYS, settleAfterDays: SETTLE_AFTER_DAYS });
 });
 
 /** The brand's orders and invoices, under /me. */
@@ -835,7 +971,7 @@ myBrandOrders.get("/invoices/:number", async (c) => {
     invoice.paymentId ? db.payment.findUnique({ where: { id: invoice.paymentId }, select: { reference: true } }) : null,
   ]);
   await fillContacts(c.env, [buyer], () => invoice.advertiserId);
-  let lines: { label: string; amount: number }[] = [];
+  let lines: { label: string; amount: number; tax?: boolean }[] = [];
   try {
     lines = JSON.parse(invoice.lines);
   } catch {
@@ -852,7 +988,10 @@ myBrandOrders.get("/invoices/:number", async (c) => {
     lines,
     method: invoice.method,
     paymentReference: payment?.reference ?? null,
-    beforeTax: true,
+    // Older invoices have no VAT line: their amounts were before tax.
+    beforeTax: !lines.some((l) => l.tax),
+    subtotal: lines.filter((l) => !l.tax).reduce((t, l) => t + l.amount, 0),
+    vat: lines.filter((l) => l.tax).reduce((t, l) => t + l.amount, 0),
     buyer: {
       // As invoiced; older invoices read the account.
       name: invoice.buyerName ?? buyer.firstName,

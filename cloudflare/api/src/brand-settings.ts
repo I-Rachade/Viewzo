@@ -52,11 +52,13 @@ export const BRAND_SETTING_SPECS = {
   smeMonthly: { label: "Pack PME : prix par mois", group: "BRAND_PRICES", min: 0, max: 100_000_000, unit: "FCFA" },
   smeMaxAccounts: { label: "Pack PME : comptes au plus", group: "BRAND_PRICES", min: 1, max: 1000, unit: "" },
   maxMonths: { label: "Durée d’une commande, au plus", group: "BRAND_PRICES", min: 1, max: 36, unit: "" },
+  vatPct: { label: "TVA ajoutée aux prix (hors taxes)", group: "BRAND_PRICES", min: 0, max: 50, unit: "%" },
   growthMaxAccounts: { label: "Croissance : comptes au plus", group: "BRAND_PRICES", min: 1, max: 1000, unit: "" },
 
   minLevel: { label: "Niveau du créateur, au moins", group: "ELIGIBILITY", min: 1, max: 3, unit: "" },
   minValidationPct: { label: "Publications validées sur Viewzo, au moins", group: "ELIGIBILITY", min: 0, max: 100, unit: "%" },
   maxAccountsPerNetwork: { label: "Comptes marque par créateur et par réseau, au plus", group: "ELIGIBILITY", min: 1, max: 20, unit: "" },
+  brandAccountsPerCity: { label: "Comptes d’une marque par réseau et par ville, au plus", group: "ELIGIBILITY", min: 1, max: 100, unit: "" },
   minJudgedPosts: { label: "Publications jugées, au moins (en plus du %)", group: "ELIGIBILITY", min: 0, max: 1000, unit: "" },
   minWhatsAppContacts: { label: "Contacts WhatsApp pour les missions Statut, au moins", group: "ELIGIBILITY", min: 0, max: 100_000, unit: "" },
 
@@ -93,12 +95,14 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   creationPay: 1500,
   warmupDayPay: 300,
   postPayGrowth: 400,
-  postPayTrial: 250,
+  // Phase 1, step 9: the same pay in both plans.
+  postPayTrial: 400,
   latePayPct: 50,
   viewBonusPer1000: 150,
   // Same share of the brand's cap (60 000 F at 400 F per 1 000 views).
   viewBonusCapPerPost: 22_500,
-  regularityBonusPct: 10,
+  // Not in the phase 1 document: off until the team sets it (Rachade, 01/01/2027).
+  regularityBonusPct: 0,
   repliesHours: 48,
   trialMinMonthly: 50_000,
   // Phase 1 review (to be confirmed): 800 F per post, before taxes.
@@ -106,7 +110,8 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   trialPer1000Views: 400,
   trialViewCapPerPost: 60_000,
   trialMaxAccounts: 5,
-  trialCreationFee: 3000,
+  // Not in the phase 1 document: off until the team sets it (Rachade, 01/01/2027).
+  trialCreationFee: 0,
   growthMonthly: 400_000,
   growthPosts: 300,
   // Phase 1 review: the package covers 3 000 views per post, the brand pays the views beyond.
@@ -116,9 +121,13 @@ export const BRAND_SETTING_DEFAULTS: BrandSettings = {
   smeMonthly: 75_000,
   smeMaxAccounts: 2,
   maxMonths: 12,
+  // UEMOA's usual rate; the lawyer confirms it per country.
+  vatPct: 18,
   minLevel: 2,
   minValidationPct: 90,
   maxAccountsPerNetwork: 3,
+  // Contract, article 1 (5 since Rachade's review of 01/01/2027, was 3).
+  brandAccountsPerCity: 5,
   minJudgedPosts: 5,
   minWhatsAppContacts: 250,
   whatsappReminderHours: 24,
@@ -184,10 +193,10 @@ function valueProblems(values: Record<string, unknown>): string[] {
 }
 
 /** Problems with the values a country would have, in words for the team. Empty: all good. */
-export function settingProblems(values: Record<string, unknown>): string[] {
+export function settingProblems(values: Record<string, unknown>, country = ""): string[] {
   const out = valueProblems(values);
   if (out.length) return out;
-  const merged = { ...BRAND_SETTING_DEFAULTS, ...values } as BrandSettings;
+  const merged = { ...countryDefaults(country), ...values } as BrandSettings;
   if (merged.profileChangeFrom >= merged.profileChangeTo) out.push("Changements de profil : l’heure de début doit précéder l’heure de fin");
   if (merged.guaranteeBelowViews < merged.pauseBelowViews) out.push("Le seuil de garantie ne peut pas être sous le seuil de pause");
   if (merged.reassignHours <= merged.whatsappReminderHours) out.push("La réattribution doit venir après le rappel WhatsApp");
@@ -208,10 +217,39 @@ const parse = (text: string | null | undefined): Partial<BrandSettings> => {
   }
 };
 
-/** The rules of one country: its own values over the defaults. */
+// Phase 1, step 9: 20 % more in Côte d’Ivoire and Senegal, where the minimum
+// wage is higher, on the brand's prices and the creator's pay alike.
+const UPLIFTED: BrandSettingKey[] = [
+  "trialMinMonthly",
+  "trialPerPost",
+  "trialPer1000Views",
+  "trialViewCapPerPost",
+  "trialCreationFee",
+  "growthMonthly",
+  "growthPer1000ViewsBeyond",
+  "smeMonthly",
+  "creationPay",
+  "warmupDayPay",
+  "postPayGrowth",
+  "postPayTrial",
+  "viewBonusPer1000",
+  "viewBonusCapPerPost",
+];
+const UPLIFT_COUNTRIES: Record<string, number> = { CI: 120, SN: 120 };
+
+/** A country's defaults, before the values the team set for it. */
+export function countryDefaults(country: string): BrandSettings {
+  const pct = UPLIFT_COUNTRIES[country.toUpperCase()];
+  if (!pct) return BRAND_SETTING_DEFAULTS;
+  const out = { ...BRAND_SETTING_DEFAULTS } as Record<string, number | number[]>;
+  for (const k of UPLIFTED) out[k] = Math.round(((BRAND_SETTING_DEFAULTS[k] as number) * pct) / 100);
+  return out as BrandSettings;
+}
+
+/** The rules of one country: its own values over the country's defaults. */
 export async function brandSettingsFor(db: Db, country: string): Promise<BrandSettings & { timeZone: string }> {
   const row = await db.brandAccountSettings.findUnique({ where: { country: country.toUpperCase() } });
-  return { ...BRAND_SETTING_DEFAULTS, ...parse(row?.values), timeZone: timeZoneOf(country) };
+  return { ...countryDefaults(country), ...parse(row?.values), timeZone: timeZoneOf(country) };
 }
 
 /** What a country changed from the defaults. */

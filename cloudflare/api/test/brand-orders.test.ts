@@ -61,6 +61,10 @@ const order = (over: Record<string, unknown> = {}) => ({
   payMode: "PER_POST",
   months: 1,
   monthlyBudget: 50_000,
+  sector: "FASHION",
+  loginChoice: "BRAND",
+  loginEmail: "comptes@kiosque.tg",
+  loginPhone: "+22890000000",
   ...over,
 });
 
@@ -78,11 +82,14 @@ async function toPay(token: string, over: Record<string, unknown> = {}) {
 describe("Comptes Marque · prix (étapes 44, 45, 47)", () => {
   const s = BRAND_SETTING_DEFAULTS;
 
-  it("prices a trial: creation per account plus the monthly budget", () => {
+  it("prices a trial: the monthly budget, VAT on top, no creation fee by default", () => {
     const q = quote({ plan: "TRIAL", payMode: "PER_POST", quantity: 3, months: 2, monthlyBudget: 60_000 }, s);
-    expect(q.lines.map((l) => l.amount)).toEqual([9_000, 120_000]);
-    expect(q.total).toBe(129_000);
-    expect(quote({ plan: "TRIAL", payMode: "PER_VIEWS", quantity: 1, months: 1 }, s).total).toBe(53_000);
+    expect(q.lines.map((l) => l.amount)).toEqual([120_000]);
+    expect(q).toMatchObject({ total: 120_000, vatPct: 18, vat: 21_600, toPay: 141_600 });
+    expect(quote({ plan: "TRIAL", payMode: "PER_VIEWS", quantity: 1, months: 1 }, s).total).toBe(50_000);
+    // A fee the team sets for a country comes back as its own line.
+    const fee = quote({ plan: "TRIAL", payMode: "PER_POST", quantity: 3, months: 2, monthlyBudget: 60_000 }, { ...s, trialCreationFee: 3000 });
+    expect(fee.lines.map((l) => l.amount)).toEqual([9_000, 120_000]);
   });
 
   it("refuses what the plan does not allow", () => {
@@ -140,7 +147,12 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({
       status: "DRAFT",
-      total: 56_000,
+      total: 50_000,
+      vat: 9_000,
+      toPay: 59_000,
+      sector: "FASHION",
+      loginChoice: "BRAND",
+      loginEmail: "comptes@kiosque.tg",
       quantity: 2,
       cities: ["Lomé", "Kara"],
       profiles: [{ name: "kiosque.lome" }, { name: "kiosque.kara" }],
@@ -158,7 +170,7 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     // Fewer places: the extra account goes; the price follows.
     const one = order({ quantity: 1, profiles: [order().profiles[0]] });
     const updated = await call("PUT", `/brand-orders/${created.body.id}`, token, one);
-    expect(updated.body).toMatchObject({ quantity: 1, total: 53_000 });
+    expect(updated.body).toMatchObject({ quantity: 1, total: 50_000, toPay: 59_000 });
     expect(await db().brandAccount.count({ where: { orderId: created.body.id } })).toBe(1);
 
     // Someone else's order is not found.
@@ -196,7 +208,7 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
 
     // A change after the contract sends it back to draft: the brand accepts again.
     const changed = await call("PUT", `/brand-orders/${created.body.id}`, token, order({ months: 2 }));
-    expect(changed.body).toMatchObject({ status: "DRAFT", contractVersion: null, total: 106_000 });
+    expect(changed.body).toMatchObject({ status: "DRAFT", contractVersion: null, total: 100_000, toPay: 118_000 });
     const journal = await db().auditLog.findMany({ where: { entityId: created.body.id }, orderBy: { createdAt: "asc" } });
     expect(journal.map((j) => j.action)).toEqual(["brandaccountorder.pending_payment", "brandaccountorder.draft"]);
   });
@@ -208,23 +220,31 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     const results = await Promise.all([pay(), pay(), pay()]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
 
-    expect(await balanceOf(token)).toBe(4_000);
+    // The budget goes into escrow; the VAT is collected apart.
+    expect(await balanceOf(token)).toBe(1_000);
     const wallet = (await call("GET", "/me/wallet", token)).body;
-    expect(wallet.escrow).toBe(56_000);
-    expect(wallet.brandEscrows).toEqual([expect.objectContaining({ id: ready.id, left: 56_000 })]);
-    const escrows = await db().transaction.findMany({ where: { brandOrderId: ready.id } });
-    expect(escrows.map((t) => [t.type, t.amount, t.payKey])).toEqual([["ESCROW", -56_000, `brand:escrow:${ready.id}`]]);
+    expect(wallet.escrow).toBe(50_000);
+    expect(wallet.brandEscrows).toEqual([expect.objectContaining({ id: ready.id, left: 50_000 })]);
+    const escrows = await db().transaction.findMany({ where: { brandOrderId: ready.id }, orderBy: { type: "asc" } });
+    expect(escrows.map((t) => [t.type, t.amount, t.payKey]).sort()).toEqual(
+      [
+        ["ESCROW", -50_000, `brand:escrow:${ready.id}`],
+        ["COMMISSION", -9_000, `brand:vat:${ready.id}`],
+      ].sort(),
+    );
 
     const view = (await call("GET", `/me/brand-orders/${ready.id}`, token)).body;
-    expect(view).toMatchObject({ status: "PENDING_REVIEW", total: 56_000 });
+    expect(view).toMatchObject({ status: "PENDING_REVIEW", total: 50_000, vat: 9_000, toPay: 59_000 });
     expect(view.invoices).toHaveLength(1);
     const invoice = (await call("GET", `/me/invoices/${view.invoices[0].number}`, token)).body;
     expect(invoice).toMatchObject({
-      amount: 56_000,
+      amount: 59_000,
       method: "WALLET",
       orderId: ready.id,
-      beforeTax: true,
-      lines: [{ amount: 6_000 }, { amount: 50_000 }],
+      beforeTax: false,
+      subtotal: 50_000,
+      vat: 9_000,
+      lines: [{ amount: 50_000 }, { amount: 9_000, tax: true }],
     });
     expect(invoice.number).toMatch(new RegExp(`^VZF-${new Date().getUTCFullYear()}-\\d{6}$`));
     const other = await brand();
@@ -244,9 +264,9 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
   it("pays by Mobile Money: once the provider confirms, the money goes into escrow", async () => {
     const { token } = await brand();
     const ready = await toPay(token, { plan: "SME_PACK", payMode: "MONTHLY", salesGoal: 20, quantity: 2, monthlyBudget: undefined });
-    expect(ready.total).toBe(75_000);
+    expect(ready).toMatchObject({ total: 75_000, vat: 13_500, toPay: 88_500 });
     const started = await call("POST", `/brand-orders/${ready.id}/pay`, token, { method: "MOBILE_MONEY" });
-    expect(started.body).toMatchObject({ kind: "PAYIN", amount: 75_000 });
+    expect(started.body).toMatchObject({ kind: "PAYIN", amount: 88_500 });
     const hook = () => call("POST", "/payments/webhooks/local", undefined, { reference: started.body.reference });
     await Promise.all([hook(), hook()]);
     const view = (await call("GET", `/me/brand-orders/${ready.id}`, token)).body;
@@ -254,7 +274,7 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     expect(await balanceOf(token)).toBe(0);
     expect(await db().transaction.count({ where: { brandOrderId: ready.id, type: "ESCROW" } })).toBe(1);
     const invoice = await db().invoice.findFirstOrThrow({ where: { brandOrderId: ready.id } });
-    expect(invoice).toMatchObject({ method: "MOBILE_MONEY", amount: 75_000 });
+    expect(invoice).toMatchObject({ method: "MOBILE_MONEY", amount: 88_500 });
     expect(invoice.paymentId).toBe(started.body.id);
   });
 
@@ -304,11 +324,11 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     const mod = await staff("MODERATOR");
     expect((await call("POST", `/staff/brand-orders/${ready.id}/reject`, mod.token, {})).status).toBe(400);
     const refused = await call("POST", `/staff/brand-orders/${ready.id}/reject`, mod.token, { reason: "Secteur refusé : paris" });
-    expect(refused.body).toEqual({ id: ready.id, status: "REJECTED", refunded: 56_000 });
+    expect(refused.body).toEqual({ id: ready.id, status: "REJECTED", refunded: 50_000 });
     expect(await balanceOf(token)).toBe(60_000);
     expect((await call("GET", "/me/wallet", token)).body.escrow).toBe(0);
     const view = (await call("GET", `/me/brand-orders/${ready.id}`, token)).body;
-    expect(view).toMatchObject({ status: "REJECTED", statusReason: "Secteur refusé : paris", refunded: 56_000 });
+    expect(view).toMatchObject({ status: "REJECTED", statusReason: "Secteur refusé : paris", refunded: 50_000 });
     expect(await db().brandAccount.count({ where: { orderId: ready.id, status: "CLOSED" } })).toBe(2);
   });
 
@@ -320,7 +340,14 @@ describe("Comptes Marque · commande et paiement (étapes 41 à 50)", () => {
     const results = await Promise.all([cancel(), cancel()]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await balanceOf(token)).toBe(60_000);
-    expect(await db().transaction.count({ where: { brandOrderId: ready.id, type: "REFUND" } })).toBe(1);
+    // The budget and the VAT come back once each.
+    const refunds = await db().transaction.findMany({ where: { brandOrderId: ready.id, type: "REFUND" } });
+    expect(refunds.map((t) => [t.payKey, t.amount]).sort()).toEqual(
+      [
+        [`brand:refund:${ready.id}`, 50_000],
+        [`brand:vat-refund:${ready.id}`, 9_000],
+      ].sort(),
+    );
   });
 
   it("a team member cannot decide on their own order", async () => {
@@ -410,7 +437,7 @@ describe("Comptes Marque · relecture indépendante", () => {
     const { token } = await brand();
     const ready = await toPay(token);
     const started = await call("POST", `/brand-orders/${ready.id}/pay`, token, { method: "MOBILE_MONEY" });
-    expect(started.body.amount).toBe(ready.total);
+    expect(started.body.amount).toBe(ready.toPay);
     const twice = await call("POST", `/brand-orders/${ready.id}/pay`, token, { method: "MOBILE_MONEY" });
     expect(twice).toMatchObject({ status: 409, body: { code: "PAYIN_OPEN" } });
     const edit = await call("PUT", `/brand-orders/${ready.id}`, token, order({ months: 3 }));
@@ -425,7 +452,7 @@ describe("Comptes Marque · relecture indépendante", () => {
     await db().brandAccountOrder.update({ where: { id: ready.id }, data: { budget: ready.total + 10_000 } });
     await call("POST", "/payments/webhooks/local", undefined, { reference: started.body.reference });
     expect((await call("GET", `/me/brand-orders/${ready.id}`, token)).body.status).toBe("PENDING_PAYMENT");
-    expect(await balanceOf(token)).toBe(ready.total);
+    expect(await balanceOf(token)).toBe(ready.toPay);
     expect(await db().transaction.count({ where: { brandOrderId: ready.id, type: "ESCROW" } })).toBe(0);
   });
 });
@@ -434,7 +461,7 @@ describe("Comptes Marque · données de la marque", () => {
   beforeEach(() => setModule(true));
 
   it("exports the orders and invoices, blocks deletion while paid, then keeps only the figures", async () => {
-    const { user, token } = await brand(56_000);
+    const { user, token } = await brand(59_000);
     const draft = await call("POST", "/brand-orders", token, order({ whatsapp: "+22890000000" }));
     const paid = await toPay(token, { whatsapp: "+22890000001" });
     expect((await call("POST", `/brand-orders/${paid.id}/pay`, token, { method: "WALLET" })).status).toBe(200);
@@ -451,7 +478,7 @@ describe("Comptes Marque · données de la marque", () => {
     await deleteAccount(env, user.id);
     expect(await db().brandAccountOrder.findUnique({ where: { id: draft.body.id } })).toBeNull();
     const kept = await db().brandAccountOrder.findUniqueOrThrow({ where: { id: paid.id } });
-    expect(kept).toMatchObject({ budget: 56_000, whatsapp: null, contractIp: null });
+    expect(kept).toMatchObject({ budget: 50_000, vat: 9_000, whatsapp: null, contractIp: null });
     expect(await db().invoice.findFirstOrThrow({ where: { brandOrderId: paid.id } })).toMatchObject({ buyerEmail: user.email, buyerCountry: "TG" });
   });
 });

@@ -51,7 +51,8 @@ export const POST_MOVES: Moves<BrandPostStatus> = {
   FROZEN: ["PAID"],
   PAID: [],
   REASSIGNED: [],
-  REJECTED: [],
+  // A contested refusal, reversed by a second member: back to verification.
+  REJECTED: ["PUBLISHED"],
   CANCELLED: [],
 };
 
@@ -79,7 +80,8 @@ export const WARMUP_MOVES: Moves<WarmupStatus> = {
   STARTED: ["SUBMITTED", "REJECTED"],
   SUBMITTED: ["VALIDATED", "REJECTED"],
   VALIDATED: [],
-  REJECTED: [],
+  // A contested refusal, reversed by a second member.
+  REJECTED: ["VALIDATED"],
 };
 
 export const PROFILE_CHANGE_MOVES: Moves<ProfileChangeStatus> = {

@@ -1,3 +1,4 @@
+import { completeEndedOrders, settleOrders } from "./brand-ends";
 // Comptes marque, phase 8: measure, fraud, pay, health and guarantee, wired
 // to the tables of phase 4. The rules live in pure files (brand-pay,
 // brand-precheck, brand-health, brand-report, capture-reading); this one
@@ -608,6 +609,19 @@ export async function decideGuarantee(
     ).bind(replacementId, order.id, account.network, account.formula, account.mode, account.country, account.city, fresh.loginEmail, fresh.verificationCode, `Remplace @${account.handle ?? ""} (garantie)`, at, at, g.id, replacementId),
     ...moveStatements(env, { machine: "BrandAccount", id: account.id, from: account.status, to: "REPLACED", actor: input.actor, reason: input.reason, set: { replacedById: replacementId } }, now),
   ];
+  // Blocked by the network, nobody's fault (contract, article 12): the posts
+  // it still had to publish are cancelled, so their price stays in the escrow
+  // as the brand's credit (used by the new account, or given back at the end).
+  // The creator keeps what was paid for the creation and the posts made.
+  const stranded =
+    g.reason === "BLOCKED"
+      ? await db.brandPost.findMany({ where: { accountId: account.id, status: { in: ["DRAFT", "TO_VALIDATE", "QUEUED", "RELEASED", "LATE"] } }, select: { id: true, status: true } })
+      : [];
+  for (const p of stranded) {
+    statements.push(
+      ...moveStatements(env, { machine: "BrandPost", id: p.id, from: p.status, to: "CANCELLED", actor: input.actor, reason: "Compte bloqué par le réseau, sans faute", set: { dedupeKey: null } }, now),
+    );
+  }
   if (refund > 0) {
     statements.push(
       env.DB.prepare(
@@ -624,7 +638,7 @@ export async function decideGuarantee(
   await notify(env, order.advertiserId, {
     type: "BRAND_UPDATE",
     title: `Garantie accordée pour @${account.handle ?? ""}`,
-    body: `${input.reason}${refund ? ` · ${refund} FCFA rendus dans ton wallet` : ""}. Un nouveau compte est en préparation.`,
+    body: `${input.reason}${refund ? ` · ${refund} FCFA rendus dans ton wallet` : ""}${stranded.length ? ` · ${stranded.length} publication(s) prévue(s) gardée(s) en crédit` : ""}. Un nouveau compte est en préparation.`,
     link: `/comptes-marque/${order.id}`,
   });
   return { ok: true as const, status: "ACCEPTED", refunded: refund, replacementId };
@@ -707,5 +721,8 @@ export async function runBrandJobs(env: Env, now = new Date()) {
     breakouts: await detectBreakouts(env, now),
     health: await computeHealth(env, now),
     regularity: await payRegularity(env, now),
+    // Contract, articles 10 and 15: orders end at their date, the rest of the escrow goes back.
+    ended: await completeEndedOrders(env, now),
+    settled: await settleOrders(env, now),
   };
 }

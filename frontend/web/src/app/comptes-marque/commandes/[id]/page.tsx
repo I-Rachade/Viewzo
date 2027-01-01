@@ -28,6 +28,8 @@ function BrandOrder() {
   const paid = useSearchParams().get("paye") === "1";
   const [order, setOrder] = useState<BrandOrderView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ending, setEnding] = useState<"ask" | "busy" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -54,6 +56,18 @@ function BrandOrder() {
 
   const held = order.fundedAt ? order.total - order.spent - order.refunded : 0;
 
+  async function end() {
+    setEnding("busy");
+    setProblem(null);
+    try {
+      setOrder(await brandOrdersApi.end(order!.id));
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setEnding(null);
+    }
+  }
+
   return (
     <div className="page">
       <PageHead
@@ -65,7 +79,49 @@ function BrandOrder() {
             Terminer et payer
           </Link>
         )}
+        {order.status === "ACTIVE" && !order.endRequestedAt && ending === null && (
+          <button type="button" className="secondary" onClick={() => setEnding("ask")}>
+            Terminer la commande
+          </button>
+        )}
       </PageHead>
+
+      {ending && (
+        <div className="note stack">
+          <p>
+            <strong>Terminer la commande ?</strong> Elle s’arrête dans 7 jours (préavis du contrat). Les publications
+            prévues après sont annulées et les comptes te sont remis. Ce qui reste en garantie revient sur ton
+            solde 15 jours après la fin.
+          </p>
+          <div className="actions">
+            <button type="button" className="secondary" disabled={ending === "busy"} onClick={() => setEnding(null)}>
+              Garder la commande
+            </button>
+            <button type="button" className="coral" disabled={ending === "busy"} onClick={end}>
+              {ending === "busy" ? "Un instant…" : "Oui, terminer dans 7 jours"}
+            </button>
+          </div>
+        </div>
+      )}
+      {problem && (
+        <p className="error" role="alert">
+          {problem}
+        </p>
+      )}
+      {order.status === "ACTIVE" && order.endsAt && (
+        <p className="note">
+          {order.endRequestedAt ? "Fin demandée : la" : "La"} commande se termine le {day(order.endsAt)}. Ce qui reste
+          en garantie te revient 15 jours après.
+        </p>
+      )}
+      {order.status === "COMPLETED" && (
+        <p className="note">
+          Commande terminée.{" "}
+          {order.settledAt
+            ? `Le reste de la garantie est revenu sur ton solde le ${day(order.settledAt)}.`
+            : "Le reste de la garantie revient sur ton solde 15 jours après la fin."}
+        </p>
+      )}
 
       {paid && order.status === "PENDING_REVIEW" && (
         <p className="note">
@@ -105,6 +161,31 @@ function BrandOrder() {
             <div>
               <dt>Langue</dt>
               <dd>{order.language}</dd>
+            </div>
+            {order.sectorLabel && (
+              <div>
+                <dt>Secteur</dt>
+                <dd>
+                  {order.sectorLabel}
+                  {order.licenseNumber ? ` · agrément ${order.licenseNumber}` : ""}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Connexion des comptes</dt>
+              <dd>
+                {order.loginChoice === "BRAND"
+                  ? `Ton e-mail ${order.loginEmail ?? ""} et ton numéro ${order.loginPhone ?? ""}`
+                  : order.viewzoEmails.length
+                    ? `E-mails créés par Viewzo : ${order.viewzoEmails.join(", ")}`
+                    : "E-mails créés par Viewzo, remis à ta marque"}
+              </dd>
+            </div>
+            <div>
+              <dt>Prix</dt>
+              <dd>
+                {formatFcfa(order.total)} hors taxes + {formatFcfa(order.vat)} de TVA = {formatFcfa(order.toPay)}
+              </dd>
             </div>
             <div>
               <dt>Formule</dt>

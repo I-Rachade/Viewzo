@@ -105,7 +105,7 @@ describe("phase 8 · paie d'une publication (72, 74)", () => {
     const post = await publishedPost(account.id, creator.user.id, t0, { views: [400, 2_600] });
 
     const v = await verifyPost(env, { postId: post.id, actor: admin.actor, approve: true, reason: "Lien, mention et étiquette vus" });
-    expect(v).toMatchObject({ ok: true, base: 250 });
+    expect(v).toMatchObject({ ok: true, base: 400 });
     // Trial: 800 per post taken from the escrow.
     expect((await db().brandAccountOrder.findUniqueOrThrow({ where: { id: order.id } })).spent).toBe(800);
 
@@ -114,10 +114,10 @@ describe("phase 8 · paie d'une publication (72, 74)", () => {
     await refreshEarnings(env);
     await refreshEarnings(env);
     const after = await db().brandPost.findUniqueOrThrow({ where: { id: post.id } });
-    expect(after).toMatchObject({ status: "PAID", views: 2_600, earned: 250 + 390, cost: 800 + 1_040 });
+    expect(after).toMatchObject({ status: "PAID", views: 2_600, earned: 400 + 390, cost: 800 + 1_040 });
     const paid = await earnings(creator.user.id);
     expect(paid.map((t) => [t.payKey, t.amount])).toEqual([
-      [`brand:post:${post.id}`, 250],
+      [`brand:post:${post.id}`, 400],
       [`brand:views:${post.id}`, 390],
     ]);
     expect((await db().brandAccountOrder.findUniqueOrThrow({ where: { id: order.id } })).spent).toBe(1_840);
@@ -311,7 +311,7 @@ describe("phase 8 · rapport, wallet, seuil de retrait (73, 79, 80)", () => {
     expect((await call("GET", "/me/wallet/sources", token)).body).toEqual([
       { source: "CAMPAIGN", label: "Campagnes", amount: 0 },
       { source: "LIVE", label: "Lives", amount: 0 },
-      { source: "BRAND_ACCOUNT", label: "Comptes marque", amount: 250 },
+      { source: "BRAND_ACCOUNT", label: "Comptes marque", amount: 400 },
     ]);
     expect((await call("GET", "/me/wallet", token)).body.minWithdrawal).toBe(500);
   });
@@ -335,7 +335,7 @@ describe("point de contrôle 8 · 200 publications en base, paie au franc près"
       const p = await publishedPost(s.account.id, s.creator.user.id, new Date(t0 + i * 60_000), { lateMinutes: late ? 30 : undefined, views: [views] });
       await verifyPost(env, { postId: p.id, actor: admin.actor, approve: true, reason: "ok" });
       // Written from the settings table, not from the code under test.
-      const post = s === growth ? 400 : 250;
+      const post = 400;
       const bonus = Math.min(22_500, Math.floor((views * 150) / 1000));
       expected.set(s.creator.user.id, (expected.get(s.creator.user.id) ?? 0) + (late ? post / 2 : post) + bonus);
       const brandCost = s === growth ? Math.round((Math.max(0, views - 3_000) * 400) / 1000) : 800 + Math.min(60_000, Math.round((views * 400) / 1000));
@@ -384,6 +384,12 @@ describe("phase 8 · double contrôle : droits, comptage, régularité, blocage"
   it("bonus régularité : attend que l'équipe ait tout décidé, payé une fois sur la paie des publications", async () => {
     await setModule(true);
     const { creator, account } = await setup("GROWTH");
+    // 0 % since 2027-01-01 (plan point 4); the team may set it again per country.
+    await db().brandAccountSettings.upsert({
+      where: { country: "TG" },
+      create: { country: "TG", values: JSON.stringify({ regularityBonusPct: 10 }) },
+      update: { values: JSON.stringify({ regularityBonusPct: 10 }) },
+    });
     const admin = await staff();
     const now = new Date();
     const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 10, 12));
