@@ -123,6 +123,17 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         run: npx wrangler deploy --env beta
 
+      # Daily copy through Cloudflare's export of D1 (src/backup.ts), as in
+      # production: needed once the base is over 50 MB. Optional.
+      - name: Token for the export of D1
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          D1_EXPORT_TOKEN: ${{ secrets.D1_EXPORT_TOKEN }}
+        run: |
+          if [ -n "$D1_EXPORT_TOKEN" ]; then
+            printf %s "$D1_EXPORT_TOKEN" | npx wrangler secret put D1_EXPORT_TOKEN --env beta > /dev/null
+          fi
+
       - name: Secrets
         if: steps.ready.outputs.ok == 'true'
         env:
