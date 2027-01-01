@@ -16,7 +16,7 @@ import { sendLiveReminders } from "./market-lives";
 import { eraseFiles } from "./account-deletion";
 import { purgeStaleUploads } from "./campaign-uploads";
 import { sendNotificationMails } from "./notification-mails";
-import { eraseOldCaptures } from "./retention";
+import { eraseOldCaptures, eraseOldIdentityChecks } from "./retention";
 import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } from "./post-jobs";
 import { allAccountD1s, shardsOn } from "./shards";
 import { dbDate } from "./wallet";
@@ -79,6 +79,7 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["orphanFiles", () => purgeOrphanFiles(env, now)],
     ["staleUploads", () => purgeStaleUploads(env, now)],
     ["oldCaptures", () => eraseOldCaptures(env, now)],
+    ["oldIdentityChecks", () => eraseOldIdentityChecks(env, now)],
     ["filesToErase", () => eraseFiles(env)],
     ["backupDatabase", () => backupDatabase(env, now)],
     // The account and feed bases, with SHARDS on (src/shards.ts).

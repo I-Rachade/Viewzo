@@ -14,6 +14,9 @@ export interface IdentityDecision {
   faceMatchScore?: number;
   // Short reasons the provider gives for a decline or a manual review.
   warnings: string[];
+  // The provider's ids for what it kept of this check (Didit: one per call),
+  // so that it can be erased there when the account is deleted.
+  providerRefs?: string[];
 }
 
 /** One photo sent by the person, kept in memory only. */
@@ -35,6 +38,8 @@ export interface IdentityProvider {
   readonly enabled: boolean;
   /** Reads the document, checks the selfie is alive and matches it. */
   verify(checkId: string, images: IdentityImages): Promise<IdentityDecision>;
+  /** Erases at the provider what it kept under these ids (see providerRefs). */
+  erase?(refs: string[]): Promise<void>;
 }
 
 export const IDENTITY_PROVIDER = Symbol('IDENTITY_PROVIDER');

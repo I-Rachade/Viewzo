@@ -208,6 +208,11 @@ class ApiClient {
   /// Random id kept on this phone; the team sees when accounts share one.
   String? deviceId;
 
+  /// Point in the database this phone has already seen (D1 read replicas,
+  /// cloudflare/api/src/replicas.ts). Sent back with every request, so a
+  /// read never shows the data older than this phone's own last write.
+  String? d1Bookmark;
+
   /// Whether [identifier] (a phone number) already has an account.
   Future<PhoneCheck> phoneCheck(String identifier) async {
     final body = await _post('/auth/phone/check', {'identifier': identifier});
@@ -1425,6 +1430,21 @@ class _RenewingClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final res = await _send(request);
+    final bookmark = res.headers['x-d1-bookmark'];
+    if (bookmark != null && bookmark.isNotEmpty) _api.d1Bookmark = bookmark;
+    return res;
+  }
+
+  /// Sends the bookmark with [request] (see [ApiClient.d1Bookmark]).
+  http.BaseRequest _withBookmark(http.BaseRequest request) {
+    final bookmark = _api.d1Bookmark;
+    if (bookmark != null) request.headers['X-D1-Bookmark'] = bookmark;
+    return request;
+  }
+
+  Future<http.StreamedResponse> _send(http.BaseRequest request) async {
+    _withBookmark(request);
     if (request.url.path.startsWith('/auth/') || _api.token == null) {
       return _inner.send(request);
     }
@@ -1439,7 +1459,7 @@ class _RenewingClient extends http.BaseClient {
     if (retry == null) return res;
     await res.stream.drain<void>();
     _authorize(retry);
-    return _inner.send(retry);
+    return _inner.send(_withBookmark(retry));
   }
 
   /// Whether the access token expires within the next 30 seconds.
