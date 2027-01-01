@@ -150,5 +150,6 @@ describe("near-duplicate screenshots", () => {
     expect(await codes(other)).not.toContain("NEAR_DUPLICATE_IMAGE");
     const stored = await prismaFor(env).visualHashBand.count({ where: { proof: { assignmentId: first } } });
     expect(stored).toBe(4);
-  });
+    // Three uploads and a JPEG coded and decoded in JavaScript: slow beside the other tests.
+  }, 20_000);
 });

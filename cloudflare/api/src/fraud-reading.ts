@@ -10,6 +10,7 @@
 // month is spent, nothing is read and the team checks by hand, as today.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { aiAllowed, recordAiUsage } from "./ai-budget";
 import { dbDate, prismaFor } from "./db";
 import { refreshRisk } from "./proofs";
 import { queueOn } from "./view-queue";
@@ -107,7 +108,7 @@ async function askModel(client: Client, model: string, image: { base64: string; 
   return { reading: parseFraudReading(block.text), usage };
 }
 
-/** What the reading may spend. Wired to the monthly AI budget once it exists. */
+/** What the reading may spend: the monthly AI budget (src/ai-budget.ts). */
 export interface AiGate {
   allowed(feature: string): Promise<boolean>;
   record(feature: string, model: string, usage: Usage | undefined): Promise<void>;
@@ -185,6 +186,10 @@ export async function readCampaignProof(env: Env, proofId: string, deps: ReadDep
         new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }),
         { read: env.FRAUD_AI_MODEL || DEFAULT_FRAUD_MODEL, check: env.FRAUD_AI_CHECK_MODEL || DEFAULT_FRAUD_CHECK_MODEL },
         img,
+        {
+          allowed: (feature) => aiAllowed(env, feature),
+          record: (feature, model, usage) => recordAiUsage(env, feature, model, usage ?? {}),
+        },
       ));
   const reading = await read(image);
   if (!reading) return false;

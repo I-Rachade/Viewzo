@@ -39,6 +39,8 @@ export interface Env {
   DIDIT_API_KEY?: string;
   // "didit" in production; otherwise checks go to the team with sample data.
   IDENTITY_PROVIDER?: string;
+  // "on" empties the identity checks that opened nothing after 90 days (src/retention.ts).
+  IDENTITY_ERASE?: string;
   // cloudflare in production; empty logs the mails.
   MAIL_PROVIDER?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
@@ -105,6 +107,8 @@ export interface Env {
   D1_DATABASE_ID?: string;
   /** "on": reads may come from D1 read replicas (src/replicas.ts). */
   D1_REPLICAS?: string;
+  /** "on": public reads go through Cloudflare's cache (src/public-cache.ts). */
+  PUBLIC_CACHE?: string;
   // Phase 1 measurements (src/probe.ts), set only on the beta.
   PROBE_TOKEN?: string;
   EULER_API_KEY?: string;
@@ -115,7 +119,7 @@ export interface Env {
   // Withdrawal minimum once Comptes marque is open (default 500 FCFA).
   BRAND_MIN_WITHDRAWAL?: string;
   LIVE_AI_MODEL?: string;
-  // Model for the reply suggestions of Comptes Marque (default: LIVE_AI_MODEL, then claude-opus-5-5).
+  // Model for the reply suggestions of Comptes Marque (default: claude-haiku-5-5).
   BRAND_AI_MODEL?: string;
   // Fake-view detector (src/fraud-reading.ts): "off" stops the reading of
   // campaign proofs. Models: reading (default claude-haiku-5-5) and second
@@ -123,6 +127,8 @@ export interface Env {
   FRAUD_AI?: string;
   FRAUD_AI_MODEL?: string;
   FRAUD_AI_CHECK_MODEL?: string;
+  // Monthly cap on the AI, in dollars (src/ai-budget.ts). Default 300; 0 turns the AI off.
+  AI_MONTHLY_CAP_USD?: string;
   // Pause between two comments of a demo live.
   LIVE_DEMO_INTERVAL_MS?: string;
   // Marché deliveries (src/zedeka.ts).

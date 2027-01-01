@@ -162,7 +162,30 @@ describe("phase 8 · contrôle automatique et lecture (71, 75)", () => {
     expect(r?.checks.find((c) => c.code === "VIEWS_READ")).toBeTruthy();
     const saved = await db().brandPost.findUniqueOrThrow({ where: { id: post.id }, include: { snapshots: true } });
     expect(saved.checkResult).toBe("ORANGE");
-    expect(saved.snapshots.map((s) => s.views)).toEqual([1_000]);
+    expect(saved.snapshots.map((s) => [s.views, s.source])).toEqual([[1_000, "AI"]]);
+  });
+
+  it("une capture lue par l'IA ne crée aucun bonus vues sans le chiffre de l'équipe", async () => {
+    await setModule(true);
+    const { creator, account } = await setup();
+    const admin = await staff();
+    const t0 = new Date(Date.now() - 31 * DAY);
+    const post = await publishedPost(account.id, creator.user.id, t0);
+    await db().viewSnapshot.create({ data: { brandPostId: post.id, views: 80_000, source: "AI", takenAt: new Date(t0.getTime() + HOUR) } });
+    await verifyPost(env, { postId: post.id, actor: admin.actor, approve: true, reason: "ok" });
+    await refreshEarnings(env);
+    const after = await db().brandPost.findUniqueOrThrow({ where: { id: post.id } });
+    expect(after.views).toBe(0);
+    expect(await db().transaction.count({ where: { payKey: `brand:views:${post.id}` } })).toBe(0);
+  });
+
+  it("l'équipe doit donner les vues comptées pour valider", async () => {
+    await setModule(true);
+    const { creator, account } = await setup();
+    const admin = await staff();
+    const post = await publishedPost(account.id, creator.user.id, new Date());
+    const res = await call("POST", `/staff/brand-accounts/posts/${post.id}/verify`, admin.token, { approve: true, reason: "Tout est vu" });
+    expect(res.status).toBe(400);
   });
 
   it("rouge et créateur prévenu quand la mention manque", async () => {

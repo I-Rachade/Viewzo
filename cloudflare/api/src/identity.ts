@@ -365,6 +365,10 @@ identity.post("/", requirePhone, async (c) => {
     await db.identityCheck.update({ where: { id: check.id }, data: { status: "ABANDONED" } });
     throw e;
   }
+  // Where the provider keeps the photos, to erase them with the account.
+  if (decision.providerRefs?.length) {
+    await db.identityCheck.update({ where: { id: check.id }, data: { sessionId: decision.providerRefs.join(" ") } });
+  }
   return c.json(toView(await apply(env, check, decision)));
 });
 

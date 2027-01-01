@@ -25,6 +25,31 @@ const user = {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('sends back the D1 bookmark of the last answer', () async {
+    final sent = <String?>[];
+    var n = 0;
+    final api = ApiClient(
+      baseUrl: 'http://test',
+      client: MockClient((request) async {
+        sent.add(request.headers['X-D1-Bookmark']);
+        n++;
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(user)),
+          200,
+          headers: {'x-d1-bookmark': 'b$n'},
+        );
+      }),
+    )..token = 'access';
+
+    await api.me();
+    await api.me();
+    await api.me();
+
+    // The first request has none yet; each next one carries the latest.
+    expect(sent, [null, 'b1', 'b2']);
+    expect(api.d1Bookmark, 'b3');
+  });
+
   test('renews an expired access token and sends the request again', () async {
     final seen = <String>[];
     final api = ApiClient(

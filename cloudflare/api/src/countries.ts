@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { publicCache } from "./public-cache";
 import { isSupportedCountry } from "libphonenumber-js";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
@@ -26,7 +27,7 @@ export function setCountriesCacheMs(ms: number) {
   list = null;
 }
 
-countries.get("/", async (c) => {
+countries.get("/", publicCache(60), async (c) => {
   const now = Date.now();
   if (!list || list.until <= now) {
     const codes = prismaFor(c.env)
