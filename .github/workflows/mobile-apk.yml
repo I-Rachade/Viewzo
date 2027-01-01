@@ -1,7 +1,9 @@
 name: Android APK
 
 # Builds an installable test APK that talks to the live API.
-# Download it under the run's "Artifacts" (viewzo-apk).
+# Download them under the run's "Artifacts" (viewzo-apk): viewzo-arm64.apk
+# for most phones, viewzo-32bit.apk for Android Go and entry-level phones,
+# viewzo-universel.apk when unsure.
 on:
   workflow_dispatch:
     inputs:
@@ -39,12 +41,32 @@ jobs:
           # Plugin 9.1.1, the project is on 9.1.0.
           flutter-version: 3.47.7
       - run: flutter pub get
+      # One APK per processor type: each carries only its own native
+      # libraries, far lighter to download on 3G. The universal one stays
+      # for a phone whose type nobody knows.
+      - run: >-
+          flutter build apk --release --split-per-abi
+          --dart-define=API_URL=${{ inputs.api_url || 'https://api.viewzo.app' }}
       - run: >-
           flutter build apk --release
           --dart-define=API_URL=${{ inputs.api_url || 'https://api.viewzo.app' }}
-      - run: mv build/app/outputs/flutter-apk/app-release.apk build/viewzo.apk
+      - name: Name the APKs and show their size
+        run: |
+          out=build/app/outputs/flutter-apk
+          mkdir -p build/apk
+          # Most phones: 64-bit. Android Go and many entry-level phones: 32-bit.
+          mv $out/app-arm64-v8a-release.apk build/apk/viewzo-arm64.apk
+          mv $out/app-armeabi-v7a-release.apk build/apk/viewzo-32bit.apk
+          mv $out/app-release.apk build/apk/viewzo-universel.apk
+          {
+            echo '| APK | Taille |'
+            echo '| --- | --- |'
+            for f in build/apk/*.apk; do
+              echo "| $(basename $f) | $(du -m $f | cut -f1) Mo |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: viewzo-apk
-          path: frontend/mobile/build/viewzo.apk
+          path: frontend/mobile/build/apk/*.apk
           retention-days: 30
