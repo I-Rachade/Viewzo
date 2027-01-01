@@ -7,14 +7,15 @@ import { MarketLink } from "./_ui/market-link";
 import { OpenCountries } from "./open-countries";
 import { Questions } from "./_ui/questions";
 import { GainCard } from "./gain-card";
+import { HomeMap } from "./home-map/home-map";
 import { Logo } from "./logo";
 import { PayBand } from "./pay-band";
 import styles from "./page.module.css";
 
 export const metadata: Metadata = { alternates: { canonical: "/" } };
 
-// The landing screen is dark from edge to edge, browser bars included.
-export const viewport: Viewport = { themeColor: "#100f16" };
+// The landing screen is light from edge to edge, browser bars included.
+export const viewport: Viewport = { themeColor: "#f7f7fb" };
 
 const CREATOR = "/inscription?profil=CREATOR";
 const ADVERTISER = "/inscription?profil=ADVERTISER";
@@ -36,77 +37,19 @@ const STEPS = [
 ];
 
 export default function Home() {
-  return (
-    <>
-      <Welcome />
-      <Landing />
-    </>
-  );
+  return <Landing />;
 }
 
 const FOOTER = [...LEGAL_LINKS, { href: "/aide", label: "Aide" }];
 
-/** Phones: the opening screen, two ways in. */
-function Welcome() {
-  return (
-    <div className={styles.welcome}>
-      <div className={styles.center}>
-        <div className={styles.stage} aria-hidden="true">
-          <span className={`${styles.bubble} ${styles.views}`}>+12 vues</span>
-          <Logo size={168} tile={false} animated />
-          <span className={`${styles.bubble} ${styles.money}`}>+60 F</span>
-        </div>
-        <div className={styles.words}>
-          <h1 className="rise" style={{ animationDelay: "700ms" }}>
-            Viewzo
-          </h1>
-          <p className="rise" style={{ animationDelay: "880ms" }}>
-            Ton audience vaut de l’argent.
-          </p>
-          <OpenCountries className={styles.open} />
-        </div>
-      </div>
-      <div
-        className={`${styles.bottom} rise`}
-        style={{ animationDelay: "1150ms" }}
-      >
-        <div className={styles.doors}>
-          <Link className={styles.door} href={CREATOR}>
-            <strong>Créateur</strong>
-            <span>Gagner de l’argent avec mes réseaux</span>
-          </Link>
-          <Link className={styles.door} href={ADVERTISER}>
-            <strong>Annonceur</strong>
-            <span>Faire connaître ma marque</span>
-          </Link>
-          <MarketLink className={`${styles.door} ${styles.wide}`}>
-            <strong>Le Marché</strong>
-            <span>Acheter aux boutiques en direct</span>
-          </MarketLink>
-        </div>
-        <Link className={styles.signin} href="/login">
-          Déjà inscrit ? <b>Se connecter</b>
-        </Link>
-        <nav className={styles.legal} aria-label="Informations">
-          {FOOTER.map((l) => (
-            <Link key={l.href} href={l.href}>
-              {l.label}
-            </Link>
-          ))}
-        </nav>
-      </div>
-    </div>
-  );
-}
-
-/** Wider screens: what Viewzo is, what it pays, and the usual questions. */
+/** The map of the open countries, what Viewzo pays, and the usual questions. */
 function Landing() {
   const contact = supportLink("Bonjour, j’ai une question sur Viewzo : ");
   return (
     <div className={styles.landing}>
       <header className={styles.top}>
         <Link href="/" className="brand">
-          <Logo size={34} tile={false} />
+          <Logo size={34} />
           Viewzo
         </Link>
         <nav aria-label="Sections">
@@ -116,7 +59,7 @@ function Landing() {
           <a href="#questions">Questions</a>
         </nav>
         <div className={styles.buttons}>
-          <Link className={`button small ${styles.ghost}`} href="/login">
+          <Link className={`button small ${styles.ghost} ${styles.login}`} href="/login">
             Se connecter
           </Link>
           <Link className="button coral small" href="/inscription">
@@ -125,28 +68,50 @@ function Landing() {
         </div>
       </header>
 
-      <section className={styles.hero}>
-        <div>
+      <HomeMap
+        className={styles.mapBand}
+        title={
           <h1>
             Ton audience vaut de l’argent. <em>Tes vues, payées.</em>
           </h1>
-          <p>
+        }
+        intro={
+          <p className={styles.intro}>
             Une marque lance une campagne. Tu publies sur TikTok, Instagram ou
             ton statut WhatsApp. Viewzo vérifie les vues et te paie par Mobile
             Money.
           </p>
-          <OpenCountries className={styles.open} />
-          <div className={styles.buttons}>
-            <Link className="button coral" href={CREATOR}>
-              Gagner avec mes vues
+        }
+        actions={
+          <>
+            <div className={`${styles.buttons} ${styles.wideOnly}`}>
+              <Link className="button coral" href={CREATOR}>
+                Gagner avec mes vues
+              </Link>
+              <Link className={`button ${styles.violet}`} href={ADVERTISER}>
+                Lancer une campagne
+              </Link>
+            </div>
+            <div className={styles.doors}>
+              <Link className={styles.door} href={CREATOR}>
+                <strong>Créateur</strong>
+                <span>Gagner de l’argent avec mes réseaux</span>
+              </Link>
+              <Link className={styles.door} href={ADVERTISER}>
+                <strong>Annonceur</strong>
+                <span>Faire connaître ma marque</span>
+              </Link>
+              <MarketLink className={`${styles.door} ${styles.full}`}>
+                <strong>Le Marché</strong>
+                <span>Acheter aux boutiques en direct</span>
+              </MarketLink>
+            </div>
+            <Link className={styles.signin} href="/login">
+              Déjà inscrit ? <b>Se connecter</b>
             </Link>
-            <Link className={`button ${styles.ghost}`} href={ADVERTISER}>
-              Lancer une campagne
-            </Link>
-          </div>
-        </div>
-        <GainCard />
-      </section>
+          </>
+        }
+      />
 
       <PayBand />
 
@@ -159,6 +124,18 @@ function Landing() {
           </li>
         ))}
       </ol>
+
+      <section className={styles.calc}>
+        <div>
+          <h2>Combien tu peux gagner</h2>
+          <p>
+            Ta paie est affichée avant d’accepter une tâche. Tu es payé
+            seulement pour les vues vérifiées.
+          </p>
+          <OpenCountries className={styles.open} />
+        </div>
+        <GainCard />
+      </section>
 
       <section className={styles.sides}>
         <Side
