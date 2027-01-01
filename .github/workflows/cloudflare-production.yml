@@ -76,6 +76,13 @@ jobs:
           test -n "$id" || { echo "::error::no production D1: the cutover has not run"; exit 1; }
           sed -i "s/PROD_D1_DATABASE_ID/$id/g" wrangler.jsonc
           echo "Commit: $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          # Read replicas (src/replicas.ts), as on the beta: inside the EU
+          # jurisdiction only. Without them the sessions all go to the primary,
+          # so a refusal here does not stop the deploy. Only the mode is printed.
+          mode=$(curl -sS -X PUT "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$id" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+            -d '{"read_replication": {"mode": "auto"}}' | jq -r '.result.read_replication.mode // .errors[0].message // "?"') || mode="?"
+          echo "D1 read replication: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: D1 bases of the accounts and the feed (EU jurisdiction)
         run: bash scripts/d1-bases.sh production ids

@@ -82,4 +82,5 @@ Quand l'API renvoie une erreur 500 ou quand une tâche automatique échoue (clô
 | Fichiers d'un compte supprimé | tout de suite, et de nouveau toutes les 10 minutes si le stockage n'a pas répondu | `api/src/account-deletion.ts` |
 | Envoi de vidéo jamais terminé | après 1 jour | `api/src/campaign-uploads.ts` |
 | Codes SMS et e-mail | après 7 jours | `api/src/jobs.ts` |
-| Photos d'identité | chez Didit seulement : console Didit, « Application settings », « Data and privacy », « Data retention » | la même durée va dans `DIDIT_KEEPS` (`frontend/web/src/lib/legal.ts`) |
+| Photos d'identité | chez Didit seulement : 30 jours (console Didit, « Application settings », « Data and privacy », « Data retention »), et tout de suite quand le compte est supprimé. La clé API Didit doit avoir le droit `delete:sessions` | la même durée va dans `DIDIT_KEEPS` (`frontend/web/src/lib/legal.ts`) |
+| Nom, date de naissance et pièce d'une vérification d'identité refusée ou abandonnée (le statut et les dates restent) | 90 jours après la décision, seulement si la variable `IDENTITY_ERASE` vaut `on` | `KEEP_UNVERIFIED_IDENTITY_DAYS` dans `api/src/retention.ts` |

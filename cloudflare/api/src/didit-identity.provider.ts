@@ -88,6 +88,12 @@ export function mapDiditDecision(answers: {
     livenessScore: num(liveness?.score),
     faceMatchScore: num(face?.score),
     warnings: [...new Set(warnings)].slice(0, 5),
+    // With save_api_request (Didit's default), each call is kept as a session
+    // whose id is its request_id: photos included, for the time set in the
+    // console (Data retention, 30 days for Viewzo).
+    providerRefs: [answers.id, answers.liveness, answers.face]
+      .map((a) => str(a?.request_id))
+      .filter((r): r is string => Boolean(r)),
   };
 }
 
@@ -147,6 +153,34 @@ export class DiditIdentityProvider implements IdentityProvider {
       ),
     ]);
     return mapDiditDecision({ id, liveness, face });
+  }
+
+  /**
+   * Erases the sessions of a check, photos and face template included
+   * (https://docs.didit.me/sessions-api/delete-session). One already gone
+   * answers 404: nothing left to erase. The API key needs delete:sessions.
+   */
+  async erase(refs: string[]) {
+    for (const ref of refs) {
+      let res: Response;
+      try {
+        res = await fetch(`${DIDIT_URL}/session/${encodeURIComponent(ref)}/delete/`, {
+          method: 'DELETE',
+          headers: {
+            'x-api-key': this.config.getOrThrow<string>('DIDIT_API_KEY'),
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ deletion_instruction: 'privacy_erasure' }),
+          signal: AbortSignal.timeout(TIMEOUT),
+        });
+      } catch (e) {
+        this.logger.error('Didit delete unreachable', e as Error);
+        throw new Error('Didit delete unreachable');
+      }
+      if (!res.ok && res.status !== 404) {
+        throw new Error(`Didit delete answered ${res.status}`);
+      }
+    }
   }
 
   private async post(path: string, body: FormData): Promise<Json> {

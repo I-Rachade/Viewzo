@@ -71,8 +71,8 @@ me.get("/deletion", async (c) => c.json(await deletionState(c.env, prismaFor(c.e
 me.post("/deletion", limit("CHECK_LIMIT"), async (c) => {
   const dto = await body<{ password: string }>(c, { password: { rules: [isString, length(1, 128)] } });
   await assertPassword(c.env, await getById(c.env, c.var.userId), dto.password);
-  const { email } = await deleteAccount(c.env, c.var.userId);
-  c.executionCtx.waitUntil(afterDeletion(c.env, email));
+  const { email, identityRefs } = await deleteAccount(c.env, c.var.userId);
+  c.executionCtx.waitUntil(afterDeletion(c.env, email, identityRefs));
   return c.body(null, 204);
 });
 
