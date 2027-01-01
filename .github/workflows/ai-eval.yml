@@ -1,0 +1,92 @@
+name: AI model check (beta)
+
+# Cost of the AI (audit): which model reads the live comments well enough.
+# Started by hand only, on the beta only. Asks a run in "AiEval"; the beta's
+# minute cron (src/ai-eval.ts) has each model read the same ~200 made-up
+# comments with the answer known, then the scores, times and costs are
+# printed here. Its calls count in the monthly AI cap. No comment text is
+# printed: the log of a public repository.
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Models to compare, separated by commas"
+        default: "claude-haiku-5-5,claude-sonnet-5-6,claude-opus-5-5"
+  # Only so that GitHub knows the workflow and lets it be started by hand.
+  push:
+    paths: [.github/workflows/ai-eval.yml]
+
+concurrency:
+  group: ai-eval
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: cloudflare/api
+    shell: bash
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MODELS: ${{ inputs.models }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+
+      - name: Beta D1 ids
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo-beta") | .uuid')
+          test -n "$id" || { echo "::error::viewzo-beta not found: run the Cloudflare beta workflow first"; exit 1; }
+          sed -i "s/BETA_D1_DATABASE_ID/$id/" wrangler.jsonc
+          bash scripts/d1-bases.sh beta ids
+
+      - name: Ask and wait for the check
+        run: |
+          [[ "$MODELS" =~ ^[a-z0-9,.\ -]+$ ]] || { echo "::error::models: letters, digits, dashes and commas only"; exit 1; }
+          run="eval-$GITHUB_RUN_ID"
+          # The alerts base of the beta: the flux base once the bases are split, else the main one.
+          for base in viewzo-beta-flux viewzo-beta; do
+            npx wrangler d1 execute "$base" --env beta --remote --command \
+              "INSERT INTO \"AiEval\" (\"id\", \"models\", \"status\") VALUES ('$run', '$MODELS', 'asked')" > /dev/null 2>&1 || true
+          done
+          for i in $(seq 1 50); do
+            sleep 30
+            for base in viewzo-beta-flux viewzo-beta; do
+              result=$(npx wrangler d1 execute "$base" --env beta --remote --json --command \
+                "SELECT \"result\" FROM \"AiEval\" WHERE \"id\" = '$run' AND \"status\" = 'done'" 2> /dev/null | jq -r '.[0].results[0].result // empty')
+              if [ -n "$result" ]; then
+                {
+                  echo "| Modèle | Bonne intention | Bon panier | Coût du test | Temps | Erreurs |"
+                  echo "| --- | --- | --- | --- | --- | --- |"
+                  echo "$result" | jq -r '.[] | "| \(.model) | \(.intent) % | \(.cart) % | \(.costUsd) $ | \(.seconds) s | \(.errors) |"'
+                  echo
+                  echo "Sur $(echo "$result" | jq '.[0].cases') commentaires inventés."
+                } | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+            echo "waiting ($i)"
+          done
+          echo "::error::no result after 25 minutes"
+          exit 1
+
+      - name: Tidy up
+        if: always()
+        run: |
+          for base in viewzo-beta-flux viewzo-beta; do
+            npx wrangler d1 execute "$base" --env beta --remote --command \
+              "DELETE FROM \"AiEval\" WHERE \"id\" = 'eval-$GITHUB_RUN_ID' AND \"status\" = 'asked'" > /dev/null 2>&1 || true
+          done

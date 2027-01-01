@@ -9,6 +9,7 @@ import {
   WebcastPushFrame,
   WebcastRoomUserSeqMessage,
 } from "tiktok-live-proto/v3";
+import { aiAllowed, recordAiUsage } from "./ai-budget";
 import { prismaFor } from "./db";
 import { feedDb } from "./shards";
 import type { Env } from "./env";
@@ -226,9 +227,12 @@ export class LiveReader extends DurableObject<Env> {
     const db = prismaFor(this.env);
     const feed = feedDb(this.env);
     const ref = { id: run.id, liveId: run.liveId };
+    const model = this.env.LIVE_AI_MODEL ?? "claude-opus-5-5";
     this.classifier = new IntentClassifier({
       client: this.env.ANTHROPIC_API_KEY ? new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }) : null,
-      model: this.env.LIVE_AI_MODEL ?? "claude-opus-5-5",
+      model,
+      allowAi: () => aiAllowed(this.env, "live-intent"),
+      onUsage: (usage) => recordAiUsage(this.env, "live-intent", model, usage),
       getCatalog: () => catalogForAi(db, feed, run.liveId),
       getCustomers: (users) => customersForAi(feed, run.id, users),
       onResult: async (comment, result) => {

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { randomUUID } from "node:crypto";
+import { aiAllowed, recordAiUsage } from "./ai-budget";
 import { fillContacts } from "./accounts";
 import { requireAuth, type AuthVars } from "./auth";
 import { brandVerificationCode, loginEmailFor, requireBrandPermission } from "./brand-accounts";
@@ -555,7 +556,7 @@ function plainIdeas(i: IdeaInput) {
 }
 
 async function profileIdeas(env: Env, i: IdeaInput) {
-  if (!env.ANTHROPIC_API_KEY) return plainIdeas(i);
+  if (!env.ANTHROPIC_API_KEY || !(await aiAllowed(env, "brand-ideas"))) return plainIdeas(i);
   try {
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
     const res = await client.messages.create({
@@ -579,6 +580,7 @@ async function profileIdeas(env: Env, i: IdeaInput) {
         },
       ],
     });
+    await recordAiUsage(env, "brand-ideas", AI_MODEL, res.usage);
     const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     const list = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as { name?: unknown; bio?: unknown }[];
     const ideas = list

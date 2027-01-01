@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'src/api_client.dart';
+import 'src/offline_cache.dart';
 import 'src/screens/home_screen.dart';
 import 'src/screens/intro_screen.dart';
 import 'src/screens/welcome_screen.dart';
@@ -12,7 +13,7 @@ import 'src/ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final session = Session(ApiClient());
+  final session = Session(ApiClient(cache: PrefsOfflineCache()));
   final loggedIn = await session.restore();
   runApp(
     ViewzoApp(

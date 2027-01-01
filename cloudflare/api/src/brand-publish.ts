@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createHash, randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { aiAllowed, recordAiUsage } from "./ai-budget";
 import { auditStatement } from "./audit";
 import { requireAuth, requirePhone, type AuthVars } from "./auth";
 import { requireBrandPermission } from "./brand-accounts";
@@ -1022,14 +1023,17 @@ creatorBrandPosts.post("/:id/replies/suggest", async (c) => {
   // Each AI call costs money: 10 a minute per creator, then the stock replies.
   const limiter = c.env.CHECK_LIMIT;
   const allowed = !limiter || c.env.RATE_LIMITS === "off" || (await limiter.limit({ key: `brand-replies:${c.var.userId}` })).success;
-  if (c.env.ANTHROPIC_API_KEY && allowed) {
+  if (c.env.ANTHROPIC_API_KEY && allowed && (await aiAllowed(c.env, "brand-replies"))) {
     try {
       const client = new Anthropic({ apiKey: c.env.ANTHROPIC_API_KEY });
+      // Short replies of 400 tokens at most: Haiku writes them for a fortieth of Opus's price.
+      const model = c.env.BRAND_AI_MODEL ?? "claude-haiku-5-5";
       const message = await client.messages.create({
-        model: c.env.BRAND_AI_MODEL ?? c.env.LIVE_AI_MODEL ?? "claude-opus-5-5",
+        model,
         max_tokens: 400,
         messages: [{ role: "user", content: replyPrompt(voice, dto.comment.trim()) }],
       });
+      await recordAiUsage(c.env, "brand-replies", model, message.usage);
       const block = message.content.find((b) => b.type === "text");
       if (block && block.type === "text") {
         aiText = block.text;

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'brand_post_models.dart';
@@ -11,6 +13,7 @@ import 'creator_models.dart';
 import 'identity_models.dart';
 import 'live_models.dart';
 import 'market_models.dart';
+import 'offline_cache.dart';
 import 'task_models.dart';
 import 'wallet_models.dart';
 
@@ -140,14 +143,52 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  ApiClient({http.Client? client, this.baseUrl = apiUrl})
-    : _raw = client ?? http.Client() {
+  ApiClient({
+    http.Client? client,
+    this.baseUrl = apiUrl,
+    this.cache,
+    this.readTimeout = const Duration(seconds: 20),
+    this.retryDelay = const Duration(seconds: 2),
+  }) : _raw = client ?? http.Client() {
     _client = _RenewingClient(_raw, this);
   }
 
   final http.Client _raw;
   late final http.Client _client;
   final String baseUrl;
+
+  /// Keeps the last answer to the main lists, shown when the network fails.
+  final OfflineCache? cache;
+
+  /// How long a read may wait on a weak network before it is tried again.
+  final Duration readTimeout;
+  final Duration retryDelay;
+
+  /// Lists shown from the phone because the network failed, with the time
+  /// each was read. Empty when everything on screen is fresh.
+  final offline = ValueNotifier<Map<String, DateTime>>(const {});
+
+  /// When the oldest list on screen was read; null when all are fresh.
+  DateTime? get offlineSince => offline.value.values.fold<DateTime?>(
+    null,
+    (oldest, at) => oldest == null || at.isBefore(oldest) ? at : oldest,
+  );
+
+  /// The lists the app opens on: kept on the phone to show without network.
+  static const keptPaths = {
+    '/me',
+    '/modules',
+    '/me/accounts',
+    '/me/tasks',
+    '/me/tasks/closed',
+    '/me/assignments',
+    '/me/notifications',
+    '/me/notifications/unread',
+    '/me/notifications/todo',
+    '/me/wallet',
+    '/me/wallet/transactions',
+    '/me/campaigns',
+  };
 
   /// Short-lived; renewed with [refreshToken] when the API refuses it.
   String? token;
@@ -174,6 +215,7 @@ class ApiClient {
     if (res.statusCode == 401) {
       token = null;
       refreshToken = null;
+      await _forgetKept();
       await onTokensChanged?.call();
       return false;
     }
@@ -188,6 +230,7 @@ class ApiClient {
     final current = refreshToken;
     token = null;
     refreshToken = null;
+    await _forgetKept();
     if (current == null) return;
     try {
       await _raw.post(
@@ -334,10 +377,7 @@ class ApiClient {
     return UserView.fromJson(body['user'] as Map<String, dynamic>);
   }
 
-  Future<UserView> me() async {
-    final res = await _client.get(Uri.parse('$baseUrl/me'), headers: _headers);
-    return UserView.fromJson(_decode(res));
-  }
+  Future<UserView> me() async => UserView.fromJson(await _get('/me'));
 
   /// "J'ai 18 ans ou plus et j'accepte les conditions", for older accounts.
   Future<UserView> acceptTerms() async =>
@@ -374,12 +414,8 @@ class ApiClient {
   }
 
   Future<List<SocialAccount>> accounts() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/accounts'),
-      headers: _headers,
-    );
     return [
-      for (final a in _decodeList(res))
+      for (final a in await _getList('/me/accounts'))
         SocialAccount.fromJson(a as Map<String, dynamic>),
     ];
   }
@@ -433,12 +469,8 @@ class ApiClient {
   }
 
   Future<List<CampaignTask>> availableTasks() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/tasks'),
-      headers: _headers,
-    );
     return [
-      for (final t in _decodeList(res))
+      for (final t in await _getList('/me/tasks'))
         CampaignTask.fromJson(t as Map<String, dynamic>),
     ];
   }
@@ -454,12 +486,8 @@ class ApiClient {
   }
 
   Future<List<Assignment>> assignments() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/assignments'),
-      headers: _headers,
-    );
     return [
-      for (final a in _decodeList(res))
+      for (final a in await _getList('/me/assignments'))
         Assignment.fromJson(a as Map<String, dynamic>),
     ];
   }
@@ -512,11 +540,7 @@ class ApiClient {
   }
 
   Future<(int, List<AppNotification>)> notifications() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/notifications'),
-      headers: _headers,
-    );
-    final body = _decode(res);
+    final body = await _get('/me/notifications');
     return (
       body['unread'] as int,
       [
@@ -527,11 +551,7 @@ class ApiClient {
   }
 
   Future<int> unreadNotifications() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/notifications/unread'),
-      headers: _headers,
-    );
-    return _decode(res)['unread'] as int;
+    return (await _get('/me/notifications/unread'))['unread'] as int;
   }
 
   /// Marks all notifications read.
@@ -628,20 +648,12 @@ class ApiClient {
   }
 
   Future<WalletSummary> wallet() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/wallet'),
-      headers: _headers,
-    );
-    return WalletSummary.fromJson(_decode(res));
+    return WalletSummary.fromJson(await _get('/me/wallet'));
   }
 
   Future<List<WalletTransaction>> walletTransactions() async {
-    final res = await _client.get(
-      Uri.parse('$baseUrl/me/wallet/transactions'),
-      headers: _headers,
-    );
     return [
-      for (final t in _decodeList(res))
+      for (final t in await _getList('/me/wallet/transactions'))
         WalletTransaction.fromJson(t as Map<String, dynamic>),
     ];
   }
@@ -813,8 +825,9 @@ class ApiClient {
 
   /// Modules the team switched on; screens of the others stay hidden.
   Future<List<String>> enabledModules() async {
-    final res = await _client.get(Uri.parse('$baseUrl/modules'));
-    return [for (final m in _decodeList(res)) m as String];
+    return [
+      for (final m in await _getList('/modules', signedIn: false)) m as String,
+    ];
   }
 
   Future<List<LiveSale>> liveSales() async {
@@ -1287,11 +1300,88 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> _get(String path) async =>
-      _decode(await _client.get(Uri.parse('$baseUrl$path'), headers: _headers));
+      _decode(await _read(path));
 
-  Future<List<dynamic>> _getList(String path) async => _decodeList(
-    await _client.get(Uri.parse('$baseUrl$path'), headers: _headers),
-  );
+  Future<List<dynamic>> _getList(String path, {bool signedIn = true}) async =>
+      _decodeList(await _read(path, signedIn: signedIn));
+
+  /// A read that holds up on a weak network: it gives up after
+  /// [readTimeout], is tried once more, and for the main lists falls back
+  /// on the last answer kept on the phone.
+  Future<http.Response> _read(String path, {bool signedIn = true}) async {
+    final query = path.indexOf('?');
+    final kept =
+        cache != null &&
+        keptPaths.contains(query < 0 ? path : path.substring(0, query));
+    Future<http.Response> once() => _client
+        .get(
+          Uri.parse('$baseUrl$path'),
+          headers: signedIn ? _headers : const {},
+        )
+        .timeout(readTimeout);
+    Object failure;
+    try {
+      var res = await _tryRead(once);
+      if (res != null && _unreachable(res.statusCode)) {
+        await Future<void>.delayed(retryDelay);
+        res = await _tryRead(once) ?? res;
+      }
+      if (res == null) {
+        await Future<void>.delayed(retryDelay);
+        res = await once();
+      }
+      if (!_unreachable(res.statusCode) || !kept) {
+        if (kept) {
+          if (res.statusCode == 200) await cache!.write(path, res.body);
+          _fresh(path);
+        }
+        return res;
+      }
+      failure = ApiException(
+        'Viewzo est indisponible pour le moment',
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      if (!kept) rethrow;
+      failure = e;
+    }
+    final saved = await cache!.read(path);
+    if (saved == null) throw failure;
+    offline.value = {...offline.value, path: saved.at};
+    return http.Response.bytes(utf8.encode(saved.body), 200);
+  }
+
+  /// Null when the network failed; the caller tries once more.
+  static Future<http.Response?> _tryRead(
+    Future<http.Response> Function() once,
+  ) async {
+    try {
+      return await once();
+    } on TimeoutException {
+      return null;
+    } on http.ClientException {
+      return null;
+    } on Exception catch (e) {
+      // SocketException and HandshakeException, without dart:io (web).
+      final name = e.runtimeType.toString();
+      if (name.contains('Socket') || name.contains('Handshake')) return null;
+      rethrow;
+    }
+  }
+
+  /// The API or its host didn't answer: worth another try, or the copy.
+  static bool _unreachable(int status) =>
+      status == 502 || status == 503 || status == 504;
+
+  void _fresh(String path) {
+    if (!offline.value.containsKey(path)) return;
+    offline.value = {...offline.value}..remove(path);
+  }
+
+  Future<void> _forgetKept() async {
+    offline.value = const {};
+    await cache?.clear();
+  }
 
   Future<Map<String, dynamic>> _patch(String path, Object body) async =>
       _decode(

@@ -240,6 +240,14 @@ class AppStore extends ChangeNotifier {
     unread.load();
   }
 
+  /// Reads again all that was read, e.g. once the network is back.
+  void refreshAll() {
+    refreshTodo();
+    for (final part in <Loaded<Object?>>[work, money, campaigns, shop]) {
+      if (part.value != null || part.error != null) part.load();
+    }
+  }
+
   @override
   void dispose() {
     _closed = true;

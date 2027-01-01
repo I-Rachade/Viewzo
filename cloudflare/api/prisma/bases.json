@@ -4,7 +4,7 @@
     "User", "Session", "OtpChallenge", "TermsAcceptance", "UserProfile", "IdentityCheck",
     "Notification", "SocialConnection", "StaffNote", "LiveReminder"
   ],
-  "flux": ["LiveComment", "LiveLead", "OpsAlert"],
+  "flux": ["LiveComment", "LiveLead", "OpsAlert", "AiUsage", "AiEval"],
   "commune": "*",
   "alsoInCommune": {
     "User": ["id", "firstName", "country", "priorityRank", "locale", "role", "staffRole", "staffCountries", "lockedUntil", "deletedAt", "createdAt", "updatedAt"],

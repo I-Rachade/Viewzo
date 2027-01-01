@@ -708,6 +708,7 @@ enum ViewSource {
   CREATOR // declared with a proof
   STAFF // entered by the team
   API // read from the platform
+  AI // read by the AI on a capture: a hint for the team, never counted for pay
 }
 
 // One reading of a post's views at a point in time: the views history.
@@ -1470,6 +1471,32 @@ model FileToErase {
 
 // A kind of failure and how often it happened (src/alerts.ts). The team hears
 // about it when "count" is ahead of "toldCount".
+// What the AI cost this month, per use (src/ai-budget.ts): the monthly cap reads it.
+model AiUsage {
+  month            String // "2027-01"
+  feature          String // live-intent, brand-replies, capture, brand-ideas…
+  calls            Int      @default(0)
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  cacheReadTokens  Int      @default(0)
+  cacheWriteTokens Int      @default(0)
+  costMicros       Int      @default(0) // millionths of a dollar
+  updatedAt        DateTime
+
+  @@id([month, feature])
+}
+
+// A quality check of the models for the live comments, asked by the workflow
+// ai-eval.yml and run by the beta's minute cron (src/ai-eval.ts).
+model AiEval {
+  id        String    @id
+  models    String // "claude-haiku-5-5,claude-sonnet-5-6"
+  status    String // asked, running, done
+  result    String? // JSON scores, no comment text
+  createdAt DateTime  @default(now())
+  doneAt    DateTime?
+}
+
 model OpsAlert {
   key       String    @id
   message   String
