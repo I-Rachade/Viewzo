@@ -90,7 +90,7 @@ export default function InvoicePage() {
             </tr>
           </thead>
           <tbody>
-            {invoice.lines.map((l) => (
+            {invoice.lines.filter((l) => !l.tax).map((l) => (
               <tr key={l.label}>
                 <td>{l.label}</td>
                 <td className="num">{formatFcfa(l.amount)}</td>
@@ -98,15 +98,36 @@ export default function InvoicePage() {
             ))}
           </tbody>
           <tfoot>
-            <tr>
-              <th>Total hors taxes</th>
-              <th className="num">{formatFcfa(invoice.amount)}</th>
-            </tr>
+            {invoice.beforeTax ? (
+              <tr>
+                <th>Total hors taxes</th>
+                <th className="num">{formatFcfa(invoice.amount)}</th>
+              </tr>
+            ) : (
+              <>
+                <tr>
+                  <td>Total hors taxes</td>
+                  <td className="num">{formatFcfa(invoice.subtotal)}</td>
+                </tr>
+                {invoice.lines
+                  .filter((l) => l.tax)
+                  .map((l) => (
+                    <tr key={l.label}>
+                      <td>{l.label}</td>
+                      <td className="num">{formatFcfa(l.amount)}</td>
+                    </tr>
+                  ))}
+                <tr>
+                  <th>Total TTC payé</th>
+                  <th className="num">{formatFcfa(invoice.amount)}</th>
+                </tr>
+              </>
+            )}
           </tfoot>
         </table>
         <p className="hint">
-          Montant placé en garantie dans le portefeuille Viewzo. Il est versé aux créateurs pour les publications
-          et les vues vérifiées ; ce qui n’est pas utilisé te revient à la fin de la commande.
+          Le montant hors taxes est placé en garantie dans le portefeuille Viewzo. Il est versé aux créateurs pour les publications
+          et les vues vérifiées ; ce qui n’est pas utilisé te revient après la fin de la commande, une fois les dernières vues comptées.
         </p>
       </section>
     </div>

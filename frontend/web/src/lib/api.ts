@@ -2142,6 +2142,8 @@ export interface BrandCountrySettings {
   enabled: boolean;
   timeZone: string;
   overrides: BrandSettingValues;
+  /** The country's own defaults: 20 % more in Côte d'Ivoire and Senegal. */
+  defaults?: BrandSettingValues;
   values: BrandSettingValues;
   updatedAt: string | null;
 }
@@ -3419,6 +3421,46 @@ const periodQuery = (from?: string, to?: string) => {
   return s ? `?${s}` : "";
 };
 
+// Contract, article 11: a creator contests a refusal within 7 days, a
+// second member of the team settles it.
+export type BrandAppealEntity = "BrandPost" | "WarmupSession";
+export type BrandAppealStatus = "OPEN" | "UPHELD" | "OVERTURNED";
+
+export interface BrandAppealView {
+  id: string;
+  entity: BrandAppealEntity;
+  entityId: string;
+  label: string | null;
+  reason: string;
+  status: BrandAppealStatus;
+  decisionReason: string | null;
+  contestedDecisionAt: string;
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export interface BrandAppeals {
+  days: number;
+  contestable: { entity: BrandAppealEntity; entityId: string; label: string; reason: string | null; until: string }[];
+  appeals: BrandAppealView[];
+}
+
+export interface StaffBrandAppeal extends BrandAppealView {
+  contestedReason: string | null;
+  /** This member made the contested decision: another one settles it. */
+  mine: boolean;
+}
+
+export const brandAppealsApi = {
+  mine: () => call<BrandAppeals>("/me/brand-appeals"),
+  send: (entity: BrandAppealEntity, entityId: string, reason: string) =>
+    call<BrandAppealView>("/me/brand-appeals", post({ entity, entityId, reason })),
+  staffList: (status: BrandAppealStatus = "OPEN") =>
+    call<StaffBrandAppeal[]>(`/staff/brand-appeals?status=${status}`),
+  decide: (id: string, overturn: boolean, reason: string) =>
+    call<{ id: string; status: BrandAppealStatus }>(`/staff/brand-appeals/${id}/decide`, post({ overturn, reason })),
+};
+
 export const brandMeasureApi = {
   earnings: () => call<BrandEarnings>("/me/brand-earnings"),
   report: (orderId: string, from?: string, to?: string) =>
@@ -3469,6 +3511,9 @@ export type AgeRange = "18-24" | "25-34" | "35-44" | "45+";
 export interface BrandProfileInput {
   name: string;
   bio: string;
+  /** With loginChoice BRAND: this account's own e-mail and phone, all different. */
+  loginEmail?: string;
+  loginPhone?: string;
 }
 
 export interface BrandTargeting {
@@ -3496,16 +3541,40 @@ export interface BrandOrderInput {
   months: number;
   monthlyBudget?: number;
   salesGoal?: number;
+  /** One of the sectors of the charter; a refused one blocks the order. */
+  sector: string;
+  /** Banks and microfinance: the number of their licence. */
+  licenseNumber?: string;
+  /** Who holds the accounts' e-mail and phone: the brand's own, or e-mails Viewzo creates and hands over. */
+  loginChoice: BrandLoginChoice;
+  loginEmail?: string;
+  loginPhone?: string;
+}
+
+export type BrandLoginChoice = "BRAND" | "VIEWZO";
+export type BrandSectorDecision = "ALLOWED" | "LICENSED" | "ON_HOLD" | "REFUSED";
+
+export interface BrandSector {
+  key: string;
+  label: string;
+  decision: BrandSectorDecision;
+  why: string | null;
 }
 
 export interface BrandQuoteLine {
   label: string;
   amount: number;
+  tax?: boolean;
 }
 
 export interface BrandQuote {
   lines: BrandQuoteLine[];
+  /** Before tax: what goes into escrow. */
   total: number;
+  vatPct: number;
+  vat: number;
+  /** What the brand pays: total plus VAT. */
+  toPay: number;
 }
 
 export interface BrandPricing {
@@ -3521,6 +3590,9 @@ export interface BrandPricing {
   growthPer1000ViewsBeyond: number;
   smePricePerMonth: number;
   maxMonths: number;
+  vatPct: number;
+  accountsPerCity: number;
+  sectors: BrandSector[];
 }
 
 export interface BrandContract {
@@ -3538,12 +3610,17 @@ export interface BrandInvoice {
   orderCode: string | null;
   brandName: string | null;
   lines: BrandQuoteLine[];
+  /** True on invoices issued before the VAT was added. */
+  beforeTax: boolean;
+  subtotal: number;
+  vat: number;
   method: "WALLET" | "MOBILE_MONEY";
   paymentReference: string | null;
   buyer: { name: string | null; phone: string | null; email: string | null; country: string };
 }
 
-export interface BrandOrderView extends Omit<BrandOrderInput, "monthlyBudget" | "salesGoal"> {
+export interface BrandOrderView
+  extends Omit<BrandOrderInput, "monthlyBudget" | "salesGoal" | "sector" | "licenseNumber" | "loginEmail" | "loginPhone"> {
   id: string;
   code: string;
   monthlyBudget: number | null;
@@ -3551,6 +3628,19 @@ export interface BrandOrderView extends Omit<BrandOrderInput, "monthlyBudget" | 
   status: BrandOrderStatus;
   statusReason: string | null;
   total: number;
+  vat: number;
+  toPay: number;
+  sector: string | null;
+  sectorLabel: string | null;
+  licenseNumber: string | null;
+  loginEmail: string | null;
+  loginPhone: string | null;
+  /** With loginChoice VIEWZO: the e-mails Viewzo created, handed over to the brand. */
+  viewzoEmails: string[];
+  /** The brand asked to end: the order ends 7 days later (endsAt). */
+  endRequestedAt: string | null;
+  /** The unused deposit went back, 15 days after the end. */
+  settledAt: string | null;
   spent: number;
   refunded: number;
   fundedAt: string | null;
@@ -3603,6 +3693,11 @@ export const brandOrdersApi = {
       post(phone ? { method, phone } : { method }),
     ),
   cancel: (id: string) => call<BrandOrderView>(`/brand-orders/${id}/cancel`, post({})),
+  // Ends a running order with 7 days' notice.
+  end: (id: string) =>
+    call<BrandOrderView & { noticeDays: number; settleAfterDays: number }>(`/brand-orders/${id}/end`, post({})),
+  charter: () =>
+    call<{ charter: { title: string; text: string }[]; sectors: BrandSector[] }>("/brand-charter"),
   list: () => call<BrandOrderView[]>("/me/brand-orders"),
   get: (id: string) => call<BrandOrderView>(`/me/brand-orders/${id}`),
   invoice: (number: string) =>

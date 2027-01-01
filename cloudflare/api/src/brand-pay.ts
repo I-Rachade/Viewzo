@@ -25,8 +25,8 @@ export interface CreatorRates {
 // plan includes at 400 per 1 000, more than the creator's 150, so a post that
 // does well never costs Viewzo money (phase 1, "Pourquoi un seuil à 3 000 vues").
 export const DEFAULT_CREATOR_RATES: Record<BrandPlan, CreatorRates> = {
-  TRIAL: { post: 250, latePayPercent: 50, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 10 },
-  GROWTH: { post: 400, latePayPercent: 50, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 10 },
+  TRIAL: { post: 400, latePayPercent: 50, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 0 },
+  GROWTH: { post: 400, latePayPercent: 50, viewBonusPer1000: 150, viewBonusCap: null, regularityBonusPercent: 0 },
 };
 
 export interface BrandRates {

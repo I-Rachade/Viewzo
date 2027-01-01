@@ -2,7 +2,9 @@ import type { BrandSettings } from "./brand-settings";
 
 // Price of a brand account order (Comptes Marque, phase 5). Pure functions:
 // the server always recomputes the amount from the country's settings and
-// never takes a price from the browser. Amounts in FCFA, before tax.
+// never takes a price from the browser. Prices are before tax (phase 1,
+// step 9): the country's VAT is added on top and paid with the order, but
+// only the amount before tax goes into escrow.
 
 export type OrderPlan = "TRIAL" | "GROWTH" | "SME_PACK";
 export type OrderPayMode = "PER_POST" | "PER_VIEWS" | "MONTHLY" | "SHARED_POOL";
@@ -27,6 +29,7 @@ export type PricingSettings = Pick<
   BrandSettings,
   "trialMinMonthly" | "trialCreationFee" | "trialMaxAccounts" | "growthMonthly" | "growthMaxAccounts"
 > &
+  Partial<{ vatPct: number }> &
   Partial<{ smeMonthly: number; smeMaxAccounts: number; maxMonths: number }>;
 
 export const smeMonthly = (s: PricingSettings) => s.smeMonthly ?? SME_MONTHLY;
@@ -54,9 +57,17 @@ export interface QuoteLine {
 
 export interface Quote {
   lines: QuoteLine[];
-  /** What goes into escrow when the brand pays. */
+  /** Before tax: what goes into escrow when the brand pays. */
   total: number;
+  vatPct: number;
+  /** The VAT on the total, rounded to the franc. */
+  vat: number;
+  /** What the brand pays: the total and its VAT. */
+  toPay: number;
 }
+
+/** VAT on an amount before tax, rounded to the nearest franc. */
+export const vatOn = (amount: number, pct: number) => Math.round((amount * pct) / 100);
 
 export class QuoteError extends Error {}
 
@@ -78,10 +89,13 @@ export function quote(input: QuoteInput, s: PricingSettings): Quote {
     if (!whole(budget) || budget < s.trialMinMonthly) {
       throw new QuoteError(`Budget minimum : ${fcfa(s.trialMinMonthly)} par mois`);
     }
-    lines.push({
-      label: `Création et échauffement, ${quantity} × ${fcfa(s.trialCreationFee)}`,
-      amount: quantity * s.trialCreationFee,
-    });
+    // Off unless the team sets a fee for the country.
+    if (s.trialCreationFee > 0) {
+      lines.push({
+        label: `Création et échauffement, ${quantity} × ${fcfa(s.trialCreationFee)}`,
+        amount: quantity * s.trialCreationFee,
+      });
+    }
     lines.push({ label: `Publications et vues, ${months} × ${fcfa(budget)}`, amount: months * budget });
   } else if (plan === "GROWTH") {
     lines.push({ label: `Formule Croissance, ${months} × ${fcfa(s.growthMonthly)}`, amount: months * s.growthMonthly });
@@ -89,7 +103,10 @@ export function quote(input: QuoteInput, s: PricingSettings): Quote {
     if (!whole(input.salesGoal) || input.salesGoal < 1) throw new QuoteError("Indique ton objectif de ventes par mois");
     lines.push({ label: `Pack PME, ${months} × ${fcfa(smeMonthly(s))}`, amount: months * smeMonthly(s) });
   }
-  return { lines, total: lines.reduce((sum, l) => sum + l.amount, 0) };
+  const total = lines.reduce((sum, l) => sum + l.amount, 0);
+  const vatPct = s.vatPct ?? 0;
+  const vat = vatOn(total, vatPct);
+  return { lines, total, vatPct, vat, toPay: total + vat };
 }
 
 /** Accounts given to a creator, and those still to fill. */

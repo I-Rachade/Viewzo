@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { auditStatement } from "./audit";
 import { requireAuth } from "./auth";
-import { BRAND_SETTING_DEFAULTS, BRAND_SETTING_SPECS, overridesOf, settingProblems, timeZoneOf } from "./brand-settings";
+import { BRAND_SETTING_DEFAULTS, BRAND_SETTING_SPECS, countryDefaults, overridesOf, settingProblems, timeZoneOf } from "./brand-settings";
 import { MACHINES, type Machine } from "./brand-states";
 import { dbDate, prismaFor, type Db } from "./db";
 import type { Env } from "./env";
@@ -101,7 +101,7 @@ export async function brandActivity(db: Db) {
     db.brandAccount.count({ where: { status: { notIn: ["REPLACED", "CLOSED", "RETURNED"] } } }),
     db.brandPost.count({ where: { status: { in: ["QUEUED", "RELEASED", "LATE"] } } }),
     db.brandAccountOrder.aggregate({
-      where: { status: { in: ["PENDING_REVIEW", "ACTIVE"] }, fundedAt: { not: null } },
+      where: { fundedAt: { not: null }, OR: [{ status: { in: ["PENDING_REVIEW", "ACTIVE"] } }, { status: "COMPLETED", settledAt: null }] },
       _sum: { budget: true, spent: true, refunded: true },
     }),
   ]);
@@ -148,7 +148,9 @@ staffBrand.get("/settings", requireBrandPermission("read"), async (c) => {
           enabled,
           timeZone: timeZoneOf(code),
           overrides,
-          values: { ...BRAND_SETTING_DEFAULTS, ...overrides },
+          // The country's own defaults (20 % more in CI and SN), before its values.
+          defaults: countryDefaults(code),
+          values: { ...countryDefaults(code), ...overrides },
           updatedAt: row?.updatedAt ?? null,
         };
       }),
@@ -167,13 +169,13 @@ staffBrand.put("/settings/:country", requireBrandPermission("settings"), async (
   const sent = (await c.req.json().catch(() => null)) as { values?: unknown; reason?: unknown } | null;
   const values = sent?.values;
   if (!values || typeof values !== "object" || Array.isArray(values)) fail(400, "values doit être un objet");
-  const problems = settingProblems(values as Record<string, unknown>);
+  const problems = settingProblems(values as Record<string, unknown>, country);
   if (problems.length) fail(400, problems);
   const { reason } = check<{ reason?: string }>({ reason: sent?.reason }, { reason: { optional: true, rules: [isString, maxLength(500)] } });
   // Only what differs from the defaults is kept.
   const own = Object.fromEntries(
     Object.entries(values as Record<string, unknown>).filter(
-      ([k, v]) => JSON.stringify(v) !== JSON.stringify(BRAND_SETTING_DEFAULTS[k as keyof typeof BRAND_SETTING_DEFAULTS]),
+      ([k, v]) => JSON.stringify(v) !== JSON.stringify(countryDefaults(country)[k as keyof typeof BRAND_SETTING_DEFAULTS]),
     ),
   );
   const before = await db.brandAccountSettings.findUnique({ where: { country } });
@@ -193,7 +195,7 @@ staffBrand.put("/settings/:country", requireBrandPermission("settings"), async (
       reason: reason?.trim() || null,
     }),
   ]);
-  return c.json({ country, overrides: own, values: { ...BRAND_SETTING_DEFAULTS, ...own } });
+  return c.json({ country, overrides: own, values: { ...countryDefaults(country), ...own } });
 });
 
 // Everything below needs the module on.

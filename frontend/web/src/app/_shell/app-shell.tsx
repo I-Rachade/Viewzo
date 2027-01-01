@@ -223,6 +223,12 @@ function staffMenu(
           short: "Commandes",
           icon: "card",
         }),
+        // Creators contesting a refusal: a second member settles.
+        ...when(brand, {
+          href: "/staff/comptes-marque/contestations",
+          label: "Contestations",
+          icon: "list",
+        }),
         {
           href: "/staff/identites",
           label: "Identités",

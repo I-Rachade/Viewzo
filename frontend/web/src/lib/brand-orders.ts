@@ -1,6 +1,7 @@
 import type {
   AgeRange,
   BrandAccountFormula,
+  BrandLoginChoice,
   BrandOrderInput,
   BrandPlan,
   BrandOrderStatus,
@@ -132,7 +133,7 @@ export interface OrderForm {
   niche: string;
   keywords: string;
   language: string;
-  profiles: { name: string; bio: string }[];
+  profiles: { name: string; bio: string; loginEmail?: string; loginPhone?: string }[];
   targetCities: string;
   languages: string[];
   themes: string[];
@@ -143,7 +144,26 @@ export interface OrderForm {
   months: number;
   monthlyBudget: number;
   salesGoal: number;
+  sector: string;
+  licenseNumber: string;
+  loginChoice: BrandLoginChoice;
 }
+
+/** Who holds the accounts' e-mail and phone (contract, article 2). */
+export const LOGIN_CHOICES: Record<BrandLoginChoice, { title: string; hint: string }> = {
+  BRAND: {
+    title: "Les e-mails et numéros de ma marque",
+    hint: "Chaque compte s’ouvre avec un e-mail et un numéro de ta marque, un par compte. Tu gardes la main dessus.",
+  },
+  VIEWZO: {
+    title: "Un e-mail créé par Viewzo",
+    hint: "Viewzo crée une adresse par compte et te la remet. Tu reçois les codes de connexion.",
+  },
+};
+
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const PHONE_RE = /^\+[1-9]\d{7,14}$/;
+export const cleanPhone = (s: string) => s.replace(/[\s.-]/g, "");
 
 export const emptyForm = (country: string): OrderForm => ({
   brandName: "",
@@ -166,6 +186,9 @@ export const emptyForm = (country: string): OrderForm => ({
   months: 1,
   monthlyBudget: 50_000,
   salesGoal: 20,
+  sector: "",
+  licenseNumber: "",
+  loginChoice: "BRAND",
 });
 
 export const split = (text: string) =>
@@ -177,7 +200,7 @@ export const split = (text: string) =>
 /** One profile per account: grows or shrinks with the number of accounts. */
 export function fitProfiles(form: OrderForm, quantity: number) {
   const kept = form.profiles.slice(0, quantity);
-  while (kept.length < quantity) kept.push({ name: "", bio: "" });
+  while (kept.length < quantity) kept.push({ name: "", bio: "", loginEmail: "", loginPhone: "" });
   return kept;
 }
 
@@ -192,7 +215,13 @@ export function toInput(f: OrderForm): BrandOrderInput {
     niche: f.niche.trim(),
     keywords: split(f.keywords),
     language: f.language.trim(),
-    profiles: f.profiles.map((p) => ({ name: p.name.trim(), bio: p.bio.trim() })),
+    profiles: f.profiles.map((p) => ({
+      name: p.name.trim(),
+      bio: p.bio.trim(),
+      ...(f.loginChoice === "BRAND"
+        ? { loginEmail: (p.loginEmail ?? "").trim(), loginPhone: cleanPhone(p.loginPhone ?? "") }
+        : {}),
+    })),
     targeting: {
       cities: split(f.targetCities),
       languages: f.languages,
@@ -205,6 +234,9 @@ export function toInput(f: OrderForm): BrandOrderInput {
     months: f.months,
     ...(f.plan === "TRIAL" ? { monthlyBudget: f.monthlyBudget } : {}),
     ...(f.plan === "SME_PACK" ? { salesGoal: f.salesGoal } : {}),
+    sector: f.sector,
+    ...(f.sector === "FINANCE" ? { licenseNumber: f.licenseNumber.trim() } : {}),
+    loginChoice: f.loginChoice,
   };
 }
 
@@ -219,7 +251,7 @@ export function fromInput(o: BrandOrderView): OrderForm {
     niche: o.niche,
     keywords: o.keywords.join(", "),
     language: o.language,
-    profiles: o.profiles.map((p) => ({ name: p.name, bio: p.bio })),
+    profiles: o.profiles.map((p) => ({ name: p.name, bio: p.bio, loginEmail: p.loginEmail ?? "", loginPhone: p.loginPhone ?? "" })),
     targetCities: o.targeting.cities.join(", "),
     languages: o.targeting.languages,
     themes: o.targeting.themes,
@@ -230,6 +262,9 @@ export function fromInput(o: BrandOrderView): OrderForm {
     months: o.months,
     monthlyBudget: o.monthlyBudget ?? 50_000,
     salesGoal: o.salesGoal ?? 20,
+    sector: o.sector ?? "",
+    licenseNumber: o.licenseNumber ?? "",
+    loginChoice: o.loginChoice ?? "BRAND",
   };
 }
 
@@ -241,10 +276,26 @@ export function problemOf(step: number, f: OrderForm): string | null {
     if (!split(f.cities).length) return "Indique au moins une ville";
     if (f.niche.trim().length < 2) return "Indique la niche des comptes";
     if (!f.language.trim()) return "Indique la langue des publications";
+    if (!f.sector) return "Choisis le secteur de ta marque";
+    if (f.sector === "FINANCE" && f.licenseNumber.trim().length < 3) {
+      return "Indique le numéro d’agrément de ta banque ou de ta microfinance";
+    }
   }
   if (step === 2) {
     const i = f.profiles.findIndex((p) => !p.name.trim() || !p.bio.trim());
     if (i >= 0) return `Compte ${i + 1} : il manque le nom ou la bio`;
+    if (f.loginChoice === "BRAND") {
+      for (const [k, p] of f.profiles.entries()) {
+        if (!EMAIL_RE.test((p.loginEmail ?? "").trim())) return `Compte ${k + 1} : indique un e-mail de ta marque`;
+        if (!PHONE_RE.test(cleanPhone(p.loginPhone ?? ""))) {
+          return `Compte ${k + 1} : indique un numéro avec l’indicatif, par exemple +228 90 00 00 00`;
+        }
+      }
+      const emails = f.profiles.map((p) => (p.loginEmail ?? "").trim().toLowerCase());
+      const phones = f.profiles.map((p) => cleanPhone(p.loginPhone ?? ""));
+      if (new Set(emails).size < emails.length) return "Un e-mail différent pour chaque compte : un réseau n’en accepte qu’un par compte";
+      if (new Set(phones).size < phones.length) return "Un numéro différent pour chaque compte : un réseau n’en accepte qu’un par compte";
+    }
   }
   if (step === 4 && f.plan === "SME_PACK" && !(f.salesGoal >= 1)) {
     return "Indique ton objectif de ventes par mois";

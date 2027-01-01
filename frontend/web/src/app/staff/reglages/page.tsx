@@ -635,7 +635,7 @@ function BrandSettings() {
             <BrandCountryForm
               key={`${current.country}:${current.updatedAt ?? ""}`}
               specs={data.specs}
-              defaults={data.defaults}
+              defaults={current.defaults ?? data.defaults}
               current={current}
               onSaved={async (message) => {
                 await load();

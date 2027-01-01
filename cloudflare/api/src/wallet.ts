@@ -569,7 +569,12 @@ wallet.get("/", async (c) => {
     verifiedNames(c.env, [userId]),
   ]);
   const brandOrders = await db.brandAccountOrder.findMany({
-    where: { advertiserId: userId, fundedAt: { not: null }, status: { in: ["PENDING_REVIEW", "ACTIVE"] } },
+    // A finished order holds its money until it is settled, 15 days later.
+    where: {
+      advertiserId: userId,
+      fundedAt: { not: null },
+      OR: [{ status: { in: ["PENDING_REVIEW", "ACTIVE"] } }, { status: "COMPLETED", settledAt: null }],
+    },
     select: { id: true, code: true, brandName: true, status: true, budget: true, spent: true, refunded: true },
     orderBy: { fundedAt: "asc" },
   });

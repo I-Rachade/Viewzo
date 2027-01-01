@@ -64,13 +64,15 @@ const ACCOUNT_SELECT = {
   photoKey: true,
   link: true,
   loginEmail: true,
+  brandEmail: true,
+  brandPhone: true,
   verificationCode: true,
   inviteUrl: true,
   status: true,
   statusReason: true,
   warmupStartedAt: true,
   warmupResumedAt: true,
-  order: { select: { brandName: true, advertiserId: true, status: true } },
+  order: { select: { brandName: true, advertiserId: true, status: true, loginChoice: true, loginEmail: true, loginPhone: true } },
 } as const;
 
 /** From this local hour: evening reminders, and a validated profile starts tomorrow. */
@@ -214,6 +216,7 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
       : Promise.resolve([]),
   ]);
   const brandName = a.order.brandName;
+  const signIn = signInOf(a);
   const toCreate = a.status === "ASSIGNED" || a.status === "CREATING";
   const running = sessions.find((s) => s.status === "STARTED");
   let warmup: Record<string, unknown> | null = null;
@@ -260,7 +263,10 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
     profileUrl: a.handle ? (a.link ?? safeProfileUrl(a.network, a.handle)) : null,
     photoUrl: a.photoKey ? `/me/brand-accounts/${a.id}/photo` : null,
     inviteUrl: a.mode === "INVITE" ? a.inviteUrl : null,
-    loginEmail: a.loginEmail,
+    // The brand's own sign-in when it gave one; otherwise the address Viewzo created for it.
+    loginEmail: signIn.email,
+    loginPhone: signIn.phone,
+    backupEmail: signIn.byBrand ? a.loginEmail : null,
     verificationCode: a.verificationCode,
     steps:
       toCreate && a.mode === "CREATE"
@@ -269,7 +275,8 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
             username: a.handle,
             displayName: a.displayName,
             bio: partnerBio(a.network, a.bio, brandName, a.verificationCode),
-            loginEmail: a.loginEmail,
+            loginEmail: signIn.email,
+            loginPhone: signIn.phone,
           })
         : [],
     pay,
@@ -279,6 +286,16 @@ async function accountView(env: Env, db: Db, a: NonNullable<AccountRow>, creator
     earnedTotal: credits.reduce((n, t) => n + t.amount, 0),
     warmup,
   };
+}
+
+/**
+ * Contract, article 2: the account opens with an e-mail and a phone the brand
+ * controls. Orders from before the choice existed keep the Viewzo address.
+ */
+function signInOf(a: { loginEmail: string; brandEmail: string | null; brandPhone: string | null; order: { loginChoice: string } }) {
+  // A replacement account has no pair of the brand yet: the Viewzo address then.
+  const byBrand = a.order.loginChoice === "BRAND" && !!a.brandEmail;
+  return { byBrand, email: byBrand ? a.brandEmail! : a.loginEmail, phone: byBrand ? a.brandPhone : null };
 }
 
 function safeProfileUrl(network: string, handle: string) {
