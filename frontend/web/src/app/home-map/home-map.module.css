@@ -73,6 +73,15 @@
   fill: #5b3df5;
 }
 
+.africa path[data-here="1"] {
+  stroke: #16151d;
+  stroke-width: 1.6px;
+}
+
+.africa path[data-here="1"][data-s="soon"] {
+  fill: #b7a6ff;
+}
+
 .zoom path[data-s="open"] {
   fill: #ece8ff;
   stroke: #5b3df5;
@@ -179,6 +188,34 @@
   border: 5px solid transparent;
   border-bottom: 0;
   border-top-color: #16151d;
+}
+
+.soonLabel {
+  background: #fff;
+  color: #3b25c4;
+  box-shadow: 0 6px 16px rgb(91 61 245 / 0.25);
+}
+
+.soonLabel::after {
+  border-top-color: #fff;
+}
+
+/* Small names on the open countries, once there are many. */
+.name {
+  position: absolute;
+  z-index: 2;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.7rem;
+  line-height: 16px;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgb(22 21 29 / 0.45);
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.4s;
 }
 
 .city {

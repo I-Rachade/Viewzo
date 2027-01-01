@@ -61,6 +61,8 @@ export function HomeMap({
 }) {
   const open = useAllowedCountries();
   const [soon, setSoon] = useState<string[]>([]);
+  // The visitor's country: undefined while asking, null when unknown.
+  const [here, setHere] = useState<string | null | undefined>(undefined);
   const [level, setLevel] = useState<Level>("af");
   const [mode, setMode] = useState<Mode>("live");
   const [tick, setTick] = useState(0);
@@ -75,12 +77,25 @@ export function HomeMap({
   const started = useRef(false);
 
   const togo = !!open?.includes("TG");
+  // The visitor's own country comes first when it is open or on the waiting
+  // list. Only Togo has cities so far; elsewhere, or when unknown, Togo leads.
+  const hereOpen = !!here && !!open?.includes(here) && !!MIDDLE[here];
+  const hereSoon = !!here && !hereOpen && soon.includes(here) && !!MIDDLE[here];
+  const home = here && here !== "TG" && (hereOpen || hereSoon) ? here : null;
+  const many = (open?.length ?? 0) > 5;
 
   useEffect(() => {
     countriesApi.coming().then(setSoon, () => setSoon([]));
+    countriesApi.here().then(
+      (r) => setHere(r.country),
+      () => setHere(null),
+    );
+    // A slow answer never holds the map: Togo by default after 1.5 s.
+    const wait = setTimeout(() => setHere((h) => (h === undefined ? null : h)), 1500);
     Promise.all([drawing("afrique"), drawing("togo-zoom")]).then(([a, z]) =>
       setMaps({ africa: a, zoom: z }),
     );
+    return () => clearTimeout(wait);
   }, []);
 
   useLayoutEffect(() => {
@@ -96,16 +111,26 @@ export function HomeMap({
 
   // The zoom, once the open countries are known, then the feed.
   useEffect(() => {
-    if (!open || started.current) return;
+    if (!open || here === undefined || started.current) return;
     started.current = true;
-    const last: Level = togo ? "tg" : "wa";
+    const region: Level = home && FAR.includes(home) ? "af" : "wa";
+    const last: Level = home ? region : togo ? "tg" : "wa";
+    const first = () => {
+      if (home && hereOpen) setMode(`pays:${home}`);
+    };
     if (calm()) {
-      const t = setTimeout(() => setLevel(last), 0);
+      const t = setTimeout(() => {
+        first();
+        setLevel(last);
+      }, 0);
       return () => clearTimeout(t);
     }
     const timers = [
-      setTimeout(() => setLevel("wa"), 1200),
-      togo ? setTimeout(() => setLevel("tg"), 3600) : 0,
+      setTimeout(() => {
+        first();
+        setLevel(region);
+      }, 1200),
+      !home && togo ? setTimeout(() => setLevel("tg"), 3600) : 0,
     ];
     let feed = 0;
     if (togo) {
@@ -121,18 +146,21 @@ export function HomeMap({
       timers.forEach((t) => t && clearTimeout(t));
       clearInterval(feed);
     };
-  }, [open, togo]);
+  }, [open, togo, here, home, hereOpen]);
 
   // Colours of the countries: open, soon, or neither.
   useEffect(() => {
     const paint = (root: HTMLElement | null, prefix: string) =>
       root?.querySelectorAll("path").forEach((p) => {
         const code = p.id.slice(prefix.length);
-        p.dataset.s = open?.includes(code) ? "open" : soon.includes(code) ? "soon" : "";
+        // Zoomed in, only the country shown stands out, not its neighbours.
+        const shown = prefix === "" || code === "TG";
+        p.dataset.s = !shown ? "" : open?.includes(code) ? "open" : soon.includes(code) ? "soon" : "";
+        if (prefix === "") p.dataset.here = code === home ? "1" : "";
       });
     paint(africa.current, "");
     paint(zoom.current, "z");
-  }, [open, soon, maps]);
+  }, [open, soon, maps, home]);
 
   const view = useMemo(() => {
     const area = size.wide
@@ -169,22 +197,50 @@ export function HomeMap({
   );
   const now = feed[0];
 
+  const picked = mode.startsWith("pays:") ? mode.slice(5) : null;
+  const at = (c: string) => {
+    const [x, y] = MIDDLE[c];
+    return [view.ox + view.k * (tx + sc * x), view.oy + view.k * (ty + sc * y)];
+  };
+
+  // Dark labels: every open country while they are few; past five, only the
+  // visitor's country and the one picked, the others get a small name.
   const labels = useMemo(() => {
-    const used: [number, number][] = [];
-    return (open ?? [])
-      .filter((c) => MIDDLE[c])
-      .map((c) => {
-        const [x, y] = MIDDLE[c];
-        const X = view.ox + view.k * (tx + sc * x);
-        let Y = view.oy + view.k * (ty + sc * y);
-        while (used.some(([u, v]) => Math.abs(u - X) < 120 && Math.abs(v - Y) < 34)) Y -= 38;
-        used.push([X, Y]);
-        return { c, X, Y };
-      });
-  }, [open, view, tx, ty, sc]);
+    const used: [number, number, number][] = [];
+    const list = many ? [home, picked].filter((c): c is string => !!c && !!MIDDLE[c]) : (open ?? []).filter((c) => MIDDLE[c]);
+    if (home && !list.includes(home)) list.unshift(home);
+    return [...new Set(list)].map((c) => {
+      const [X, y] = at(c);
+      const text =
+        c !== home ? `${countryName(c)} · ouvert` : hereOpen ? `${countryName(c)} · tu es ici` : `${countryName(c)} · bientôt chez toi`;
+      const w = text.length * 7.6 + 28;
+      let Y = y;
+      while (used.some(([u, v, uw]) => Math.abs(u - X) < (uw + w) / 2 + 6 && Math.abs(v - Y) < 34)) Y -= 38;
+      used.push([X, Y, w]);
+      return { c, X, Y, text };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view, tx, ty, sc, many, home, picked, hereOpen]);
+
+  // Small names on the other open countries; one that would touch another is left out.
+  const names = useMemo(() => {
+    if (!many || level !== "wa") return [];
+    const taken = labels.map(({ X, Y }) => [X, Y - 24, 150, 40]);
+    const out: { c: string; X: number; Y: number }[] = [];
+    for (const c of open ?? []) {
+      if (!MIDDLE[c] || labels.some((l) => l.c === c)) continue;
+      const [X, Y] = at(c);
+      const w = countryName(c).length * 6.6 + 8;
+      if (taken.some(([u, v, tw, th]) => Math.abs(u - X) < (tw + w) / 2 && Math.abs(v - Y) < (th + 16) / 2)) continue;
+      taken.push([X, Y, w, 16]);
+      out.push({ c, X, Y });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view, tx, ty, sc, many, level, labels]);
 
   const pickCountry = (c: string) => {
-    if (c === "TG") {
+    if (c === "TG" && togo) {
       setLevel("tg");
       setMode("live");
     } else {
@@ -247,15 +303,26 @@ export function HomeMap({
           <span className={s.keySoon}>Bientôt</span>
         </p>
 
-        {labels.map(({ c, X, Y }) => (
+        {labels.map(({ c, X, Y, text }) => (
           <button
             key={c}
             type="button"
-            className={s.country}
+            className={`${s.country} ${c === home && hereSoon ? s.soonLabel : ""}`}
             style={{ left: X, top: Y, opacity: atTogo || moving ? 0 : 1, visibility: atTogo ? "hidden" : undefined }}
+            onClick={() => (open?.includes(c) ? pickCountry(c) : undefined)}
+          >
+            {text}
+          </button>
+        ))}
+        {names.map(({ c, X, Y }) => (
+          <button
+            key={c}
+            type="button"
+            className={s.name}
+            style={{ left: X, top: Y, opacity: moving ? 0 : 1 }}
             onClick={() => pickCountry(c)}
           >
-            {countryName(c)} · ouvert
+            {countryName(c)}
           </button>
         ))}
 
@@ -283,7 +350,15 @@ export function HomeMap({
             );
           })}
 
-        {atTogo && !moving && mode === "live" && <Bubble city={now.city} post={now.post} at={onScreen(now.city.x, now.city.y)} width={size.w} />}
+        {atTogo && !moving && mode === "live" && (
+          <Bubble
+            city={now.city}
+            post={now.post}
+            at={onScreen(now.city.x, now.city.y)}
+            size={size}
+            cities={CITIES.map((c) => ({ c, at: onScreen(c.x, c.y) }))}
+          />
+        )}
       </div>
 
       <div className={s.col}>
@@ -299,11 +374,54 @@ export function HomeMap({
   );
 }
 
-function Bubble({ city, post, at, width }: { city: City; post: Post; at: number[]; width: number }) {
+const BUBBLE = { w: 236, h: 54 };
+
+/** The rectangle of a city's dot and name on screen. */
+function cityBox(c: City, [x, y]: number[]) {
+  const w = (c.name.length + String(c.creators).length + 3) * 8.6 + 24;
+  return { x: c.left ? x - w - 6 : x - 10, y: y - 18, w: w + 16, h: 36 };
+}
+
+/** Beside the city it speaks of, where it covers no other city's name. */
+function Bubble({
+  city,
+  post,
+  at,
+  size,
+  cities,
+}: {
+  city: City;
+  post: Post;
+  at: number[];
+  size: { w: number; h: number };
+  cities: { c: City; at: number[] }[];
+}) {
   const [x, y] = at;
-  const left = Math.max(8, Math.min(x + (city.left ? -236 : 24), width - 236));
+  const boxes = cities.filter((o) => o.c.key !== city.key).map((o) => cityBox(o.c, o.at));
+  const own = cityBox(city, at);
+  const fit = (l: number, t: number) => ({
+    left: Math.max(8, Math.min(l, size.w - BUBBLE.w - 8)),
+    top: Math.max(56, Math.min(t, size.h - BUBBLE.h - 8)),
+  });
+  const side = city.left ? [x - BUBBLE.w + 12, x - 12] : [x - 12, x - BUBBLE.w + 12];
+  // Nearest spots first; further up only when every near one covers a name.
+  const tries = [y - 64, y + 22, y - 110, y - 150].flatMap((t) =>
+    [side[0], side[1], x - BUBBLE.w / 2].map((l) => fit(l, t)),
+  );
+  // Area of city names covered; the first spot that covers none, or the least.
+  const covered = ({ left, top }: { left: number; top: number }) =>
+    [own, ...boxes].reduce(
+      (sum, b, i) =>
+        sum +
+        // Its own city's name counts four times: it must stay readable.
+        (i === 0 ? 4 : 1) *
+          Math.max(0, Math.min(left + BUBBLE.w, b.x + b.w) - Math.max(left, b.x)) *
+          Math.max(0, Math.min(top + BUBBLE.h, b.y + b.h) - Math.max(top, b.y)),
+      0,
+    );
+  const { left, top } = tries.reduce((best, t) => (covered(t) < covered(best) ? t : best));
   return (
-    <div className={s.bubble} style={{ left, top: y - 64 }} key={post.who + city.key}>
+    <div className={s.bubble} style={{ left, top }} key={post.who + city.key}>
       <span className={s.avatar} style={{ background: post.tint }}>
         {post.initials}
       </span>

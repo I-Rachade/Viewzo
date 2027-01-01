@@ -1349,6 +1349,8 @@ export const countriesApi = {
   enabled: () => call<string[]>("/countries"),
   // Listed by the team but not open yet: still offered, for the waiting list.
   coming: () => call<string[]>("/countries/coming"),
+  // Country of the visit, as Cloudflare sees it; null when unknown.
+  here: () => call<{ country: string | null }>("/countries/here"),
   joinWaitlist: (identifier: string, country?: string) =>
     call<{ country: string }>("/countries/waitlist", post({ identifier, country })),
   all: () => call<CountryRow[]>("/staff/countries"),
