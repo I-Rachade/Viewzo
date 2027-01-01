@@ -1818,6 +1818,15 @@ export interface PostDossier {
     sha256: string | null;
     deviceId: string | null;
     ip: string | null;
+    // What the AI read on the capture; it only ever raises the fraud score.
+    aiReading?: {
+      views: number | null;
+      handle: string | null;
+      shownTime: string | null;
+      isPostCapture: boolean | null;
+      editSigns: boolean;
+      editReason: string | null;
+    } | null;
   })[];
   snapshots: {
     views: number;

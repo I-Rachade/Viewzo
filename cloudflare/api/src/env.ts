@@ -124,6 +124,12 @@ export interface Env {
   LIVE_AI_MODEL?: string;
   // Model for the reply suggestions of Comptes Marque (default: claude-haiku-5-5).
   BRAND_AI_MODEL?: string;
+  // Fake-view detector (src/fraud-reading.ts): "off" stops the reading of
+  // campaign proofs. Models: reading (default claude-haiku-5-5) and second
+  // look at signs of editing (default claude-sonnet-5-6).
+  FRAUD_AI?: string;
+  FRAUD_AI_MODEL?: string;
+  FRAUD_AI_CHECK_MODEL?: string;
   // Monthly cap on the AI, in dollars (src/ai-budget.ts). Default 300; 0 turns the AI off.
   AI_MONTHLY_CAP_USD?: string;
   // Pause between two comments of a demo live.

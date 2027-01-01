@@ -3,6 +3,7 @@ import { report } from "./alerts";
 import { connectionsFor } from "./connections";
 import { dbDate } from "./db";
 import type { Env } from "./env";
+import { readCampaignProof, type FraudMessage } from "./fraud-reading";
 import { giveBackFailedMails, sendQueuedMail, type MailMessage } from "./notification-mails";
 import { deliverNotification, type NotifyMessage } from "./notify-queue";
 import { refreshRisk } from "./proofs";
@@ -30,7 +31,7 @@ export interface ViewsMessage {
   posts: PostRef[];
 }
 
-export type JobMessage = ViewsMessage | MailMessage | NotifyMessage;
+export type JobMessage = ViewsMessage | MailMessage | NotifyMessage | FraudMessage;
 
 export const queueOn = (env: Env): env is Env & { JOBS: Queue<JobMessage> } => env.JOBS_QUEUE === "on" && !!env.JOBS;
 
@@ -127,6 +128,7 @@ export async function consumeJobs(batch: MessageBatch<JobMessage>, env: Env) {
         if (msg.body.kind === "views") await readViews(env, msg.body);
         else if (msg.body.kind === "mail") await sendQueuedMail(env, msg.body);
         else if (msg.body.kind === "notify") await deliverNotification(env, msg.body);
+        else if (msg.body.kind === "fraud-read") await readCampaignProof(env, msg.body.proofId);
         msg.ack();
       } catch (e) {
         console.warn(`jobs ${msg.body.kind} (attempt ${msg.attempts}): ${(e as Error).message}`);
@@ -154,6 +156,11 @@ export async function consumeFailedJobs(batch: MessageBatch<JobMessage>, env: En
   if (notes.length) {
     const titles = [...new Set(notes.map((n) => n.input.type))];
     await report(env, "file viewzo-jobs rappels", `${notes.length} rappels non écrits après 3 essais (${titles.join(", ")})`);
+  }
+  const reads = batch.messages.filter((m) => m.body.kind === "fraud-read").length;
+  if (reads) {
+    // Those captures stay unread by the AI: the team checks them by hand, as before.
+    await report(env, "file viewzo-jobs lecture IA", `${reads} captures non lues par l’IA après 3 essais`);
   }
   if (mails.length) {
     await giveBackFailedMails(env, mails);

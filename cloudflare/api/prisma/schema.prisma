@@ -697,14 +697,33 @@ model PostProof {
   declaredViews Int?
   deviceId      String?
   ip            String?
+  // What Claude read on the screenshot, as JSON (src/fraud-reading.ts), and
+  // when. Only ever raises the fraud score; never validates nor pays.
+  aiReading     String?
+  aiReadAt      DateTime?
+  // Visual fingerprint (dHash, 16 hex characters, src/image-hash.ts): finds
+  // the same image re-saved or recompressed, which sha256 misses.
+  visualHash    String?
   uploadedAt    DateTime        @default(now())
   assignment    TaskAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   brandPost     BrandPost?      @relation(fields: [brandPostId], references: [id], onDelete: Cascade)
+  hashBands     VisualHashBand[]
 
   @@index([assignmentId, uploadedAt])
   @@index([brandPostId, uploadedAt])
   @@index([sha256])
   @@index([deviceId])
+}
+
+// The four 16-bit bands of a proof's visual fingerprint ("0:ab12"): near
+// fingerprints share a band, so a lookup never scans every proof.
+model VisualHashBand {
+  value   String
+  proofId String
+  proof   PostProof @relation(fields: [proofId], references: [id], onDelete: Cascade)
+
+  @@id([value, proofId])
+  @@index([proofId])
 }
 
 enum ViewSource {
