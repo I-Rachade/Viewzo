@@ -61,7 +61,9 @@ describe("countries", () => {
     });
     expect((await call("GET", "/countries")).body).not.toContain("CI");
     // Every team member reads the full list.
-    expect((await call("GET", "/staff/countries", moderator.token)).body).toContainEqual({ code: "CI", enabled: false });
+    expect((await call("GET", "/staff/countries", moderator.token)).body).toContainEqual(
+      expect.objectContaining({ code: "CI", enabled: false }),
+    );
 
     expect((await call("PATCH", "/staff/countries/ml", admin.token, { enabled: true })).status).toBe(404);
     const notBool = await call("PATCH", "/staff/countries/ci", admin.token, { enabled: "yes" });
@@ -205,5 +207,74 @@ describe("team", () => {
     expect(tg.body.me).toEqual({ staffRole: "COUNTRY_MANAGER", countries: ["TG"] });
     expect((await call("GET", "/staff/assignments", tgManager.token)).status).toBe(200);
     expect((await call("GET", "/staff/assignments", (await tokenOf({ staffRole: "FINANCE" })).token)).status).toBe(403);
+  });
+});
+
+describe("opening countries one by one", () => {
+  it("keeps the opening date, lists coming countries and counts each one", async () => {
+    const db = prismaFor(env);
+    await call("POST", "/staff/countries", admin.token, { code: "gh" });
+    const first = (await db.allowedCountry.findUnique({ where: { code: "GH" } }))!.openedAt!;
+    expect(first).toBeInstanceOf(Date);
+    // Switching on an open country again keeps its date.
+    await call("PATCH", "/staff/countries/gh", admin.token, { enabled: true });
+    expect((await db.allowedCountry.findUnique({ where: { code: "GH" } }))!.openedAt).toEqual(first);
+    await call("PATCH", "/staff/countries/gh", admin.token, { enabled: false });
+    expect((await call("GET", "/countries/coming")).body).toContain("GH");
+    expect((await call("GET", "/countries/coming")).body).not.toContain("TG");
+
+    await new Promise((r) => setTimeout(r, 5));
+    await call("PATCH", "/staff/countries/gh", admin.token, { enabled: true });
+    const again = (await db.allowedCountry.findUnique({ where: { code: "GH" } }))!.openedAt!;
+    expect(again.getTime()).toBeGreaterThan(first.getTime());
+
+    const list = await call("GET", "/staff/countries", moderator.token);
+    const tg = list.body.find((c: { code: string }) => c.code === "TG");
+    expect(tg).toMatchObject({ code: "TG", enabled: true, users: expect.any(Number), activeCampaigns: 0, waiting: 0 });
+    expect(tg.users).toBeGreaterThan(0);
+  });
+
+  it("puts people from a closed country on the waiting list, and lets the team tell them", async () => {
+    await call("POST", "/staff/countries", admin.token, { code: "sn" });
+    await call("PATCH", "/staff/countries/sn", admin.token, { enabled: false });
+
+    // Open country: nothing to wait for.
+    const open = await call("POST", "/countries/waitlist", undefined, { identifier: "+22890112233" });
+    expect(open).toMatchObject({ status: 409, body: { code: "COUNTRY_OPEN" } });
+
+    const phone = await call("POST", "/countries/waitlist", undefined, { identifier: "+221 77 123 45 67" });
+    expect(phone).toEqual({ status: 201, body: { country: "SN" } });
+    // Twice is once.
+    expect((await call("POST", "/countries/waitlist", undefined, { identifier: "+221771234567" })).status).toBe(201);
+    const noCountry = await call("POST", "/countries/waitlist", undefined, { identifier: "awa@example.com" });
+    expect(noCountry.status).toBe(400);
+    expect(
+      (await call("POST", "/countries/waitlist", undefined, { identifier: "Awa@Example.com", country: "sn" })).body,
+    ).toEqual({ country: "SN" });
+    // A country nobody listed yet still counts, apart.
+    await call("POST", "/countries/waitlist", undefined, { identifier: "+254712345678" });
+
+    const sn = (await call("GET", "/staff/countries", moderator.token)).body.find((c: { code: string }) => c.code === "SN");
+    expect(sn.waiting).toBe(2);
+    expect((await call("GET", "/staff/countries/elsewhere", moderator.token)).body).toEqual([{ code: "KE", waiting: 1 }]);
+
+    // Numbers and e-mails: super admins only.
+    expect((await call("GET", "/staff/countries/sn/waitlist", moderator.token)).status).toBe(403);
+    const people = (await call("GET", "/staff/countries/sn/waitlist", admin.token)).body;
+    expect(people.map((p: { contact: string }) => p.contact).sort()).toEqual(["+221771234567", "awa@example.com"]);
+
+    // Closed country: nobody to tell yet.
+    expect((await call("POST", "/staff/countries/sn/waitlist/notify", admin.token, {})).status).toBe(409);
+    await call("PATCH", "/staff/countries/sn", admin.token, { enabled: true });
+    expect((await call("POST", "/staff/countries/sn/waitlist/notify", admin.token, { name: "Sénégal" })).body).toEqual({
+      sent: 1,
+      failed: 0,
+    });
+    // The number is told by hand, then marked.
+    const number = people.find((p: { kind: string }) => p.kind === "phone");
+    expect((await call("POST", `/staff/countries/sn/waitlist/${number.id}/notified`, admin.token)).body).toEqual({ marked: true });
+    expect((await call("POST", `/staff/countries/sn/waitlist/${number.id}/notified`, admin.token)).body).toEqual({ marked: false });
+    const after = (await call("GET", "/staff/countries", moderator.token)).body.find((c: { code: string }) => c.code === "SN");
+    expect(after.waiting).toBe(0);
   });
 });

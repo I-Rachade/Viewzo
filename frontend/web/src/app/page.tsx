@@ -4,6 +4,7 @@ import { QUESTIONS } from "@/lib/help";
 import { LEGAL_LINKS, supportLink } from "@/lib/legal";
 import { Icon } from "./_shell/icons";
 import { MarketLink } from "./_ui/market-link";
+import { OpenCountries } from "./open-countries";
 import { Questions } from "./_ui/questions";
 import { GainCard } from "./gain-card";
 import { Logo } from "./logo";
@@ -62,6 +63,7 @@ function Welcome() {
           <p className="rise" style={{ animationDelay: "880ms" }}>
             Ton audience vaut de l’argent.
           </p>
+          <OpenCountries className={styles.open} />
         </div>
       </div>
       <div
@@ -133,6 +135,7 @@ function Landing() {
             ton statut WhatsApp. Viewzo vérifie les vues et te paie par Mobile
             Money.
           </p>
+          <OpenCountries className={styles.open} />
           <div className={styles.buttons}>
             <Link className="button coral" href={CREATOR}>
               Gagner avec mes vues

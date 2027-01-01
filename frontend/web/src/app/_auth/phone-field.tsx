@@ -6,7 +6,7 @@ import {
   type CountryCode,
 } from "libphonenumber-js/min";
 import { useId } from "react";
-import { CountrySelect } from "../country-select";
+import { CountrySelect, useSignUpCountries } from "../country-select";
 
 function callingCode(country: string) {
   try {
@@ -59,13 +59,19 @@ export function PhoneField({
 }) {
   const code = callingCode(country);
   const labelId = useId();
+  const countries = useSignUpCountries();
   return (
     <div className="phone-field">
       <span className="phone-label" id={labelId}>
         {label}
       </span>
       <div className="phone-row">
-        <CountrySelect value={country} onChange={onCountry} required />
+        <CountrySelect
+          value={country}
+          onChange={onCountry}
+          options={countries ?? undefined}
+          required
+        />
         <div className="phone-input">
           {code && !value.trim().startsWith("+") && (
             <span className="phone-code">+{code}</span>

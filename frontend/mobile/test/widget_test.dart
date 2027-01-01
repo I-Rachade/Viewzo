@@ -78,6 +78,8 @@ MockClientHandler welcomeBackend({
   switch (request.url.path) {
     case '/countries':
       return json(['TG', 'BJ']);
+    case '/countries/coming':
+      return json(['GH']);
   }
   final body = jsonDecode(request.body) as Map<String, dynamic>;
   switch (request.url.path) {
@@ -169,6 +171,49 @@ Future<void> openDetails(WidgetTester tester) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('a number from a closed country joins the waiting list', (
+    tester,
+  ) async {
+    Map<String, dynamic>? joined;
+    final session = sessionWith((request) async {
+      switch (request.url.path) {
+        case '/countries':
+          return json(['TG']);
+        case '/countries/coming':
+          return json(['GH']);
+        case '/auth/phone/check':
+          return json({
+            'statusCode': 400,
+            'message': 'Viewzo n’est pas encore ouvert dans ce pays : GH',
+            'code': 'COUNTRY_NOT_ALLOWED',
+            'countries': ['GH'],
+          }, 400);
+        case '/countries/waitlist':
+          joined = jsonDecode(request.body) as Map<String, dynamic>;
+          return json({'country': 'GH'}, 201);
+      }
+      return json({}, 404);
+    });
+    await startWith(tester, session);
+    await enter(tester, 'phone', '+233 24 123 4567');
+    await tester.tap(find.text('Continuer'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Viewzo arrive bientôt au Ghana'),
+      findsOneWidget,
+    );
+    expect(find.text('Continuer'), findsNothing);
+    await tester.tap(find.text('Me prévenir à l’ouverture'));
+    await tester.pumpAndSettle();
+
+    expect(joined, {'identifier': '+233 24 123 4567'});
+    expect(find.textContaining('C’est noté'), findsOneWidget);
+    // Another number starts over.
+    await enter(tester, 'phone', '90 12 34 56');
+    expect(find.text('Continuer'), findsOneWidget);
+  });
 
   testWidgets('a known number logs in with its password', (tester) async {
     Map<String, dynamic>? login;
