@@ -25,3 +25,8 @@ Die Action „Android APK“ baut bei jedem Merge in `main` eine installierbare 
 - Jede Lesung gibt nach 20 Sekunden auf und wird einmal wiederholt (auch bei 502, 503, 504 der API).
 - Die letzte Antwort der Hauptlisten (`ApiClient.keptPaths`: Konto, Aufgaben, Publikationen, Kampagnen, Wallet, Benachrichtigungen, Module) bleibt im App-Speicher des Telefons. Ohne Netz zeigt die App sie mit dem Band „Hors ligne · mis à jour il y a …“; ein Tipp darauf liest alles neu. Die App öffnet so auch ohne Netz.
 - Eine Ablehnung der API (401, 403, 404 …) wird nie durch die Kopie ersetzt. Beim Abmelden oder wenn die Sitzung endet, wird die Kopie gelöscht.
+
+## Push-Benachrichtigungen (Android)
+
+Die App holt beim Start ein Firebase-Token und gibt es der API (`PUT /me/notifications/push-token`); es hängt an der Sitzung und endet mit dem Abmelden. Ein Tipp auf die Benachrichtigung öffnet die passende Seite. Eingeschaltet wird das mit vier Repository-Variablen (*Settings → Secrets and variables → Actions → Variables*), die die Action „Android APK“ als `--dart-define` weitergibt: `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `FIREBASE_SENDER_ID`, `FIREBASE_PROJECT_ID` (aus der Firebase-Konsole, App `com.viewzo.viewzo`). Diese Werte sind nicht geheim. Ohne sie bleibt alles wie vorher. iOS braucht zusätzlich einen APNs-Schlüssel von Apple und kommt später.
+

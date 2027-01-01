@@ -542,6 +542,15 @@ class ApiClient {
     return (await _get('/me/notifications/unread'))['unread'] as int;
   }
 
+  /// This phone's Firebase token, or null to stop its pushes.
+  Future<void> setPushToken(String? token) async {
+    try {
+      await _put('/me/notifications/push-token', {'token': token});
+    } catch (_) {
+      // Sent again at the next start.
+    }
+  }
+
   /// Marks all notifications read.
   Future<void> readNotifications([List<String>? ids]) =>
       _post('/me/notifications/read', {'ids': ?ids});

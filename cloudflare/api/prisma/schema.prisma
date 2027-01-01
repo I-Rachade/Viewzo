@@ -127,6 +127,9 @@ model Session {
   lastUsedAt        DateTime  @default(now())
   userAgent         String?
   ip                String?
+  // Firebase token of the app on this device, for push notifications
+  // (src/push.ts). Gone with the session.
+  pushToken         String?
   createdAt         DateTime  @default(now())
   user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -931,11 +934,14 @@ model Notification {
   readAt    DateTime?
   // Waits to go out by e-mail too (src/notification-mails.ts).
   emailDue  Boolean          @default(false)
+  // Waits to go out as a push to the app (src/push.ts).
+  pushDue   Boolean          @default(false)
   createdAt DateTime         @default(now())
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
   @@index([emailDue, createdAt])
+  @@index([pushDue, createdAt])
 }
 
 // A creator's login on a platform, so Viewzo can read their posts' views.

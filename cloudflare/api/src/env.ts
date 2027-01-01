@@ -114,6 +114,9 @@ export interface Env {
   EULER_API_KEY?: string;
   // Lives (src/live-*.ts): Claude reads the buyers in the comments.
   ANTHROPIC_API_KEY?: string;
+  // Push notifications to the app (src/push.ts): the JSON key of a Firebase
+  // service account. Without it, nothing is pushed.
+  FCM_SERVICE_ACCOUNT?: string;
   // Model reading brand post captures (Comptes marque), default claude-haiku-5-5.
   BRAND_CAPTURE_MODEL?: string;
   // Withdrawal minimum once Comptes marque is open (default 500 FCFA).

@@ -41,15 +41,24 @@ jobs:
           # Plugin 9.1.1, the project is on 9.1.0.
           flutter-version: 3.47.7
       - run: flutter pub get
+      # Push notifications (src/push.dart): the Firebase keys of the app are
+      # GitHub variables, not secrets; every APK carries them. Empty: no push.
+      - name: Firebase keys
+        run: |
+          {
+            echo "FIREBASE_DEFINES=--dart-define=FIREBASE_API_KEY=${{ vars.FIREBASE_API_KEY }} --dart-define=FIREBASE_APP_ID=${{ vars.FIREBASE_APP_ID }} --dart-define=FIREBASE_SENDER_ID=${{ vars.FIREBASE_SENDER_ID }} --dart-define=FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID }}"
+          } >> "$GITHUB_ENV"
       # One APK per processor type: each carries only its own native
       # libraries, far lighter to download on 3G. The universal one stays
       # for a phone whose type nobody knows.
       - run: >-
           flutter build apk --release --split-per-abi
           --dart-define=API_URL=${{ inputs.api_url || 'https://api.viewzo.app' }}
+          $FIREBASE_DEFINES
       - run: >-
           flutter build apk --release
           --dart-define=API_URL=${{ inputs.api_url || 'https://api.viewzo.app' }}
+          $FIREBASE_DEFINES
       - name: Name the APKs and show their size
         run: |
           out=build/app/outputs/flutter-apk

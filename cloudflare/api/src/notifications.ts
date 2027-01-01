@@ -4,8 +4,9 @@ import type { Env } from "./env";
 import type { NotificationType } from "./generated/prisma/client";
 import { channelsFor, readSettings, settingSpec, type NotificationGroup } from "./notification-settings";
 import { accountDb, accountDbOf, byAccountBase, type AccountDb } from "./shards";
+import { pushOn } from "./push";
 import { todoFor } from "./todo";
-import { arrayMaxSize, body, each, isUuid } from "./validate";
+import { arrayMaxSize, body, each, isString, isUuid, length } from "./validate";
 
 // In-app messages: the bell on the web and in the app reads them.
 // Same as backend/src/notifications.
@@ -17,16 +18,18 @@ export interface NotificationInput {
   link?: string;
 }
 
+type NotifyEnv = Pick<Env, "DB" | "FCM_SERVICE_ACCOUNT">;
+
 /** Never fails the action that triggered it. */
-export async function notify(env: Pick<Env, "DB">, userId: string, input: NotificationInput) {
+export async function notify(env: NotifyEnv, userId: string, input: NotificationInput) {
   await notifyMany(env, [userId], input);
 }
 
-export async function notifyMany(env: Pick<Env, "DB">, userIds: string[], input: NotificationInput) {
+export async function notifyMany(env: NotifyEnv, userIds: string[], input: NotificationInput) {
   if (!userIds.length) return;
   try {
     // Messages and settings are in the base of each account (src/shards.ts).
-    for (const [d1, ids] of byAccountBase(env, userIds)) await notifyIn(accountDbOf(d1), ids, input);
+    for (const [d1, ids] of byAccountBase(env, userIds)) await notifyIn(accountDbOf(d1), ids, input, pushOn(env));
   } catch (e) {
     console.error(`Notification ${input.type} not saved`, e);
   }
@@ -36,13 +39,13 @@ export async function notifyMany(env: Pick<Env, "DB">, userIds: string[], input:
  * One notification with a fixed id, for the queue (src/notify-queue.ts):
  * written once even when its message comes twice. Throws, to be retried.
  */
-export async function saveNotification(env: Pick<Env, "DB">, userId: string, input: NotificationInput, id: string) {
+export async function saveNotification(env: NotifyEnv, userId: string, input: NotificationInput, id: string) {
   const db = accountDb(env, userId);
   if (await db.notification.findUnique({ where: { id }, select: { id: true } })) return;
-  await notifyIn(db, [userId], input, id);
+  await notifyIn(db, [userId], input, pushOn(env), id);
 }
 
-async function notifyIn(db: AccountDb, userIds: string[], input: NotificationInput, id?: string) {
+async function notifyIn(db: AccountDb, userIds: string[], input: NotificationInput, push: boolean, id?: string) {
   for (let i = 0; i < userIds.length; i += 90) {
     const people = await db.user.findMany({
       where: { id: { in: userIds.slice(i, i + 90) } },
@@ -52,7 +55,9 @@ async function notifyIn(db: AccountDb, userIds: string[], input: NotificationInp
       const { app, email } = channelsFor(input.type, u.notificationSettings);
       const emailDue = email && !!u.emailVerifiedAt;
       // By e-mail only: kept as read, so the bell stays quiet.
-      return app || emailDue ? [{ ...(id ? { id } : {}), userId: u.id, ...input, emailDue, readAt: app ? null : new Date() }] : [];
+      // Pushed to the app when the person keeps the app channel on.
+      const pushDue = app && push;
+      return app || emailDue ? [{ ...(id ? { id } : {}), userId: u.id, ...input, emailDue, pushDue, readAt: app ? null : new Date() }] : [];
     });
     // D1 takes 100 values per query: ten a row at most.
     for (let j = 0; j < data.length; j += 10) {
@@ -103,6 +108,26 @@ notifications.patch("/settings", async (c) => {
   settings[dto.group] = { app: dto.app ?? app, email: dto.email ?? email };
   await db.user.update({ where: { id: c.var.userId }, data: { notificationSettings: JSON.stringify(settings) } });
   return c.json(await settingsOf(db, c.var.userId));
+});
+
+/**
+ * The Firebase token of the app on this device, or null to stop its pushes.
+ * Kept on the session: signing out stops them too.
+ */
+notifications.put("/push-token", async (c) => {
+  const dto = await body<{ token: string | null }>(c, {
+    token: { rules: [(v, f) => (v === null ? null : isString(v, f) ?? length(20, 4096)(v, f))] },
+  });
+  const db = accountDb(c.env, c.var.userId);
+  if (dto.token) {
+    // The same phone signed in again: only its newest session gets the pushes.
+    await db.session.updateMany({
+      where: { userId: c.var.userId, pushToken: dto.token, id: { not: c.var.sessionId } },
+      data: { pushToken: null },
+    });
+  }
+  await db.session.updateMany({ where: { id: c.var.sessionId, userId: c.var.userId }, data: { pushToken: dto.token } });
+  return c.json({ push: pushOn(c.env) && !!dto.token });
 });
 
 notifications.get("/unread", async (c) => c.json({ unread: await unreadCount(accountDb(c.env, c.var.userId), c.var.userId) }));
