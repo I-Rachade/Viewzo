@@ -48,4 +48,8 @@ jobs:
             test "$code" = 200 || { cat /tmp/wrangler.log; exit 1; }
           done
           curl -sI http://127.0.0.1:8787/ | grep -qi '^content-security-policy:'
+          # Pages built in advance come from the static assets, not a new render.
+          for page in / /marche /conditions; do
+            curl -sI "http://127.0.0.1:8787$page" | grep -qi '^x-opennext-cache: HIT' || { echo "$page rendered again"; exit 1; }
+          done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/nope)" = 404

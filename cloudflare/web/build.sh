@@ -26,3 +26,6 @@ npm ci --no-audit --no-fund
 npm install --no-audit --no-fund --no-save \
   "@opennextjs/cloudflare@$OPENNEXT_VERSION" "wrangler@$WRANGLER_VERSION"
 NEXT_TELEMETRY_DISABLED=1 npx opennextjs-cloudflare build
+# Pages built in advance go into the static assets (open-next.config.ts):
+# copied now, so that `wrangler deploy` sends them with the rest.
+npx opennextjs-cloudflare populateCache local
