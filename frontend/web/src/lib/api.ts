@@ -1198,6 +1198,13 @@ export const post = (body: object) => ({
   body: JSON.stringify(body),
 });
 
+// One archived month of the journal: its rows, as a .jsonl.gz file.
+export interface JournalArchive {
+  month: string;
+  rows: number;
+  bytes: number;
+}
+
 export const staffApi = {
   overview: () => call<StaffOverview>("/staff/overview"),
   home: () => call<StaffHome>("/staff/home"),
@@ -1209,6 +1216,13 @@ export const staffApi = {
     call<{ items: JournalEntry[]; more: boolean }>(
       `/staff/audit/journal${query({ group, before })}`,
     ),
+  // Months older than six moved out of the base, newest first.
+  journalArchives: () => call<JournalArchive[]>("/staff/audit/archives"),
+  journalArchive: async (month: string) => {
+    const res = await send(`/staff/audit/archives/${month}`, {});
+    if (!res.ok) await parse(res);
+    return res.blob();
+  },
   people: (q?: string, kind?: PeopleKind, page = 0) =>
     call<{
       total: number;
