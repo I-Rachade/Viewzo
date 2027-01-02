@@ -20,13 +20,11 @@ jobs:
             --data '{"query":"{ __type(name: \"AccountWorkersInvocationsAdaptiveDimensions\") { fields { name type { name kind ofType { name } } } } }"}' | jq -c '.data.__type.fields[]? | [.name, (.type.name // .type.ofType.name)]' | tr '\n' ' '; echo
           curl -sS https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
             --data '{"query":"{ __type(name: \"AccountWorkersInvocationsAdaptiveFilter_InputObject\") { inputFields { name } } }"}' | jq -c '[.data.__type.inputFields[]?.name]'
-      - name: Rows and the canary window of viewzo-api
+      - uses: actions/checkout@v4
+      - name: The function of release.sh on the canary window
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          q() { curl -sS https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $T" -H "Content-Type: application/json" --data "$1"; }
-          body() { jq -nc --arg a "$A" --arg t "$1" --arg u "$2" --argjson l "$3" '{query: "query($a: String!, $t: Time!, $u: Time!, $l: uint64!) { viewer { accounts(filter: {accountTag: $a}) { workersInvocationsAdaptive(limit: $l, filter: {scriptName: \"viewzo-api\", datetime_geq: $t, datetime_leq: $u}) { sum { requests errors } dimensions { scriptVersion datetimeMinute httpResponseStatus } } } } }", variables: {a: $a, t: $t, u: $u, l: $l}}'; }
-          for l in 100 10000; do
-            echo "== limit $l, 10:15-10:28"
-            q "$(body 2027-01-02T10:15:00Z 2027-01-02T10:28:00Z $l)" | jq -c '.errors // (.data.viewer.accounts[0].workersInvocationsAdaptive as $r | {rows: ($r|length), byVersion: ($r | group_by(.dimensions.scriptVersion) | map({v: .[0].dimensions.scriptVersion[0:8], r: (map(.sum.requests)|add), e: (map(.sum.errors)|add), s5xx: (map(select(.dimensions.httpResponseStatus >= 500) | .sum.requests)|add)}))})'
-          done
-          echo "== minutes of d49d0911"
-          q "$(body 2027-01-02T10:10:00Z 2027-01-02T10:40:00Z 10000)" | jq -c '[.data.viewer.accounts[0].workersInvocationsAdaptive[] | select(.dimensions.scriptVersion|startswith("d49d")) | .dimensions.datetimeMinute] | unique | .[0:40]'
+          echo "result: [$(bash cloudflare/api/scripts/release.sh errors_by_version viewzo-api d49d0911-216a-4939-b98e-27fc163a6514 ed16547e-5e04-4b50-b546-c3d443222f86 2027-01-02T10:17:30Z)]"
+          bash -x cloudflare/api/scripts/release.sh errors_by_version viewzo-api d49d0911-216a-4939-b98e-27fc163a6514 ed16547e-5e04-4b50-b546-c3d443222f86 2027-01-02T10:17:30Z 2>&1 | grep -v "Authorization" | tail -5 | cut -c1-300
