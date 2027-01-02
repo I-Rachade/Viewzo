@@ -390,6 +390,10 @@ describe("Comptes Marque · missions des créateurs (phase 6)", () => {
     await db().brandAccount.update({ where: { id }, data: { creatorId: c.user.id, status: "WARMUP", warmupStartedAt: new Date("2027-01-04T08:00:00Z") } });
     await db().brandAccountOperator.create({ data: { accountId: id, creatorId: c.user.id, creationPay: 1500, warmupDayPay: 300 } });
 
+    // Earlier tests leave accounts warming up since today's real date; set
+    // them aside so the counts below only see this account, whatever the date.
+    await db().brandAccount.updateMany({ where: { status: "WARMUP", id: { not: id } }, data: { status: "PAUSED" } });
+
     const evening = new Date("2027-01-04T19:00:00Z");
     expect((await warmupJobs(env, evening)).reminded).toBe(1);
     expect((await warmupJobs(env, new Date("2027-01-04T20:00:00Z"))).reminded).toBe(0);
