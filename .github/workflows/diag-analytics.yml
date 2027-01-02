@@ -1,0 +1,31 @@
+name: Diagnostic analytics (temporary)
+# Read only: which dimensions Workers analytics offers and the counts per
+# version of viewzo-api for the last 2 hours. Removed right after.
+on:
+  push:
+    branches: [claude/project-thread-63rlfz]
+    paths: [.github/workflows/diag-analytics.yml]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    env:
+      T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Dimensions
+        run: |
+          curl -sS https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
+            --data '{"query":"{ __type(name: \"AccountWorkersInvocationsAdaptiveDimensions\") { fields { name type { name kind ofType { name } } } } }"}' | jq -c '.data.__type.fields[]? | [.name, (.type.name // .type.ofType.name)]' | tr '\n' ' '; echo
+          curl -sS https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
+            --data '{"query":"{ __type(name: \"AccountWorkersInvocationsAdaptiveFilter_InputObject\") { inputFields { name } } }"}' | jq -c '[.data.__type.inputFields[]?.name]'
+      - name: Counts per version, viewzo-api and viewzo-api-beta, last 2 hours
+        run: |
+          since=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+          for s in viewzo-api viewzo-api-beta; do
+            echo "== $s"
+            curl -sS https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
+              --data "$(jq -nc --arg a "$A" --arg s "$s" --arg t "$since" '{query: "query($a: String!, $s: String!, $t: Time!) { viewer { accounts(filter: {accountTag: $a}) { workersInvocationsAdaptive(limit: 200, filter: {scriptName: $s, datetime_geq: $t}) { sum { requests errors } dimensions { scriptVersion status } } } } }", variables: {a: $a, s: $s, t: $t}}')" \
+              | jq -c '.errors // ([.data.viewer.accounts[0].workersInvocationsAdaptive[] | {v: .dimensions.scriptVersion, st: .dimensions.status, r: .sum.requests, e: .sum.errors}] | group_by(.v) | map({v: .[0].v, r: (map(.r)|add), e: (map(.e)|add)}))'
+          done
