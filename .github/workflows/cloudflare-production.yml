@@ -3,8 +3,19 @@ name: Cloudflare production
 # Started by hand only:
 #
 #  deploy    the usual way to put main live: applies the new D1 migrations,
-#            deploys the API Worker and the web Worker of viewzo.app, then
-#            checks both addresses. No outage.
+#            then the API progressively (scripts/ship.sh): uploaded without
+#            traffic and called directly, 10 % of visitors for 10 minutes,
+#            then everyone; back to the old version by itself on a problem.
+#            Then the site, checked the same way before it takes everyone.
+#            No outage.
+#  deploy-direct  the same, all at once (the way before 2 January 2027). For
+#            a change of the queue consumers or of the Durable Objects, which
+#            a version without traffic cannot carry, or if deploy is stuck.
+#  rollback  the API and the site back to the version before the active one,
+#            or to the commit given in « version ». The database is not
+#            touched (cloudflare/EXPLOITATION.md, « Revenir en arrière »).
+#  maintenance-on / maintenance-off  a page « Viewzo revient dans quelques
+#            minutes » on viewzo.app instead of the site, and back.
 #  shards-on  several D1 bases (src/shards.ts): copies the accounts and the
 #            live comments of viewzo into viewzo-accounts-0 … 7 and
 #            viewzo-flux, turns them on (Worker secret SHARDS), then adds
@@ -26,10 +37,14 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "deploy (main to viewzo.app), shards-on / shards-off (several D1 bases) or restore-test (check the daily copy)"
+        description: "deploy (main to viewzo.app, progressively), rollback (back to the version before), maintenance-on / maintenance-off, deploy-direct (all at once), shards-on / shards-off, restore-test"
         type: choice
-        options: [deploy, shards-on, shards-off, restore-test]
+        options: [deploy, rollback, maintenance-on, maintenance-off, deploy-direct, shards-on, shards-off, restore-test]
         required: true
+      version:
+        description: "rollback only: a commit of main (for example 9b9652f). Empty: the version before the active one."
+        required: false
+        default: ""
   # Only so that GitHub knows the workflow and lets it be started by hand
   # (the default branch of this repository is not main); does nothing.
   push:
@@ -54,7 +69,7 @@ env:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'deploy'
+    if: github.event_name == 'workflow_dispatch' && (inputs.action == 'deploy' || inputs.action == 'deploy-direct')
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -75,7 +90,9 @@ jobs:
           id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "viewzo") | .uuid')
           test -n "$id" || { echo "::error::no production D1: the cutover has not run"; exit 1; }
           sed -i "s/PROD_D1_DATABASE_ID/$id/g" wrangler.jsonc
-          echo "Commit: $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $(git rev-parse --short=7 HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          # Tag of the new versions (scripts/release.sh) and of /version.json.
+          echo "TAG=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           # Read replicas (src/replicas.ts), as on the beta: inside the EU
           # jurisdiction only. Without them the sessions all go to the primary,
           # so a refusal here does not stop the deploy. Only the mode is printed.
@@ -91,6 +108,7 @@ jobs:
         working-directory: cloudflare/web
         env:
           NEXT_PUBLIC_API_URL: https://api.viewzo.app
+          VIEWZO_COMMIT: ${{ env.TAG }}
         run: ./build.sh > /tmp/web-build.log 2>&1 || { tail -40 /tmp/web-build.log; exit 1; }
 
       - name: R2 bucket of the daily copies
@@ -119,8 +137,9 @@ jobs:
             npx wrangler queues info "$q" > /dev/null 2>&1 || npx wrangler queues create "$q"
           done
 
-      - name: api.viewzo.app
-        run: npx wrangler deploy --env production > /dev/null
+      # Secrets go into a version without traffic (versions secret put), that
+      # the new version of the API takes them from: a secret put would send
+      # everyone to a new version at once.
 
       # Who hears about failures besides the super admins; optional.
       - name: Address for the alerts
@@ -128,7 +147,7 @@ jobs:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
         run: |
           if [ -n "$ALERT_EMAIL" ]; then
-            printf %s "$ALERT_EMAIL" | npx wrangler secret put ALERT_EMAIL --env production > /dev/null
+            printf %s "$ALERT_EMAIL" | npx wrangler versions secret put ALERT_EMAIL --env production > /dev/null
           fi
 
       # Daily copy through Cloudflare's export of D1 (src/backup.ts); optional,
@@ -138,7 +157,7 @@ jobs:
           D1_EXPORT_TOKEN: ${{ secrets.D1_EXPORT_TOKEN }}
         run: |
           if [ -n "$D1_EXPORT_TOKEN" ]; then
-            printf %s "$D1_EXPORT_TOKEN" | npx wrangler secret put D1_EXPORT_TOKEN --env production > /dev/null
+            printf %s "$D1_EXPORT_TOKEN" | npx wrangler versions secret put D1_EXPORT_TOKEN --env production > /dev/null
           fi
 
       # Parts of big files straight from the browser to R2 (src/direct-upload.ts):
@@ -150,16 +169,37 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
-            printf %s "$R2_ACCESS_KEY_ID" | npx wrangler secret put R2_ACCESS_KEY_ID --env production > /dev/null
-            printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler secret put R2_SECRET_ACCESS_KEY --env production > /dev/null
+            printf %s "$R2_ACCESS_KEY_ID" | npx wrangler versions secret put R2_ACCESS_KEY_ID --env production > /dev/null
+            printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler versions secret put R2_SECRET_ACCESS_KEY --env production > /dev/null
             # The account in R2's address (<account>.eu.r2.cloudflarestorage.com).
-            printf %s "$CLOUDFLARE_ACCOUNT_ID" | npx wrangler secret put CLOUDFLARE_ACCOUNT_ID --env production > /dev/null
+            printf %s "$CLOUDFLARE_ACCOUNT_ID" | npx wrangler versions secret put CLOUDFLARE_ACCOUNT_ID --env production > /dev/null
             echo "Direct uploads to R2: on" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: viewzo.app
+      - name: api.viewzo.app, progressively
+        if: inputs.action == 'deploy'
+        run: |
+          bash scripts/ship.sh api production viewzo-api https://api.viewzo.app "$TAG" 10 10
+          # Crons, queue consumers and the domain, which a version does not carry.
+          npx wrangler triggers deploy --env production > /dev/null
+
+      - name: api.viewzo.app, all at once
+        if: inputs.action == 'deploy-direct'
+        run: npx wrangler deploy --env production > /dev/null
+
+      - name: viewzo.app, checked before everyone
+        if: inputs.action == 'deploy'
+        working-directory: cloudflare/web/.build
+        run: bash ../../api/scripts/ship.sh web production viewzo-web https://viewzo.app "$TAG"
+
+      - name: viewzo.app, all at once
+        if: inputs.action == 'deploy-direct'
         working-directory: cloudflare/web/.build
         run: npx wrangler deploy --env production > /dev/null
+
+      - name: How to go back
+        run: |
+          echo "En cas de problème : action **rollback** de ce workflow (retour à la version d'avant, la base n'est pas touchée)." >> "$GITHUB_STEP_SUMMARY"
 
       # Module VIDEO_STUDIO: OpenReel's static files. Its page only opens the
       # editor while a super admin has switched the module on.
@@ -183,6 +223,45 @@ jobs:
           done
           echo "api.viewzo.app/health $a, viewzo.app/login $w" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$a" = 200 ] && [ "$w" = 200 ]
+
+  # Back to the version before (or to the commit in « version »): the site
+  # first, then the API, so that no page asks the API for something it no
+  # longer has. Nothing is built, it takes a minute or two.
+  rollback:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: viewzo.app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/ship.sh back web viewzo-web https://viewzo.app "$VERSION"
+      - name: api.viewzo.app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/ship.sh back api viewzo-api https://api.viewzo.app "$VERSION"
+
+  # The page « Viewzo revient dans quelques minutes » in place of the site
+  # (cloudflare/maintenance), and back. The API is not touched.
+  maintenance:
+    if: github.event_name == 'workflow_dispatch' && (inputs.action == 'maintenance-on' || inputs.action == 'maintenance-off')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+      - name: Maintenance page on
+        if: inputs.action == 'maintenance-on'
+        run: bash scripts/ship.sh maintenance-on production viewzo-web https://viewzo.app
+      - name: Maintenance page off
+        if: inputs.action == 'maintenance-off'
+        run: bash scripts/ship.sh maintenance-off viewzo-web https://viewzo.app
 
   restore-test:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore-test'
