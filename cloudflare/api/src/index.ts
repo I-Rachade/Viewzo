@@ -85,7 +85,10 @@ app.use("*", replicas);
 
 app.get("/health", async (c) => {
   await c.env.DB.prepare("SELECT 1").first();
-  return c.json({ status: "ok" });
+  // The version that answers: the tag is the commit of main it was built from
+  // (scripts/release.sh), the id the one to give to a rollback.
+  const v = c.env.CF_VERSION_METADATA;
+  return c.json({ status: "ok", ...(v ? { version: v.tag || null, versionId: v.id } : {}) });
 });
 
 app.route("/auth", auth);

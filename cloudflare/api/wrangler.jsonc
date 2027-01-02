@@ -7,6 +7,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Which version answers (/health), for the progressive deploys and rollbacks.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "DEFAULT_REGION": "TG",
     "FOUNDER_BADGE_LIMIT": "1000",
@@ -52,6 +54,7 @@
     // creates the database and fills in its id.
     "beta": {
       "name": "viewzo-api-beta",
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "routes": [{ "pattern": "api-beta.viewzo.app", "custom_domain": true }],
       "workers_dev": true,
       "observability": { "enabled": true },
@@ -151,6 +154,7 @@
     // viewzo.app: api.viewzo.app and the jobs.
     "production": {
       "name": "viewzo-api",
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "observability": { "enabled": true },
       // As on the beta: the Worker runs near D1 (EU) rather than near the
       // visitor, so the queries of one request no longer cross the sea one

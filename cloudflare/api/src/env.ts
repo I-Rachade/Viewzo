@@ -1,4 +1,6 @@
 export interface Env {
+  /** Which version of the Worker answers (id and tag of the upload); shown by /health. */
+  CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
   // The common base: money, campaigns, brands, market (src/shards.ts). Today
   // it still holds everything; with SHARDS=on, accounts live in ACCOUNTS_n.
   DB: D1Database;
