@@ -113,11 +113,11 @@ check() {
   # A new deployment takes a few seconds to reach every place of the network.
   for _ in 1 2 3 4 5 6; do
     if out=$(probe "$worker" "$id" "$base" "$tag" "$@"); then
-      echo "Nouvelle version $id : tout répond."; return 0
+      echo "Version $id : tout répond."; return 0
     fi
     sleep 10
   done
-  echo "Nouvelle version $id : échec des vérifications"; echo "$out"
+  echo "Version $id : échec des vérifications"; echo "$out"
   return 1
 }
 
@@ -144,6 +144,7 @@ canary() {
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   deploy "$worker" "main $tag à $pct %" "$new@$pct" "$old@$((100 - pct))"
   echo "$pct % des visiteurs sur $new pendant $minutes min."
+  # CANARY_UNIT and CANARY_STEP: shorter, only for the tests of this script.
   end=$(( $(date +%s) + minutes * ${CANARY_UNIT:-60} ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep "${CANARY_STEP:-20}"
