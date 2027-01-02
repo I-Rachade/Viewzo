@@ -27,4 +27,4 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           echo "result: [$(bash cloudflare/api/scripts/release.sh errors_by_version viewzo-api d49d0911-216a-4939-b98e-27fc163a6514 ed16547e-5e04-4b50-b546-c3d443222f86 2027-01-02T10:17:30Z)]"
-          bash -x cloudflare/api/scripts/release.sh errors_by_version viewzo-api d49d0911-216a-4939-b98e-27fc163a6514 ed16547e-5e04-4b50-b546-c3d443222f86 2027-01-02T10:17:30Z 2>&1 | grep -v "Authorization" | tail -5 | cut -c1-300
+          bash -x cloudflare/api/scripts/release.sh errors_by_version viewzo-api d49d0911-216a-4939-b98e-27fc163a6514 ed16547e-5e04-4b50-b546-c3d443222f86 2027-01-02T10:17:30Z 2>&1 | grep "^+ out=" | cut -c1-600
