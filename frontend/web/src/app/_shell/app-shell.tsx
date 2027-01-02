@@ -300,7 +300,7 @@ function staffMenu(
               },
               {
                 href: "/staff/reglages",
-                label: "Pays et modules",
+                label: "Pays, modules et IA",
                 icon: "globe",
               },
               {

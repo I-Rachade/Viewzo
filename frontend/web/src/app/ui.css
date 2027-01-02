@@ -4111,3 +4111,60 @@ a.back-link:hover {
 .learning-versions {
   overflow-x: auto;
 }
+
+/* Réglages → Intelligence artificielle (staff/reglages/ai-settings.tsx). */
+.ai-master {
+  margin-top: 12px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--accent-tint);
+}
+
+.ai-budget {
+  display: grid;
+  gap: 6px;
+  max-width: 320px;
+  margin-top: 16px;
+}
+
+.ai-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ai-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.ai-chip.off {
+  border-color: transparent;
+  background: var(--pending-tint);
+  color: var(--pending-on-tint);
+}
+
+.ai-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.92rem;
+}
+
+.ai-log li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.ai-log li:first-child {
+  border-top: 0;
+}
+
+.ai-master .list-row {
+  padding: 12px 0;
+}

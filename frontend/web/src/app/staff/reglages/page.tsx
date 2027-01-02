@@ -34,6 +34,7 @@ import { LoadingCard } from "../../loading-card";
 import { Toast } from "../../toast";
 import { useQueue } from "../_sections/use-queue";
 import { useMember } from "../_sections/use-staff";
+import { AiSettings } from "./ai-settings";
 
 const ICONS: Record<ModuleKey, IconName> = {
   LIVE_SALES: "live",
@@ -107,12 +108,13 @@ export default function SettingsPage() {
   return (
     <div className="page">
       <PageHead
-        title="Pays et modules"
+        title="Pays, modules et IA"
         hint="Chaque changement est inscrit au journal"
       />
       {me.admin ? (
         <>
           <Modules />
+          <AiSettings />
           <Countries />
           <BrandSettings />
         </>

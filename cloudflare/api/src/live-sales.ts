@@ -223,7 +223,8 @@ export async function liveBoard(env: Env, liveId: string, whatsapp: string | nul
     }),
     feed.liveComment.findMany({
       where,
-      select: { id: true, sessionId: true, tiktokUser: true, nickname: true, text: true, intent: true, by: true, at: true },
+      // Not "by": the seller never learns how a comment was read.
+      select: { id: true, sessionId: true, tiktokUser: true, nickname: true, text: true, intent: true, at: true },
       orderBy: { at: "desc" },
       take: 40,
     }),

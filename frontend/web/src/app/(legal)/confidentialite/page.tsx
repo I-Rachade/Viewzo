@@ -158,9 +158,10 @@ export default function PrivacyPage() {
                   livrée par ses livreurs.
                 </li>
                 <li>
-                  <strong>Anthropic</strong> : pendant un live de vente, son
-                  service d’intelligence artificielle lit les commentaires publics
-                  pour y repérer les commandes.
+                  Un prestataire technique d’analyse automatique : pendant un
+                  live de vente, il lit les commentaires publics pour y repérer
+                  les commandes, et il aide notre équipe à vérifier les captures
+                  envoyées comme preuves.
                 </li>
               </ul>
               <p>

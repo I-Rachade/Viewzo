@@ -778,7 +778,9 @@ export async function creatorBoard(env: Env, userId: string, sessionId: string, 
     live: { ...live, whatsapp: undefined, shop: live.seller.shop?.name ?? live.seller.firstName },
     session: board.sessions[0],
     running: await running(sessionId),
-    ai: Boolean(env.ANTHROPIC_API_KEY),
+    // Kept for the apps already installed, which expect it; always false now
+    // that customers are not told about the AI.
+    ai: false,
     stats: board.stats,
     leads: board.leads,
     comments: board.comments,

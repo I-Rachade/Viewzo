@@ -425,7 +425,7 @@ class _BrandPublishScreenState extends State<BrandPublishScreen> {
         ),
         if (_suggestions != null) ...[
           Hint(
-            '${_suggestions!.byAi ? 'Proposées par l’IA : relis avant de copier.' : 'Réponses types de la marque.'} '
+            'Suggestions dans la voix de la marque : relis avant de copier. '
             'Tu réponds toi-même sur le réseau.',
           ),
           for (final r in _suggestions!.replies) CopyRow(text: r),

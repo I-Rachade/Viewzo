@@ -2168,6 +2168,41 @@ export const learningApi = {
     call<{ task: LearningTaskView }>(`/staff/learning/${task}/train`, post({})),
 };
 
+// ---- AI switches (back-office, super admins only) ----------------------------
+// Never shown to customers: they are not told that an AI is at work.
+
+export type AiFeatureKey = "live-intent" | "brand-replies" | "capture" | "brand-ideas" | "fraud-capture" | "eval";
+
+export interface AiFeatureView {
+  key: AiFeatureKey;
+  name: string;
+  description: string;
+  fallback: string;
+  enabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  calls: number;
+  spentUsd: number;
+}
+
+export interface AiSettingsView {
+  month: string;
+  enabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  keySet: boolean;
+  capUsd: number;
+  spentUsd: number;
+  features: AiFeatureView[];
+  log: { at: string; by: string | null; feature: AiFeatureKey | "ALL"; enabled: boolean }[];
+}
+
+export const aiSettingsApi = {
+  get: () => call<AiSettingsView>("/staff/ai-settings"),
+  set: (feature: AiFeatureKey | "ALL", enabled: boolean) =>
+    call<{ feature: string; enabled: boolean }>(`/staff/ai-settings/${feature}`, patch({ enabled })),
+};
+
 // ---- Comptes Marque: rules and pay per country (back-office) ----------------
 
 export type BrandSettingGroup =
@@ -2406,7 +2441,6 @@ export interface LiveComment {
   nickname: string;
   text: string;
   intent: LiveIntent | null;
-  by: "IA" | "mots-clés" | null;
   at: string;
 }
 
