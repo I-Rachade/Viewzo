@@ -13,7 +13,9 @@
 #                                                    Cloudflare-Workers-Version-Overrides), even at 0 %
 #   release.sh canary   <worker> <new> <old> <pct> <minutes> <base url> <tag or -> <path>=<status>...
 #                                                    <pct> % of visitors on <new>, checked every
-#                                                    20 s; back to <old> at 100 % on a problem
+#                                                    20 s, with the visitors' failures once
+#                                                    Cloudflare's figures arrive; back to <old>
+#                                                    at 100 % on a problem
 #   release.sh previous <worker> [version id or tag] the version to go back to
 #   release.sh describe <worker> <id>                tag, date and message of a version
 #
@@ -121,32 +123,46 @@ check() {
   return 1
 }
 
-# Errors of real visitors per version, from Workers analytics. Best effort:
-# prints « new_errors new_requests old_errors old_requests », or nothing when
-# the token may not read analytics.
+# Failures of real visitors per version, from Workers analytics: responses
+# 5xx and uncaught exceptions. Best effort: prints « new_bad new_requests
+# old_bad old_requests », or nothing when the token may not read analytics.
+# The figures arrive with a delay of several minutes (up to 10 seen on
+# 2 January 2027): a version that has just started can still show 0.
 errors_by_version() {
   local worker="$1" new="$2" old="$3" since="$4" out
   out=$(curl -sS "$CF_API/graphql" \
     -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
-    --data "$(jq -nc --arg a "$CLOUDFLARE_ACCOUNT_ID" --arg s "$worker" --arg t "$since" '{
-      query: "query($a: String!, $s: String!, $t: Time!) { viewer { accounts(filter: {accountTag: $a}) { workersInvocationsAdaptive(limit: 100, filter: {scriptName: $s, datetime_geq: $t}) { sum { requests errors } dimensions { scriptVersion } } } } }",
-      variables: {a: $a, s: $s, t: $t}}')" 2>/dev/null) || return 0
+    --data "$(jq -nc --arg a "$CLOUDFLARE_ACCOUNT_ID" --arg s "$worker" --arg t "$since" --arg n "$new" --arg o "$old" '{
+      query: "query($a: String!, $s: String!, $t: Time!, $v: [string!]) { viewer { accounts(filter: {accountTag: $a}) { workersInvocationsAdaptive(limit: 2000, filter: {scriptName: $s, datetime_geq: $t, scriptVersion_in: $v}) { sum { requests errors } dimensions { scriptVersion httpResponseStatus } } } } }",
+      variables: {a: $a, s: $s, t: $t, v: [$n, $o]}}')" 2>/dev/null) || return 0
   jq -e '.errors == null' <<<"$out" > /dev/null 2>&1 || return 0
   jq -r --arg n "$new" --arg o "$old" '
     [.data.viewer.accounts[0].workersInvocationsAdaptive[]?] as $rows
-    | def tot(v): ([$rows[] | select(.dimensions.scriptVersion == v) | .sum] | {e: (map(.errors) | add // 0), r: (map(.requests) | add // 0)});
-    "\(tot($n).e) \(tot($n).r) \(tot($o).e) \(tot($o).r)"' <<<"$out" 2>/dev/null || true
+    | def tot(v): [$rows[] | select(.dimensions.scriptVersion == v)]
+        | {bad: (map(if (.dimensions.httpResponseStatus // 0) >= 500 then .sum.requests else .sum.errors end) | add // 0),
+           r: (map(.sum.requests) | add // 0)};
+    "\(tot($n).bad) \(tot($n).r) \(tot($o).bad) \(tot($o).r)"' <<<"$out" 2>/dev/null || true
+}
+
+# Whether the failures of the new version say to go back: at least 3, and a
+# rate above 1 % and above the old version's.
+too_many() { # ne nr oe or
+  [ "$1" -ge 3 ] && [ $(($1 * 100)) -gt "$2" ] && [ $(($1 * ($4 + 1))) -gt $(($3 * $2)) ]
 }
 
 canary() {
   local worker="$1" new="$2" old="$3" pct="$4" minutes="$5" base="$6" tag="$7"; shift 7
-  local since end fails=0 out stats ne nr oe or_
+  local since end fails=0 out stats="" ne=0 nr=0 oe=0 or_=0 extra now
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   deploy "$worker" "main $tag à $pct %" "$new@$pct" "$old@$((100 - pct))"
   echo "$pct % des visiteurs sur $new pendant $minutes min."
   # CANARY_UNIT and CANARY_STEP: shorter, only for the tests of this script.
   end=$(( $(date +%s) + minutes * ${CANARY_UNIT:-60} ))
-  while [ "$(date +%s)" -lt "$end" ]; do
+  # The figures of the visitors come late: once the time is over, the new
+  # version stays at $pct % until they show its first calls (the direct
+  # checks count among them), for at most as long again.
+  extra=$(( end + minutes * ${CANARY_UNIT:-60} ))
+  while :; do
     sleep "${CANARY_STEP:-20}"
     if ! out=$(probe "$worker" "$new" "$base" "$tag" "$@"); then
       fails=$((fails + 1)); echo "$out"
@@ -154,9 +170,8 @@ canary() {
     stats=$(errors_by_version "$worker" "$new" "$old" "$since")
     if [ -n "$stats" ]; then
       read -r ne nr oe or_ <<<"$stats"
-      # A crash rate of the new version over 2 % and twice the old one's.
-      if [ "$nr" -ge 30 ] && [ $((ne * 100)) -gt $((nr * 2)) ] && [ $((ne * (or_ + 1))) -gt $((2 * (oe + 1) * nr)) ]; then
-        echo "  Erreurs des visiteurs : $ne sur $nr appels (ancienne version : $oe sur $or_)"
+      if too_many "$ne" "$nr" "$oe" "$or_"; then
+        echo "  Échecs des visiteurs : $ne sur $nr appels (ancienne version : $oe sur $or_)"
         fails=2
       fi
     fi
@@ -165,10 +180,23 @@ canary() {
       echo "Problème sur la nouvelle version : tout le trafic est revenu sur $old."
       return 1
     fi
+    now=$(date +%s)
+    [ "$now" -lt "$end" ] && continue
+    if [ -z "$stats" ]; then
+      echo "Statistiques des visiteurs non lisibles avec ce jeton : seules les vérifications directes ont compté."
+      return 0
+    fi
+    if [ "$nr" -gt 0 ]; then
+      echo "Échecs des visiteurs sur la nouvelle version : $ne sur $nr appels (ancienne version : $oe sur $or_)."
+      return 0
+    fi
+    if [ "$now" -ge "$extra" ]; then
+      echo "::warning::Les statistiques des visiteurs ne sont pas arrivées à temps : seules les vérifications directes ont compté."
+      echo "Statistiques des visiteurs en retard : seules les vérifications directes ont compté."
+      return 0
+    fi
+    [ "$now" -lt $((end + ${CANARY_STEP:-20})) ] && echo "Statistiques des visiteurs pas encore arrivées : la nouvelle version reste à $pct % en attendant."
   done
-  [ -n "${stats:-}" ] && echo "Erreurs des visiteurs sur la nouvelle version : $ne sur $nr appels." \
-    || echo "Statistiques d'erreurs non lisibles avec ce jeton : seules les vérifications directes ont compté."
-  return 0
 }
 
 previous() {
