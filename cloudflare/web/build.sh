@@ -29,3 +29,7 @@ NEXT_TELEMETRY_DISABLED=1 npx opennextjs-cloudflare build
 # Pages built in advance go into the static assets (open-next.config.ts):
 # copied now, so that `wrangler deploy` sends them with the rest.
 npx opennextjs-cloudflare populateCache local
+# Which version of the site answers: https://<site>/version.json. The commit
+# comes from the workflow (VIEWZO_COMMIT), or from git for a build by hand.
+commit="${VIEWZO_COMMIT:-$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo local)}"
+printf '{"version":"%s","builtAt":"%s"}\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > .open-next/assets/version.json

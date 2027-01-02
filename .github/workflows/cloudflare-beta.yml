@@ -30,6 +30,15 @@ on:
         type: choice
         options: [keep, "on", "off"]
         default: keep
+      release:
+        description: "Try what viewzo.app uses (scripts/ship.sh) on the beta: rollback (back to the version before), maintenance-on / maintenance-off. none: deploy as on every push."
+        type: choice
+        options: [none, rollback, maintenance-on, maintenance-off]
+        default: none
+      version:
+        description: "rollback only: a commit (for example 9b9652f). Empty: the version before the active one."
+        required: false
+        default: ""
 
 concurrency:
   group: cloudflare-beta
@@ -45,6 +54,7 @@ defaults:
 
 jobs:
   deploy:
+    if: github.event_name == 'push' || inputs.release == 'none'
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -124,10 +134,8 @@ jobs:
           npx wrangler d1 migrations apply viewzo-beta --remote --env beta
           bash scripts/d1-bases.sh beta tables
 
-      - name: Deploy
-        if: steps.ready.outputs.ok == 'true'
-        run: npx wrangler deploy --env beta
-
+      # Secrets go into a version without traffic (versions secret put), that
+      # the new version takes them from.
       # Daily copy through Cloudflare's export of D1 (src/backup.ts), as in
       # production: needed once the base is over 50 MB. Optional.
       - name: Token for the export of D1
@@ -136,7 +144,7 @@ jobs:
           D1_EXPORT_TOKEN: ${{ secrets.D1_EXPORT_TOKEN }}
         run: |
           if [ -n "$D1_EXPORT_TOKEN" ]; then
-            printf %s "$D1_EXPORT_TOKEN" | npx wrangler secret put D1_EXPORT_TOKEN --env beta > /dev/null
+            printf %s "$D1_EXPORT_TOKEN" | npx wrangler versions secret put D1_EXPORT_TOKEN --env beta > /dev/null
           fi
 
       # Parts of big files straight from the browser to R2 (src/direct-upload.ts):
@@ -149,10 +157,10 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
-            printf %s "$R2_ACCESS_KEY_ID" | npx wrangler secret put R2_ACCESS_KEY_ID --env beta > /dev/null
-            printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler secret put R2_SECRET_ACCESS_KEY --env beta > /dev/null
+            printf %s "$R2_ACCESS_KEY_ID" | npx wrangler versions secret put R2_ACCESS_KEY_ID --env beta > /dev/null
+            printf %s "$R2_SECRET_ACCESS_KEY" | npx wrangler versions secret put R2_SECRET_ACCESS_KEY --env beta > /dev/null
             # The account in R2's address (<account>.eu.r2.cloudflarestorage.com).
-            printf %s "$CLOUDFLARE_ACCOUNT_ID" | npx wrangler secret put CLOUDFLARE_ACCOUNT_ID --env beta > /dev/null
+            printf %s "$CLOUDFLARE_ACCOUNT_ID" | npx wrangler versions secret put CLOUDFLARE_ACCOUNT_ID --env beta > /dev/null
             echo "Direct uploads to R2: on" >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -178,8 +186,19 @@ jobs:
             '{JWT_SECRET: $jwt, OTP_SECRET: $otp, PROBE_TOKEN: $probe, EULER_API_KEY: $euler, ZEDEKA_API_URL: $zurl,
               ZEDEKA_WEBHOOK_SECRET: $zsec, FLUTTERWAVE_WEBHOOK_HASH: $fw}
              | with_entries(select(.value != ""))' > /tmp/secrets.json
-          npx wrangler secret bulk /tmp/secrets.json --env beta
+          npx wrangler versions secret bulk /tmp/secrets.json --env beta
           rm /tmp/secrets.json
+
+      # As on viewzo.app: the new version without traffic, called directly,
+      # then half of the visitors for 2 minutes, then everyone; back to the
+      # old version by itself on a problem (scripts/ship.sh).
+      - name: Deploy, progressively
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          tag=$(git rev-parse --short=7 HEAD)
+          bash scripts/ship.sh api beta viewzo-api-beta https://api-beta.viewzo.app "$tag" 50 2
+          # Crons, queue consumers and the domain, which a version does not carry.
+          npx wrangler triggers deploy --env beta > /dev/null
 
       - name: Health check
         if: steps.ready.outputs.ok == 'true'
@@ -227,6 +246,7 @@ jobs:
   # The web app on Workers (OpenNext), talking to the beta API.
   web:
     needs: deploy
+    if: github.event_name == 'push' || inputs.release == 'none'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -257,11 +277,11 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         env:
           NEXT_PUBLIC_API_URL: https://api-beta.viewzo.app
-        run: ./build.sh
-      - name: Deploy to beta.viewzo.app
+        run: VIEWZO_COMMIT=$(git rev-parse --short=7 HEAD) ./build.sh
+      - name: Deploy to beta.viewzo.app, checked before everyone
         if: steps.ready.outputs.ok == 'true'
         working-directory: cloudflare/web/.build
-        run: npx wrangler deploy
+        run: bash ../../api/scripts/ship.sh web - viewzo-web-beta https://beta.viewzo.app "$(git rev-parse --short=7 HEAD)"
       - name: Health check
         if: steps.ready.outputs.ok == 'true'
         run: |
@@ -270,6 +290,35 @@ jobs:
             sleep 10
           done
           echo "::warning::beta.viewzo.app does not answer yet (DNS of the custom domain can take a few minutes)."
+
+  # Rollback and maintenance page, as on viewzo.app, to try them here first.
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release != 'none'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/api/package-lock.json
+      - run: npm ci
+      - name: Rollback
+        if: inputs.release == 'rollback'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          bash scripts/ship.sh back web viewzo-web-beta https://beta.viewzo.app "$VERSION"
+          bash scripts/ship.sh back api viewzo-api-beta https://api-beta.viewzo.app "$VERSION"
+      - name: Maintenance page on
+        if: inputs.release == 'maintenance-on'
+        run: bash scripts/ship.sh maintenance-on - viewzo-web-beta https://beta.viewzo.app
+      - name: Maintenance page off
+        if: inputs.release == 'maintenance-off'
+        run: bash scripts/ship.sh maintenance-off viewzo-web-beta https://beta.viewzo.app
 
   # A real copy of production in the beta, for the load tests of step 1:
   # the newest daily copy the production Worker made of its own D1

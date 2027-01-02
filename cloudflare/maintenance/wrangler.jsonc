@@ -1,0 +1,15 @@
+// The maintenance page: uploaded as a version of the site's Worker
+// (viewzo-web-beta, or viewzo-web with --env production) by
+// api/scripts/ship.sh maintenance-on, and taken away by maintenance-off,
+// which puts the site's version from before back. Nothing else of the
+// Worker changes (domains, routes). See cloudflare/EXPLOITATION.md.
+{
+  "$schema": "../api/node_modules/wrangler/config-schema.json",
+  "name": "viewzo-web-beta",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "env": {
+    "production": { "name": "viewzo-web", "workers_dev": false }
+  }
+}
