@@ -15,6 +15,7 @@ import { feedDb } from "./shards";
 import type { Env } from "./env";
 import { isViewerSpike } from "./live-billing";
 import { IntentClassifier, type LiveCommentIn } from "./live-intent";
+import { liveLearner } from "./learning/live-intent";
 import type { RunnableSession } from "./live-runner";
 import { catalogForAi, customersForAi, recordComment, recordIntent, setSource, setViewers } from "./live-sales";
 import {
@@ -233,6 +234,7 @@ export class LiveReader extends DurableObject<Env> {
       model,
       allowAi: () => aiAllowed(this.env, "live-intent"),
       onUsage: (usage) => recordAiUsage(this.env, "live-intent", model, usage),
+      learner: liveLearner(this.env),
       getCatalog: () => catalogForAi(db, feed, run.liveId),
       getCustomers: (users) => customersForAi(feed, run.id, users),
       onResult: async (comment, result) => {

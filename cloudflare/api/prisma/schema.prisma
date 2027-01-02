@@ -1471,6 +1471,8 @@ model LiveComment {
   @@unique([sessionId, externalId])
   @@index([liveId, at])
   @@index([sessionId, at])
+  // The nightly training reads the comments the AI read (src/learning/live-intent.ts).
+  @@index([by, at])
 }
 
 // "Me rappeler": a signed-in visitor wants a notification before a live.
@@ -1530,6 +1532,71 @@ model OpsAlert {
   firstAt   DateTime
   lastAt    DateTime
   toldAt    DateTime?
+}
+
+// --- Apprentissage (src/learning) ---------------------------------------------
+// Each task the AI does today is also answered by a small model of our own,
+// trained each night on what the AI and the team decided. The model takes over
+// the cases it is sure of once it has proved it agrees with them (tiers 0 to 3,
+// src/learning/tiers.ts). Flux base, like AiUsage.
+
+// One trained version of a task's model. The weights are JSON, a few hundred KB at most.
+model LearnedModel {
+  id            String   @id
+  task          String // live-intent…
+  version       Int
+  // ACTIVE (the one in use), RETIRED (replaced), REJECTED (did worse than the active one).
+  status        String
+  weights       String
+  // Examples it learned from, examples kept aside to test it.
+  trained       Int
+  tested        Int
+  // Share of the test examples it got right, all confidences together.
+  accuracy      Float
+  // Confidence from which its answers count as sure, and the share of test examples above it.
+  threshold     Float
+  coverage      Float
+  // Share right among the sure test examples.
+  surePrecision Float
+  createdAt     DateTime @default(now())
+
+  @@unique([task, version])
+  @@index([task, status])
+}
+
+// Where each task stands: its tier, the highest tier allowed, the version in use.
+model LearningState {
+  task          String    @id
+  // 0 observation, 1 sure cases, 2 AI as a backup, 3 without the AI.
+  tier          Int       @default(0)
+  // Set by a super admin: the nightly job never goes above it, and only a person sets 3.
+  ceiling       Int       @default(2)
+  tierSince     DateTime  @default(now())
+  activeVersion Int?
+  // Last nightly run and what it said, for the back-office.
+  trainedAt     DateTime?
+  lastNote      String?
+  updatedAt     DateTime  @updatedAt
+}
+
+// The decision journal: what the model and the AI answered for one case, and
+// which answer was used. No personal data: a key (the comment id), the labels.
+model LearnedDecision {
+  id           String   @id
+  task         String
+  key          String
+  modelVersion Int?
+  modelAnswer  String?
+  confidence   Float?
+  // What the AI answered, when it was asked.
+  aiAnswer     String?
+  // model, ai or rules.
+  chosen       String
+  // Sent to the AI at random although the model was sure, to keep measuring it.
+  audit        Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([task, createdAt])
 }
 
 // --- Comptes Marque (module COMPTES_MARQUE) ----------------------------------

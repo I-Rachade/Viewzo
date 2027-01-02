@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import type { LiveLearner } from './learning/live-intent';
 
 // From backend/src/live/intent.ts: the intents, the keyword rules, the phone
 // masking and the Claude classifier the live reader (src/live.ts) runs.
@@ -37,7 +38,8 @@ export interface IntentResult {
   // Set when the comment changed what the customer wants: the full cart.
   cart?: CartLine[];
   reply: string | null;
-  by: 'IA' | 'mots-clés';
+  // "modèle": our own learned model (src/learning), never shown to the seller.
+  by: 'IA' | 'mots-clés' | 'modèle';
 }
 
 export interface CatalogEntry {
@@ -181,6 +183,8 @@ interface ClassifierOptions {
   allowAi?: () => Promise<boolean>;
   /** What each call to Claude used, for the monthly count. */
   onUsage?: (usage: Anthropic.Beta.BetaUsage) => unknown;
+  /** Our learned model (src/learning/live-intent.ts): guesses each comment, takes what its tier allows. */
+  learner?: LiveLearner;
 }
 
 /**
@@ -241,12 +245,33 @@ export class IntentClassifier {
 
   private async process(batch: LiveCommentIn[]) {
     let results: IntentResult[];
+    // The learned model first: what it takes never goes to the AI. A model
+    // that fails leaves the batch to the AI, as before it existed.
+    let split: Awaited<ReturnType<LiveLearner['split']>> | null = null;
+    if (this.opts.learner) {
+      try {
+        split = await this.opts.learner.split(batch, () => this.opts.getCatalog());
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }
+    const rest = split ? split.rest : batch;
+    let fromAi: IntentResult[] = [];
     try {
-      const ai = this.usesAi && (await (this.opts.allowAi?.() ?? true));
-      results = ai ? await this.analyzeWithClaude(batch) : batch.map(keywordResult);
+      // Tier 3: without the AI, the keywords read what the model is not sure of.
+      const ai = rest.length > 0 && split?.tier !== 3 && this.usesAi && (await (this.opts.allowAi?.() ?? true));
+      fromAi = ai ? await this.analyzeWithClaude(rest) : rest.map(keywordResult);
     } catch (err) {
       this.opts.onError?.(err);
-      results = batch.map(keywordResult);
+      fromAi = rest.map(keywordResult);
+    }
+    results = [...(split?.taken ?? []), ...fromAi];
+    if (split) {
+      try {
+        await this.opts.learner!.record(split, new Map(fromAi.map((r) => [r.id, r])));
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
     }
     const byId = new Map(results.map((r) => [r.id, r]));
     for (const c of batch) {
