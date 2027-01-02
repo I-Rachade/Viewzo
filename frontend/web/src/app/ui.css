@@ -4067,6 +4067,51 @@ a.back-link:hover {
   flex: 1;
 }
 
+/* Back-office → Apprentissage (staff/apprentissage) */
+.learning-task {
+  display: grid;
+  gap: 16px;
+}
+.learning-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.learning-title h2 {
+  margin: 0;
+}
+.learning-facts p {
+  margin: 0 0 6px;
+}
+.learning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.learning-actions label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.learning-versions table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 0.9rem;
+}
+.learning-versions th,
+.learning-versions td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.learning-versions {
+  overflow-x: auto;
+}
+
 /* Réglages → Intelligence artificielle (staff/reglages/ai-settings.tsx). */
 .ai-master {
   margin-top: 12px;

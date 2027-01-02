@@ -303,6 +303,11 @@ function staffMenu(
                 label: "Pays, modules et IA",
                 icon: "globe",
               },
+              {
+                href: "/staff/apprentissage",
+                label: "Apprentissage",
+                icon: "trend",
+              },
               { href: "/staff/journal", label: "Journal", icon: "file" },
             ] satisfies Item[],
           },

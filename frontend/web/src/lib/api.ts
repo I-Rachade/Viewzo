@@ -2116,6 +2116,58 @@ export const modulesApi = {
     ),
 };
 
+// ---- Apprentissage (back-office, super admins) -----------------------------
+// Our own models learn the tasks the AI does, and take them over tier by tier.
+
+export interface LearningVersion {
+  version: number;
+  status: "ACTIVE" | "RETIRED" | "REJECTED";
+  trained: number;
+  tested: number;
+  accuracy: number;
+  threshold: number | null;
+  coverage: number;
+  surePrecision: number;
+  createdAt: string;
+}
+
+export interface LearningTaskView {
+  key: string;
+  name: string;
+  tier: number;
+  ceiling: number;
+  tierSince: string;
+  trainedAt: string | null;
+  note: string | null;
+  rules: { target: number; minSure: number; coverageFor2: number; daysFor2: number; audit: number };
+  model: Omit<LearningVersion, "status"> | null;
+  last30: {
+    cases: number;
+    byModel: number;
+    byAi: number;
+    byRules: number;
+    withoutAi: number | null;
+    agreement: number | null;
+    compared: number;
+    surePrecision: number | null;
+    sure: number;
+    sureShare: number | null;
+  };
+  month: { spentUsd: number; aiCalls: number; savedUsd: number; byModel: number };
+  versions: LearningVersion[];
+}
+
+export const learningApi = {
+  get: () => call<{ tasks: LearningTaskView[] }>("/staff/learning"),
+  setCeiling: (task: string, ceiling: number) =>
+    call<LearningTaskView>(`/staff/learning/${task}/ceiling`, {
+      method: "PUT",
+      body: JSON.stringify({ ceiling }),
+    }),
+  train: (task: string) =>
+    call<{ task: LearningTaskView }>(`/staff/learning/${task}/train`, post({})),
+};
+
 // ---- AI switches (back-office, super admins only) ----------------------------
 // Never shown to customers: they are not told that an AI is at work.
 

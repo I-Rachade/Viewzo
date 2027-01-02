@@ -24,6 +24,7 @@ import { closeDueCampaigns, fetchViews, sendCaptureReminders, sendReminders } fr
 import { allAccountD1s, shardsOn } from "./shards";
 import { dbDate } from "./wallet";
 import { syncOpenDeliveries } from "./zedeka";
+import { nightlyLearning } from "./learning/train";
 
 // Background work without a long-running process. The backend runs its jobs
 // with setInterval (posts.scheduler.ts every 10 minutes, live-offers timers);
@@ -93,6 +94,8 @@ export async function runAllJobs(env: Env, now = new Date()) {
     ["auditArchive", () => archiveAuditLog(env, now)],
     ["books", () => nightlyBooks(env, now)],
     ["databaseSize", () => checkDatabaseSize(env, now)],
+    // Our own models learn from what the AI and the team decided (src/learning).
+    ["learning", () => nightlyLearning(env, now)],
     ["brandWarmups", async () => ((await isModuleEnabled(prismaFor(env), "COMPTES_MARQUE")) ? warmupJobs(env, now) : "off")],
     ["oldAlerts", () => forgetOldAlerts(env, now)],
     ["alerts", () => tellTeam(env, now)],
