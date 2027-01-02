@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import { report } from "./alerts";
 import { dbDate } from "./db";
 import { feedD1 } from "./shards";
+import { aiFeatureOn } from "./ai-settings";
 
 // A monthly cap on what the AI costs (audit, "réduire le coût de l'IA").
 // Each call to Claude asks aiAllowed() first and hands its usage to
@@ -75,8 +76,13 @@ export async function monthTotalMicros(env: Env, now = new Date()) {
   return cached.micros;
 }
 
-/** True while the month's spending is under the cap. A base that fails to answer lets the call go. */
+/**
+ * True while the use is switched on in the back-office (src/ai-settings.ts)
+ * and the month's spending is under the cap. A base that fails to answer lets
+ * the call go.
+ */
 export async function aiAllowed(env: Env, feature: AiFeature, now = new Date()) {
+  if (!(await aiFeatureOn(env, feature))) return false;
   try {
     const total = await monthTotalMicros(env, now);
     if (total < capMicros(env)) return true;

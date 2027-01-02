@@ -169,7 +169,6 @@ function Guide({ post, onDone }: { post: CreatorPost; onDone: () => void }) {
 function Replies({ post, onChange }: { post: CreatorPost; onChange: () => void }) {
   const [comment, setComment] = useState("");
   const [replies, setReplies] = useState<string[] | null>(null);
-  const [by, setBy] = useState<"IA" | "MODELES" | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -179,7 +178,6 @@ function Replies({ post, onChange }: { post: CreatorPost; onChange: () => void }
     try {
       const r = await brandPostsApi.suggest(post.id, comment.trim());
       setReplies(r.replies);
-      setBy(r.by);
     } catch (e) {
       setFailed((e as Error).message);
     } finally {
@@ -214,7 +212,7 @@ function Replies({ post, onChange }: { post: CreatorPost; onChange: () => void }
       {failed && <p className="error">{failed}</p>}
       {replies && (
         <>
-          <p className="hint">{by === "IA" ? "Proposées par l’IA : relis avant de copier." : "Réponses types de la marque."} Tu réponds toi-même sur le réseau, Viewzo ne publie rien à ta place.</p>
+          <p className="hint">Suggestions dans la voix de la marque : relis avant de copier. Tu réponds toi-même sur le réseau, Viewzo ne publie rien à ta place.</p>
           {replies.map((r) => (
             <div key={r} className="suggestion">
               <span>{r}</span>

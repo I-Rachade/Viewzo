@@ -126,15 +126,13 @@ class BrandPost {
 }
 
 class ReplySuggestions {
-  ReplySuggestions(this.replies, {required this.byAi});
+  ReplySuggestions(this.replies);
 
   factory ReplySuggestions.fromJson(Map<String, dynamic> j) => ReplySuggestions(
     [for (final r in j['replies'] as List) r as String],
-    byAi: j['by'] == 'IA',
   );
 
   final List<String> replies;
-  final bool byAi;
 }
 
 /// "14 h – 17 h".

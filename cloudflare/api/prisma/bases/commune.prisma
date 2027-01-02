@@ -972,6 +972,16 @@ model PlatformModule {
   updatedAt DateTime @updatedAt
 }
 
+model AiSetting {
+  // A use of the AI from src/ai-settings.ts, or "ALL" for the master switch.
+  // No row means on: only what a super admin switched off is written.
+  feature   String   @id
+  enabled   Boolean  @default(true)
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 // A product a seller offers during their TikTok lives.
 // Also the products of the seller's shop on the Marché (module MARKETPLACE).
 model LiveProduct {
