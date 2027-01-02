@@ -76,5 +76,12 @@ jobs:
         run: |
           changed=$(git diff --name-status --no-renames "$BASE...HEAD" -- migrations | grep -v '^A' || true)
           test -z "$changed" || { echo "::error::Write a new migration instead of changing: $changed"; exit 1; }
+      # Progressive deploys and rollbacks: the previous version must keep
+      # working on the new schema, so new migrations only add.
+      - name: New migrations only add (or say « réduire »)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/check-migrations.sh "$BASE"
       - name: Back up and restore, on this runner
         run: npm run restore:rehearse | tee -a "$GITHUB_STEP_SUMMARY"
